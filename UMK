@@ -1,7 +1,7 @@
 CC = gcc
 PKG_CONFIG = pkg-config
 PKG_MODULES = wayland-server wlroots-0.20 xkbcommon libinput libdrm gbm pixman-1 gdk-pixbuf-2.0 egl glesv2
-CFLAGS = -Isrc -O3 -Wall -Wextra -Werror -march=native -flto=auto -DWLR_USE_UNSTABLE $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES))
+CFLAGS = -Isrc -O3 -Wall -Wextra -Werror -flto=auto -DWLR_USE_UNSTABLE $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PKG_MODULES) | tr ' ' '\n' | grep -vx -e -ldl | tr '\n' ' ')
 DL_LIBS = $(shell uname -s | grep -qv -e NetBSD -e FreeBSD -e OpenBSD -e DragonFly -e Darwin && printf -- '-ldl' || :)
 LDFLAGS = $(PKG_LIBS) -lm $(DL_LIBS)
@@ -19,9 +19,12 @@ eoc
 wyoctl: tools/wyoctl.o
 	$(CC) $(CFLAGS) -o $@ $^
 eoc
-build:
-	call wyowm
-	call wyoctl
+# Link from here instead of `call wyowm/wyoctl`: UMK's hash cache updates a
+# rebuilt object's hash before checking its parent, so file targets can be
+# skipped even when their .o files changed.
+build: $(OBJS) tools/wyoctl.o
+	$(CC) $(CFLAGS) -o wyowm $(OBJS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o wyoctl tools/wyoctl.o
 eoc
 update:
 	call clean

@@ -2,17 +2,11 @@
 #include "server.h"
 #include "workspace.h"
 #include "output.h"
+#include "listener.h"
 #include <wlr/types/wlr_ext_workspace_v1.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-
-static inline void listener_remove(struct wl_listener *listener) {
-    if (!wl_list_empty(&listener->link)) {
-        wl_list_remove(&listener->link);
-        wl_list_init(&listener->link);
-    }
-}
 
 static void handle_commit(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, ext_workspace_commit);

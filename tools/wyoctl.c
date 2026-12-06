@@ -28,7 +28,12 @@ int main(int argc, char *argv[]) {
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
+    int path_len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    if (path_len < 0 || (size_t)path_len >= sizeof(addr.sun_path)) {
+        fprintf(stderr, "wyowm socket path is too long\n");
+        close(fd);
+        return 1;
+    }
 
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         perror("connect");

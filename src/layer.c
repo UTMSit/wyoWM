@@ -1,6 +1,7 @@
 #include "layer.h"
 #include "server.h"
 #include "output.h"
+#include "listener.h"
 #include <stdlib.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_scene.h>
@@ -8,13 +9,6 @@
 #include <wlr/util/box.h>
 
 static void handle_layer_surface_destroy(struct wl_listener *listener, void *data);
-
-static inline void listener_remove(struct wl_listener *listener) {
-    if (!wl_list_empty(&listener->link)) {
-        wl_list_remove(&listener->link);
-        wl_list_init(&listener->link);
-    }
-}
 
 static void handle_layer_map(struct wl_listener *listener, void *data) {
 	LayerSurface *layer = wl_container_of(listener, layer, map);

@@ -34,14 +34,6 @@
 static BlurContext g_blur = {0};
 static bool g_blur_tried = false;
 
-static struct wlr_buffer *g_backdrop = NULL;
-static int g_backdrop_w = 0;
-static int g_backdrop_h = 0;
-
-static struct wlr_buffer *g_blurred = NULL;
-static int g_blurred_w = 0;
-static int g_blurred_h = 0;
-
 static struct wlr_scene_rect *g_blur_borders[MAX_BLUR_RECTS * 4];
 static int g_blur_border_count = 0;
 
@@ -823,8 +815,8 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		return render_direct(output);
 	}
 
-	struct wlr_buffer *backdrop = ensure_buffer(server, &g_backdrop, &g_backdrop_w, &g_backdrop_h, ow, oh);
-	struct wlr_buffer *blurred = ensure_buffer(server, &g_blurred, &g_blurred_w, &g_blurred_h, ow, oh);
+	struct wlr_buffer *backdrop = ensure_buffer(server, &output->blur_backdrop, &output->blur_backdrop_w, &output->blur_backdrop_h, ow, oh);
+	struct wlr_buffer *blurred = ensure_buffer(server, &output->blur_blurred, &output->blur_blurred_w, &output->blur_blurred_h, ow, oh);
 
 	if (!backdrop || !blurred) {
 		return render_direct(output);
@@ -877,23 +869,37 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		return render_direct(output);
 	}
 
-	struct wlr_texture *sharp_tex = wlr_texture_from_buffer(server->renderer, backdrop);
-	struct wlr_texture *blur_tex = wlr_texture_from_buffer(server->renderer, blurred);
-
-	if (!sharp_tex || !blur_tex) {
+	struct wlr_texture *sharp_tex = output->blur_sharp_tex;
+	if (!sharp_tex || output->blur_sharp_tex_buf != backdrop ||
+	    output->blur_sharp_tex_w != ow || output->blur_sharp_tex_h != oh) {
 		if (sharp_tex) {
 			wlr_texture_destroy(sharp_tex);
 		}
+		sharp_tex = wlr_texture_from_buffer(server->renderer, backdrop);
+		output->blur_sharp_tex = sharp_tex;
+		output->blur_sharp_tex_buf = sharp_tex ? backdrop : NULL;
+		output->blur_sharp_tex_w = sharp_tex ? ow : 0;
+		output->blur_sharp_tex_h = sharp_tex ? oh : 0;
+	}
+
+	struct wlr_texture *blur_tex = output->blur_tex;
+	if (!blur_tex || output->blur_tex_buf != blurred ||
+	    output->blur_tex_w != ow || output->blur_tex_h != oh) {
 		if (blur_tex) {
 			wlr_texture_destroy(blur_tex);
 		}
+		blur_tex = wlr_texture_from_buffer(server->renderer, blurred);
+		output->blur_tex = blur_tex;
+		output->blur_tex_buf = blur_tex ? blurred : NULL;
+		output->blur_tex_w = blur_tex ? ow : 0;
+		output->blur_tex_h = blur_tex ? oh : 0;
+	}
+
+	if (!sharp_tex || !blur_tex) {
 		ftl_finish(&owned);
 		fsl_finish(&surfaces);
 		return render_direct(output);
 	}
-
-	ftl_push(&owned, sharp_tex);
-	ftl_push(&owned, blur_tex);
 
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
@@ -1191,9 +1197,31 @@ bool output_has_fullscreen_view(Output *output) {
 	return false;
 }
 
+static bool render_scene_output(Output *output) {
+	if (!output || !output->scene_output) {
+		return render_direct(output);
+	}
+
+	if (!wlr_scene_output_commit(output->scene_output, NULL)) {
+		return false;
+	}
+
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	wlr_scene_output_send_frame_done(output->scene_output, &now);
+	return true;
+}
+
 bool output_render_custom(struct Output *output) {
+	if (!output) {
+		return false;
+	}
+
 	output->render_pending = false;
 	Server *server = output->server;
+	if (!server) {
+		return false;
+	}
 
 	if (!g_blur_tried) {
 		g_blur_tried = true;
@@ -1211,7 +1239,9 @@ bool output_render_custom(struct Output *output) {
 	int blur_radius = 0;
 	g_blur_border_count = 0;
 
-	if (g_blur.initialized && !output_has_fullscreen_view(output)) {
+	if (g_blur.initialized &&
+	    server->config.blur_rule_count > 0 &&
+	    !output_has_fullscreen_view(output)) {
 		num_rects = collect_blur_rects(
 			server,
 			output,
@@ -1229,21 +1259,68 @@ bool output_render_custom(struct Output *output) {
 		return render_with_blur(output, rects, num_rects, blur_radius);
 	}
 
-	return render_direct(output);
+	/*
+	 * No blur to apply: let wlroots' scene renderer handle the frame. It
+	 * tracks damage, renders only what changed and draws software cursors
+	 * for us, which is far cheaper than repainting the whole output by hand
+	 * on every cursor motion.
+	 */
+	return render_scene_output(output);
+}
+
+void render_output_cleanup(Output *output) {
+	if (!output) {
+		return;
+	}
+
+	if (output->blur_sharp_tex) {
+		wlr_texture_destroy(output->blur_sharp_tex);
+		output->blur_sharp_tex = NULL;
+	}
+	if (output->blur_tex) {
+		wlr_texture_destroy(output->blur_tex);
+		output->blur_tex = NULL;
+	}
+	output->blur_sharp_tex_buf = NULL;
+	output->blur_tex_buf = NULL;
+	output->blur_sharp_tex_w = 0;
+	output->blur_sharp_tex_h = 0;
+	output->blur_tex_w = 0;
+	output->blur_tex_h = 0;
+
+	if (output->blur_backdrop) {
+		wlr_buffer_unlock(output->blur_backdrop);
+		output->blur_backdrop = NULL;
+	}
+	if (output->blur_blurred) {
+		wlr_buffer_unlock(output->blur_blurred);
+		output->blur_blurred = NULL;
+	}
+
+	output->blur_backdrop_w = 0;
+	output->blur_backdrop_h = 0;
+	output->blur_blurred_w = 0;
+	output->blur_blurred_h = 0;
 }
 
 void render_cleanup(Server *server) {
-    (void)server;
-    if (g_backdrop) {
-        wlr_buffer_unlock(g_backdrop);
-        g_backdrop = NULL;
-        g_backdrop_w = 0;
-        g_backdrop_h = 0;
-    }
-    if (g_blurred) {
-        wlr_buffer_unlock(g_blurred);
-        g_blurred = NULL;
-        g_blurred_w = 0;
-        g_blurred_h = 0;
-    }
+	if (server && server->renderer && wlr_renderer_is_gles2(server->renderer)) {
+		GLScope scope;
+		if (gl_scope_begin(server, &scope)) {
+			blur_fini(&g_blur);
+			gl_scope_end(server, &scope);
+		} else {
+			memset(&g_blur, 0, sizeof(g_blur));
+		}
+	} else if (g_blur.initialized) {
+		memset(&g_blur, 0, sizeof(g_blur));
+	}
+	g_blur_tried = false;
+
+	if (server) {
+		Output *output;
+		wl_list_for_each(output, &server->outputs, link) {
+			render_output_cleanup(output);
+		}
+	}
 }

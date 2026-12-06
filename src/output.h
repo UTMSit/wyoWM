@@ -10,6 +10,7 @@
 
 struct Server;
 struct wlr_buffer;
+struct wlr_texture;
 struct Workspace;
 
 typedef struct Output {
@@ -35,6 +36,22 @@ typedef struct Output {
     struct wlr_scene_buffer *wallpaper_fade;
     AnimatedValue wallpaper_fade_anim;
     bool render_pending;
+
+    /* Per-output blur scratch buffers and cached texture views. */
+    struct wlr_buffer *blur_backdrop;
+    struct wlr_buffer *blur_blurred;
+    int blur_backdrop_w;
+    int blur_backdrop_h;
+    int blur_blurred_w;
+    int blur_blurred_h;
+    struct wlr_texture *blur_sharp_tex;
+    struct wlr_texture *blur_tex;
+    struct wlr_buffer *blur_sharp_tex_buf;
+    struct wlr_buffer *blur_tex_buf;
+    int blur_sharp_tex_w;
+    int blur_sharp_tex_h;
+    int blur_tex_w;
+    int blur_tex_h;
 } Output;
 
 Output *output_create(struct Server *server, struct wlr_output *wlr_output);

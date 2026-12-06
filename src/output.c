@@ -9,13 +9,7 @@
 #include <wlr/util/box.h>
 #include <wlr/types/wlr_output.h>
 #include "render.h"
-
-static inline void listener_remove(struct wl_listener *listener) {
-    if (!wl_list_empty(&listener->link)) {
-        wl_list_remove(&listener->link);
-        wl_list_init(&listener->link);
-    }
-}
+#include "listener.h"
 
 static void handle_frame(struct wl_listener *listener, void *data) {
     Output *output = wl_container_of(listener, output, frame);
@@ -367,6 +361,8 @@ void output_destroy(Output *output) {
         output->wallpaper = NULL;
         output->wallpaper_buffer = NULL;
     }
+
+    render_output_cleanup(output);
 
     if (output->scene_output) {
         wlr_scene_output_destroy(output->scene_output);

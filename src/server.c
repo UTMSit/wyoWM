@@ -16,6 +16,7 @@
 #include <sys/sysctl.h>
 #endif
 #include "render.h"
+#include "listener.h"
 #ifdef __NetBSD__
 #include "server_netbsd.h"
 #else
@@ -50,13 +51,6 @@
 #define SFD_CLOEXEC O_CLOEXEC
 #endif
 #endif
-
-static inline void listener_remove(struct wl_listener *listener) {
-    if (!wl_list_empty(&listener->link)) {
-        wl_list_remove(&listener->link);
-        wl_list_init(&listener->link);
-    }
-}
 
 static void handle_output_manager_destroy(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, output_manager_destroy);
@@ -1070,6 +1064,7 @@ bool server_init(Server *server) {
     wl_list_init(&server->request_set_cursor_shape.link);
     wl_list_init(&server->new_constraint.link);
     wl_list_init(&server->constraint_destroy.link);
+    wl_list_init(&server->focused_surface_destroy.link);
     wl_list_init(&server->ext_workspace_commit.link);
     wl_list_init(&server->ext_workspace_destroy_listener.link);
     wl_list_init(&server->xdg_activation_request_activate.link);
@@ -1235,39 +1230,6 @@ if (config_default_path(config_path, sizeof(config_path))) {
     wl_list_init(&server->keyboards);
     wl_list_init(&server->popup_surfaces);
     wl_list_init(&server->layer_surfaces);
-
-    wl_list_init(&server->new_output.link);
-    wl_list_init(&server->new_toplevel.link);
-    wl_list_init(&server->new_input.link);
-    wl_list_init(&server->new_layer_surface.link);
-    wl_list_init(&server->cursor_motion.link);
-    wl_list_init(&server->cursor_motion_absolute.link);
-    wl_list_init(&server->cursor_button.link);
-    wl_list_init(&server->cursor_axis.link);
-    wl_list_init(&server->request_set_selection.link);
-    wl_list_init(&server->request_set_cursor.link);
-    wl_list_init(&server->request_start_drag.link);
-    wl_list_init(&server->start_drag.link);
-    wl_list_init(&server->drag_focus.link);
-    wl_list_init(&server->drag_motion.link);
-    wl_list_init(&server->drag_drop.link);
-    wl_list_init(&server->drag_destroy.link);
-    wl_list_init(&server->new_xdg_decoration.link);
-    wl_list_init(&server->request_set_cursor_shape.link);
-    wl_list_init(&server->new_constraint.link);
-    wl_list_init(&server->constraint_destroy.link);
-    wl_list_init(&server->focused_surface_destroy.link);
-    wl_list_init(&server->xdg_activation_request_activate.link);
-    wl_list_init(&server->ext_workspace_commit.link);
-    wl_list_init(&server->ext_workspace_destroy_listener.link);
-    wl_list_init(&server->output_manager_apply.link);
-    wl_list_init(&server->output_manager_test.link);
-    wl_list_init(&server->output_manager_destroy.link);
-#if defined(WYO_HAS_XWAYLAND)
-    wl_list_init(&server->xwayland_ready.link);
-    wl_list_init(&server->xwayland_new_surface.link);
-    wl_list_init(&server->xwayland_destroy.link);
-#endif
 
     workspaces_init(server);
     ext_workspace_init(server);

@@ -1,5 +1,6 @@
 #include "view.h"
 #include "server.h"
+#include "listener.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <dlfcn.h>
@@ -87,12 +88,6 @@ static void view_apply_corner_radius(View *view, double radius) {
     }
 }
 
-static inline void listener_remove(struct wl_listener *listener) {
-    if (!wl_list_empty(&listener->link)) {
-        wl_list_remove(&listener->link);
-        wl_list_init(&listener->link);
-    }
-}
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
 static void handle_foreign_activate(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, foreign_activate);
@@ -106,6 +101,35 @@ static void handle_foreign_close(struct wl_listener *listener, void *data) {
     (void)data;
     view_close(view);
 }
+static void handle_foreign_set_fullscreen(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, foreign_set_fullscreen);
+    struct wlr_foreign_toplevel_handle_v1_fullscreen_event *event = data;
+    if (!view || !view->server || view->server->shutting_down) return;
+    if (event->fullscreen != view->fullscreen) {
+        view_toggle_fullscreen(view);
+    }
+    view_foreign_sync(view);
+}
+static void handle_foreign_set_maximized(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, foreign_set_maximized);
+    struct wlr_foreign_toplevel_handle_v1_maximized_event *event = data;
+    if (!view || !view->server || view->server->shutting_down) return;
+    if (!view->mapped || !view->workspace || view->fullscreen) return;
+
+    if (event->maximized && !view->tiled) {
+        view->floating = false;
+        dwindle_add_view(&view->workspace->layout, view);
+        view->tiled = true;
+    } else if (!event->maximized && view->tiled) {
+        dwindle_remove_view(&view->workspace->layout, view);
+        view->tiled = false;
+        view->floating = true;
+        view_center(view);
+    }
+
+    server_arrange(view->server);
+    view_foreign_sync(view);
+}
 static void handle_foreign_destroy(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, foreign_destroy);
     (void)data;
@@ -118,15 +142,27 @@ static void handle_foreign_destroy(struct wl_listener *listener, void *data) {
     listener_remove(&view->foreign_destroy);
 }
 static void view_foreign_sync_meta(View *view) {
-	if (!view->foreign_handle || !view->xdg.toplevel) return;
+	if (!view || !view->foreign_handle) return;
+
+	const char *title = NULL;
+	const char *app_id = NULL;
+
+	if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel) {
+		title = view->xdg.toplevel->title;
+		app_id = view->xdg.toplevel->app_id;
+	}
+#if defined(WYO_HAS_XWAYLAND)
+	else if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface) {
+		title = view->xwayland.xsurface->title;
+		app_id = view->xwayland.xsurface->class;
+	}
+#endif
 
 	char safe_title[2048];
 	char safe_app_id[2048];
 
-	snprintf(safe_title, sizeof(safe_title), "%s",
-		view->xdg.toplevel->title ? view->xdg.toplevel->title : "");
-	snprintf(safe_app_id, sizeof(safe_app_id), "%s",
-		view->xdg.toplevel->app_id ? view->xdg.toplevel->app_id : "");
+	snprintf(safe_title, sizeof(safe_title), "%s", title ? title : "");
+	snprintf(safe_app_id, sizeof(safe_app_id), "%s", app_id ? app_id : "");
 
 	wlr_foreign_toplevel_handle_v1_set_title(view->foreign_handle, safe_title);
 	wlr_foreign_toplevel_handle_v1_set_app_id(view->foreign_handle, safe_app_id);
@@ -152,6 +188,10 @@ static void view_foreign_create(View *view) {
     wl_signal_add(&handle->events.request_activate, &view->foreign_activate);
     view->foreign_close.notify = handle_foreign_close;
     wl_signal_add(&handle->events.request_close, &view->foreign_close);
+    view->foreign_set_fullscreen.notify = handle_foreign_set_fullscreen;
+    wl_signal_add(&handle->events.request_fullscreen, &view->foreign_set_fullscreen);
+    view->foreign_set_maximized.notify = handle_foreign_set_maximized;
+    wl_signal_add(&handle->events.request_maximize, &view->foreign_set_maximized);
     view->foreign_destroy.notify = handle_foreign_destroy;
     wl_signal_add(&handle->events.destroy, &view->foreign_destroy);
     view_foreign_sync_meta(view);
@@ -522,9 +562,18 @@ static void view_update_xdg_tiled_state(View *view) {
 	if (!view || view->type != VIEW_TYPE_XDG || !view->xdg.toplevel) return;
 	if (!view->mapped) return;
 	if (!view->xdg.xdg_surface || !view->xdg.xdg_surface->initialized) return;
-	enum wlr_edges edges = WLR_EDGE_NONE;
+	uint32_t edges = WLR_EDGE_NONE;
 	if (view->tiled && !view->fullscreen) {
 		edges = WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT;
+	}
+	/*
+	 * wlr_xdg_toplevel_set_tiled() always schedules a configure, even when
+	 * the state is unchanged. view_update_border() runs on every surface
+	 * commit, so calling it unconditionally causes a configure/ack/commit
+	 * feedback loop with the client.
+	 */
+	if (view->xdg.toplevel->scheduled.tiled == edges) {
+		return;
 	}
 	wlr_xdg_toplevel_set_tiled(view->xdg.toplevel, edges);
 }
@@ -650,6 +699,7 @@ static void handle_xwayland_commit(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, xwayland.commit);
     (void)data;
     if (!view || !view->mapped) return;
+    view_foreign_sync_meta(view);
     view_cache_buffer(view);
 }
 
@@ -687,6 +737,8 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	}
 
 	server_view_mapped(view->server, view);
+	view_foreign_create(view);
+	view_foreign_sync(view);
 	view_play_open_animation(view);
 }
 
@@ -1064,7 +1116,9 @@ void view_destroy(View *view) {
         view->xdg.xdg_surface = NULL;
     }
 
-    view->xdg.toplevel = NULL;
+    if (view->type == VIEW_TYPE_XDG) {
+        view->xdg.toplevel = NULL;
+    }
 
     if (!wl_list_empty(&view->link)) {
         wl_list_remove(&view->link);

@@ -5,6 +5,7 @@
 #include "layout.h"
 #include "config.h"
 #include "layer.h"
+#include "listener.h"
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,13 +24,6 @@
 #ifdef __NetBSD__
 static bool netbsd_switch_screen(unsigned vt);
 #endif
-
-static inline void listener_remove(struct wl_listener *listener) {
-    if (!wl_list_empty(&listener->link)) {
-        wl_list_remove(&listener->link);
-        wl_list_init(&listener->link);
-    }
-}
 
 static void direction_to_delta(int dir, int *dx, int *dy) {
     if (dx) *dx = 0;
@@ -1352,6 +1346,9 @@ static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
     Keyboard *keyboard = wl_container_of(listener, keyboard, destroy);
     Server *server = keyboard->server;
     (void)data;
+
+    bool was_active = server->active_keyboard == keyboard->wlr_keyboard;
+
     listener_remove(&keyboard->key);
     listener_remove(&keyboard->modifiers);
     listener_remove(&keyboard->destroy);
@@ -1359,11 +1356,22 @@ static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
         wl_list_remove(&keyboard->link);
         wl_list_init(&keyboard->link);
     }
-    if (server->active_keyboard == keyboard->wlr_keyboard) {
-        server->active_keyboard = NULL;
-    }
-    wlr_seat_set_keyboard(server->seat, NULL);
     free(keyboard);
+
+    if (was_active) {
+        Keyboard *next = NULL;
+        if (!wl_list_empty(&server->keyboards)) {
+            next = wl_container_of(server->keyboards.next, next, link);
+        }
+        server->active_keyboard = next ? next->wlr_keyboard : NULL;
+        wlr_seat_set_keyboard(server->seat, server->active_keyboard);
+    }
+
+    uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+    if (!wl_list_empty(&server->keyboards)) {
+        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+    }
+    wlr_seat_set_capabilities(server->seat, caps);
 }
 
 static struct xkb_keymap *keyboard_build_keymap(Server *server, struct xkb_context *context) {

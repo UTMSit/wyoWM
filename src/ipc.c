@@ -205,7 +205,10 @@ static int ipc_client_fd(int fd, uint32_t mask, void *data) {
         }
 
         if (client->len == sizeof(client->buf)) {
-            client->len = 0;
+            const char *err = "{\"error\":\"command too long\"}\n";
+            ipc_write_all(client->fd, err, strlen(err));
+            ipc_client_remove(client);
+            return 0;
         }
     }
 
@@ -272,7 +275,11 @@ int ipc_init(IPCServer *ipc, Server *compositor, struct wl_event_loop *loop, con
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
+    int path_len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    if (path_len < 0 || (size_t)path_len >= sizeof(addr.sun_path)) {
+        close(fd);
+        return -1;
+    }
 
     unlink(path);
 
