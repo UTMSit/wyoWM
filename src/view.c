@@ -1087,6 +1087,7 @@ void view_destroy(View *view) {
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
+		listener_remove(&view->xwayland.commit);
 	}
    #endif
     view_foreign_destroy(view);
@@ -1167,6 +1168,7 @@ void view_cleanup_for_shutdown(View *view) {
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
+		listener_remove(&view->xwayland.commit);
 	}
    #endif
     view_foreign_destroy(view);

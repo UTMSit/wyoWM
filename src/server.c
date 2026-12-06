@@ -311,16 +311,21 @@ static int handle_reload_fd(int fd, uint32_t mask, void *data) {
     Server *server = data;
     if (mask & WL_EVENT_READABLE) {
         struct signalfd_siginfo si;
-        bool got = false;
         for (;;) {
             ssize_t n = read(fd, &si, sizeof(si));
             if (n != (ssize_t)sizeof(si)) {
                 break;
             }
-            got = true;
-        }
-        if (got) {
-            reload_config(server);
+            if (si.ssi_signo == SIGUSR1) {
+                reload_config(server);
+            } else if (si.ssi_signo == SIGTERM || si.ssi_signo == SIGINT) {
+                /*
+                 * Leave wl_display_run() through the normal path so
+                 * server_destroy() runs and resources are released
+                 * instead of dying mid-frame with buffers still locked.
+                 */
+                wl_display_terminate(server->display);
+            }
         }
     }
     return 0;
@@ -1252,6 +1257,8 @@ if (config_default_path(config_path, sizeof(config_path))) {
         sigset_t reload_mask;
         (void)sigemptyset(&reload_mask);
         (void)sigaddset(&reload_mask, SIGUSR1);
+        (void)sigaddset(&reload_mask, SIGTERM);
+        (void)sigaddset(&reload_mask, SIGINT);
         (void)sigprocmask(SIG_BLOCK, &reload_mask, NULL);
 
         server->reload_fd = signalfd(-1, &reload_mask, SFD_NONBLOCK | SFD_CLOEXEC);
