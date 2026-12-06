@@ -149,13 +149,23 @@ Workspace *workspace_find(Server *server, int id) {
 }
 Workspace *workspace_first_free(Server *server) {
     if (!server) return NULL;
+
+    /*
+     * Pick the free workspace with the lowest id, rather than the first
+     * one in list order, so newly connected outputs are assigned to the
+     * first workspaces deterministically (monitor 1 -> workspace 1).
+     */
+    Workspace *best = NULL;
     Workspace *ws;
     wl_list_for_each(ws, &server->workspaces, link) {
-        if (!ws->output) {
-            return ws;
+        if (ws->output) {
+            continue;
+        }
+        if (!best || ws->id < best->id) {
+            best = ws;
         }
     }
-    return NULL;
+    return best;
 }
 
 bool workspace_empty(Server *server, Workspace *ws) {
