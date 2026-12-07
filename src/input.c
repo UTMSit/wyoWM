@@ -746,13 +746,21 @@ static void process_drag(Server *server) {
     } else if (server->drag.resize) {
         DragState *drag = &server->drag;
 
-        /* Dragging away from the grabbed edge grows the window. */
-        int grow_dx = drag->resize_right ? (int)inc_dx : (drag->resize_left ? -(int)inc_dx : 0);
-        int grow_dy = drag->resize_bottom ? (int)inc_dy : (drag->resize_top ? -(int)inc_dy : 0);
-
         if (drag->tiled_resize && view->workspace) {
-            if (grow_dx != 0 || grow_dy != 0) {
-                dwindle_resize(&view->workspace->layout, grow_dx, grow_dy);
+            /*
+             * Tiled windows: move the split boundary at the grabbed edge.
+             * Accumulate fractional motion so slow drags still move it.
+             */
+            drag->resize_acc_x += inc_dx;
+            drag->resize_acc_y += inc_dy;
+            int step_x = (int)drag->resize_acc_x;
+            int step_y = (int)drag->resize_acc_y;
+            if (step_x != 0 || step_y != 0) {
+                drag->resize_acc_x -= step_x;
+                drag->resize_acc_y -= step_y;
+                int edge_x = drag->resize_left ? -1 : (drag->resize_right ? 1 : 0);
+                int edge_y = drag->resize_top ? -1 : (drag->resize_bottom ? 1 : 0);
+                dwindle_resize_edge(&view->workspace->layout, view, edge_x, edge_y, step_x, step_y);
                 server_arrange(server);
             }
         } else {
@@ -1094,6 +1102,8 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
                 server->drag.last_y = server->cursor->y;
                 server->drag.restore_tiled = false;
                 server->drag.tiled_resize = false;
+                server->drag.resize_acc_x = 0.0;
+                server->drag.resize_acc_y = 0.0;
 
                 int offset_x = 0;
                 int offset_y = 0;

@@ -49,6 +49,7 @@ View *dwindle_focused_view(DwindleLayout *layout);
 View *dwindle_first_view(DwindleLayout *layout);
 void dwindle_move_focus(DwindleLayout *layout, int dx, int dy);
 void dwindle_resize(DwindleLayout *layout, int dx, int dy);
+void dwindle_resize_edge(DwindleLayout *layout, View *view, int edge_x, int edge_y, int dx, int dy);
 bool dwindle_move_view(DwindleLayout *layout, int dx, int dy);
 void dwindle_swap_views(DwindleLayout *layout, View *a, View *b);
 View *dwindle_view_at(DwindleLayout *layout, int x, int y);

@@ -77,6 +77,9 @@ typedef struct DragState {
     int orig_y;
     int orig_width;
     int orig_height;
+    /* Sub-pixel leftovers so slow drags are not lost to truncation. */
+    double resize_acc_x;
+    double resize_acc_y;
 } DragState;
 
 typedef struct PopupSurface {

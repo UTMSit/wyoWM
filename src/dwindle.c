@@ -592,6 +592,58 @@ void dwindle_resize(DwindleLayout *layout, int dx, int dy) {
     }
 }
 
+/*
+ * Resize by dragging a specific window edge. Unlike dwindle_resize(), which
+ * grows the focused view from every ancestor split, this moves only the split
+ * boundary that the grabbed edge actually lies on, so the edge follows the
+ * pointer 1:1 whichever side of the window was grabbed.
+ */
+void dwindle_resize_edge(DwindleLayout *layout, View *view, int edge_x, int edge_y, int dx, int dy) {
+    if (!layout || !layout->root || !view) return;
+
+    DwindleNode *node = find_leaf(layout->root, view);
+    if (!node) return;
+
+    /*
+     * The right/bottom edge of a view is the boundary of an ancestor split
+     * where the view is the first child; its left/top edge is the boundary
+     * where it is the second child. The nearest such ancestor owns the
+     * grabbed edge; outer edges (no such ancestor) are pinned to the output
+     * and cannot move.
+     */
+    if (dx != 0 && edge_x != 0) {
+        for (DwindleNode *n = node; n && n->parent; n = n->parent) {
+            DwindleNode *parent = n->parent;
+            int idx = child_index(parent, n);
+            if (idx < 0) break;
+            if (parent->split == SPLIT_VERTICAL && parent->width > 0 &&
+                ((edge_x < 0 && idx == 1) || (edge_x > 0 && idx == 0))) {
+                parent->split_ratio += (double)dx / (double)parent->width;
+                parent->split_ratio = clamp_ratio(parent->split_ratio);
+                break;
+            }
+        }
+    }
+
+    if (dy != 0 && edge_y != 0) {
+        for (DwindleNode *n = node; n && n->parent; n = n->parent) {
+            DwindleNode *parent = n->parent;
+            int idx = child_index(parent, n);
+            if (idx < 0) break;
+            if (parent->split == SPLIT_HORIZONTAL && parent->height > 0 &&
+                ((edge_y < 0 && idx == 1) || (edge_y > 0 && idx == 0))) {
+                parent->split_ratio += (double)dy / (double)parent->height;
+                parent->split_ratio = clamp_ratio(parent->split_ratio);
+                break;
+            }
+        }
+    }
+
+    if (layout->width > 0 && layout->height > 0) {
+        dwindle_arrange(layout, layout->width, layout->height);
+    }
+}
+
 bool dwindle_move_view(DwindleLayout *layout, int dx, int dy) {
     if (!layout || !layout->root) return false;
 
