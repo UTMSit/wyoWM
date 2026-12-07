@@ -582,8 +582,13 @@ void server_view_mapped(Server *server, View *view) {
         /*
          * The view's workspace is not shown anywhere (it remapped while the
          * user was on another workspace). Keep it in its layout so it comes
-         * back arranged, but leave it hidden for now.
+         * back arranged, but make sure it is hidden: handle_map enabled the
+         * scene node again, and neither floating nor fullscreen views are
+         * hidden by workspace_show()/workspace_hide() bookkeeping.
          */
+        if (view->root_tree) {
+            wlr_scene_node_set_enabled(&view->root_tree->node, false);
+        }
         if (!view->tiled && !view->floating && !view->fullscreen) {
             workspace_add_view(view->workspace, view);
             view->tiled = true;
@@ -698,12 +703,9 @@ static void server_release_workspace_if_empty(Server *server, Workspace *ws) {
         }
     }
     if (!replacement) {
-        wl_list_for_each(w, &server->workspaces, link) {
-            if (w != ws && !w->output) {
-                replacement = w;
-                break;
-            }
-        }
+        /* Same rule as above: never move a non-empty workspace here. */
+        fprintf(stderr, "wyowm: output %s left without a workspace\n",
+            out->wlr_output && out->wlr_output->name[0] ? out->wlr_output->name : "?");
     }
 
     out->active_workspace = replacement;

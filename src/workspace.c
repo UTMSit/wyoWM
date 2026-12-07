@@ -129,6 +129,71 @@ void workspace_remove_view(Workspace *ws, View *view) {
     }
 }
 
+#ifdef WYO_WS_DEBUG
+/*
+ * Debug-only invariant check: catches workspace/output bookkeeping getting
+ * corrupted (double-active workspaces, views enabled on the wrong workspace,
+ * stale membership lists) so a churn test can pinpoint the faulty transition.
+ */
+void workspace_debug_check(Server *server) {
+    if (!server) return;
+
+    Output *a;
+    wl_list_for_each(a, &server->outputs, link) {
+        Workspace *aws = a->active_workspace;
+        if (!aws) {
+            fprintf(stderr, "VIOLATION output %s has no active workspace\n", a->wlr_output->name);
+            continue;
+        }
+        if (aws->output != a) {
+            fprintf(stderr, "VIOLATION output %s active=%d but ws->output is %s\n",
+                a->wlr_output->name, aws->id,
+                aws->output && aws->output->wlr_output ? aws->output->wlr_output->name : "none");
+        }
+        Output *b;
+        wl_list_for_each(b, &server->outputs, link) {
+            if (a == b) continue;
+            if (b->active_workspace == aws) {
+                fprintf(stderr, "VIOLATION workspace %d active on %s and %s\n",
+                    aws->id, a->wlr_output->name, b->wlr_output->name);
+            }
+        }
+    }
+
+    View *v;
+    wl_list_for_each(v, &server->views, link) {
+        if (!v->mapped || !v->root_tree) continue;
+        Workspace *ws = v->workspace;
+        bool active = false;
+        Output *o;
+        wl_list_for_each(o, &server->outputs, link) {
+            if (ws && o->active_workspace == ws) active = true;
+        }
+        bool enabled = v->root_tree->node.enabled;
+        if (active && !enabled && !v->sticky) {
+            fprintf(stderr, "VIOLATION view %p (%s) hidden but ws=%d is active\n",
+                (void *)v, view_app_id(v), ws ? ws->id : -1);
+        }
+        if (!active && enabled && !v->sticky) {
+            fprintf(stderr, "VIOLATION view %p (%s) visible but ws=%d is not active\n",
+                (void *)v, view_app_id(v), ws ? ws->id : -1);
+        }
+        if (ws) {
+            int list_ws = workspace_containing_view(server, v);
+            if (list_ws != -1 && list_ws != ws->id) {
+                fprintf(stderr, "VIOLATION view %p (%s) ws=%d but listed in %d\n",
+                    (void *)v, view_app_id(v), ws->id, list_ws);
+            }
+            if (v->output && ws->output && v->output != ws->output) {
+                fprintf(stderr, "VIOLATION view %p (%s) output %s but ws=%d on %s\n",
+                    (void *)v, view_app_id(v), v->output->wlr_output->name, ws->id,
+                    ws->output->wlr_output->name);
+            }
+        }
+    }
+}
+#endif
+
 int workspace_containing_view(Server *server, View *view) {
     if (!server || !view) return -1;
     Workspace *ws;
@@ -317,12 +382,14 @@ void server_switch_workspace(Server *server, Output *output, int id) {
 			}
 
 			if (!replacement) {
-				wl_list_for_each(w, &server->workspaces, link) {
-					if (w != target && !w->output) {
-						replacement = w;
-						break;
-					}
-				}
+				/*
+				 * Never pull a workspace that still has windows onto
+				 * this output as a fallback: that teleports its views
+				 * to another monitor. Leave the output empty until the
+				 * next explicit switch instead.
+				 */
+				fprintf(stderr, "wyowm: output %s left without a workspace\n",
+					old_out->wlr_output && old_out->wlr_output->name[0] ? old_out->wlr_output->name : "?");
 			}
 
 			old_out->active_workspace = replacement;
