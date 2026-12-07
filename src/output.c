@@ -266,6 +266,8 @@ Output *output_create(Server *server, struct wlr_output *wlr_output) {
         view->output = output;
         if (!view->mapped) continue;
         if (output->active_workspace) {
+            fprintf(stderr, "wyowm: view %p (%s) homed to workspace %d on output add\n",
+                (void *)view, view_app_id(view), output->active_workspace->id);
             view->workspace = output->active_workspace;
             dwindle_add_view(&output->active_workspace->layout, view);
             view->tiled = true;

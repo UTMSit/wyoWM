@@ -570,6 +570,12 @@ void server_view_mapped(Server *server, View *view) {
         view->output = view->workspace->output;
     }
 
+    fprintf(stderr, "wyowm: map %p (%s) ws=%d out=%s tiled=%d floating=%d\n",
+        (void *)view, view_app_id(view),
+        view->workspace ? view->workspace->id : -1,
+        view->output && view->output->wlr_output ? view->output->wlr_output->name : "-",
+        view->tiled, view->floating);
+
     if (!view->workspace) return;
 
     if (!view->output) {
@@ -719,6 +725,8 @@ void server_view_unmapped(Server *server, View *view) {
     if (view->workspace) {
         workspace_remove_view(view->workspace, view);
     }
+    fprintf(stderr, "wyowm: unmap %p (%s) ws=%d\n", (void *)view, view_app_id(view),
+        view->workspace ? view->workspace->id : -1);
     view->output = NULL;
     view->tiled = false;
 
@@ -759,6 +767,7 @@ void server_view_destroyed(Server *server, View *view) {
         workspace_remove_view(ws, view);
         view->workspace = NULL;
     }
+    fprintf(stderr, "wyowm: destroy %p (%s) ws=%d\n", (void *)view, view_app_id(view), ws ? ws->id : -1);
     view->output = NULL;
     view->tiled = false;
 

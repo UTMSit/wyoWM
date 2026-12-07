@@ -24,6 +24,19 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data);
 static void handle_request_move(struct wl_listener *listener, void *data);
 static void handle_request_resize(struct wl_listener *listener, void *data);
 static void handle_new_popup(struct wl_listener *listener, void *data);
+
+const char *view_app_id(View *view) {
+    if (!view) return "?";
+    if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel) {
+        return view->xdg.toplevel->app_id ? view->xdg.toplevel->app_id : "?";
+    }
+#if defined(WYO_HAS_XWAYLAND)
+    if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface) {
+        return view->xwayland.xsurface->class ? view->xwayland.xsurface->class : "?";
+    }
+#endif
+    return "?";
+}
 static void handle_scene_node_destroy(struct wl_listener *listener, void *data);
 static void check_sticky(View *view);
 static void handle_surface_destroy(struct wl_listener *listener, void *data);

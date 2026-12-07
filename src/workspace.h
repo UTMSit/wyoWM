@@ -29,6 +29,7 @@ void workspace_destroy(Workspace *workspace);
 
 void workspace_add_view(Workspace *workspace, View *view);
 void workspace_remove_view(Workspace *workspace, View *view);
+int workspace_containing_view(struct Server *server, View *view);
 
 View *workspace_focused_view(Workspace *workspace);
 View *workspace_first_view(Workspace *workspace);

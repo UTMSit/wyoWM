@@ -82,6 +82,11 @@ void workspaces_destroy(Server *server) {
 void workspace_add_view(Workspace *ws, View *view) {
     if (!ws || !view) return;
 
+    if (view->workspace && view->workspace != ws) {
+        fprintf(stderr, "wyowm: view %p (%s) moved from workspace %d to %d\n",
+            (void *)view, view_app_id(view), view->workspace->id, ws->id);
+    }
+
     WorkspaceView *existing;
     wl_list_for_each(existing, &ws->views, link) {
         if (existing->view == view) {
@@ -122,6 +127,18 @@ void workspace_remove_view(Workspace *ws, View *view) {
             break;
         }
     }
+}
+
+int workspace_containing_view(Server *server, View *view) {
+    if (!server || !view) return -1;
+    Workspace *ws;
+    wl_list_for_each(ws, &server->workspaces, link) {
+        WorkspaceView *wv;
+        wl_list_for_each(wv, &ws->views, link) {
+            if (wv->view == view) return ws->id;
+        }
+    }
+    return -1;
 }
 
 View *workspace_focused_view(Workspace *ws) {
@@ -264,6 +281,10 @@ void server_switch_workspace(Server *server, Output *output, int id) {
 	}
 
 	if (!target || target == current) return;
+
+	fprintf(stderr, "wyowm: workspace %d -> %d on %s\n",
+		current ? current->id : -1, target->id,
+		output->wlr_output && output->wlr_output->name[0] ? output->wlr_output->name : "?");
 
 	View *source_fs = output_fullscreen_view(output);
 	if (source_fs && server->active_constraint) {

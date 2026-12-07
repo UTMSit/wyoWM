@@ -3,6 +3,7 @@
 #include "server.h"
 #include "workspace.h"
 #include "output.h"
+#include "view.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -78,7 +79,7 @@ static void ipc_build_workspaces(Server *server, char *out, size_t out_size) {
     bool first = true;
     wl_list_for_each(ws, &server->workspaces, link) {
         bool focused = (active && active->active_workspace == ws);
-        bool empty = wl_list_empty(&ws->views);
+        bool empty = workspace_empty(server, ws);
 
         const char *output_name = "";
         if (ws->output && ws->output->wlr_output && ws->output->wlr_output->name[0]) {
@@ -115,6 +116,57 @@ static void ipc_build_workspaces(Server *server, char *out, size_t out_size) {
     }
 }
 
+static void ipc_build_views(Server *server, char *out, size_t out_size) {
+    if (!out || out_size == 0) return;
+
+    size_t off = 0;
+    int n = snprintf(out + off, out_size - off, "{\"views\":[");
+    if (n < 0 || (size_t)n >= out_size - off) {
+        out[out_size - 1] = '\0';
+        return;
+    }
+    off += (size_t)n;
+
+    bool first = true;
+    View *view;
+    wl_list_for_each(view, &server->views, link) {
+        const char *output_name = "";
+        if (view->output && view->output->wlr_output && view->output->wlr_output->name[0]) {
+            output_name = view->output->wlr_output->name;
+        }
+
+        if (!first) {
+            n = snprintf(out + off, out_size - off, ",");
+            if (n < 0 || (size_t)n >= out_size - off) {
+                out[out_size - 1] = '\0';
+                return;
+            }
+            off += (size_t)n;
+        }
+        first = false;
+
+        n = snprintf(out + off, out_size - off,
+            "{\"app\":\"%s\",\"ptr\":\"%p\",\"ws\":%d,\"list_ws\":%d,\"output\":\"%s\","
+            "\"mapped\":%s,\"tiled\":%s,\"floating\":%s,\"geom\":[%d,%d,%d,%d]}",
+            view_app_id(view), (void *)view,
+            view->workspace ? view->workspace->id : -1,
+            workspace_containing_view(server, view),
+            output_name,
+            view->mapped ? "true" : "false",
+            view->tiled ? "true" : "false",
+            view->floating ? "true" : "false",
+            view->x, view->y, view->width, view->height);
+
+        if (n < 0 || (size_t)n >= out_size - off) {
+            out[out_size - 1] = '\0';
+            return;
+        }
+        off += (size_t)n;
+    }
+
+    snprintf(out + off, out_size - off, "]}");
+}
+
 static void ipc_process_command(IPCClient *client, char *line) {
     if (!client || !line) return;
 
@@ -127,6 +179,14 @@ static void ipc_process_command(IPCClient *client, char *line) {
     if (!strcasecmp(cmd, "workspaces")) {
         char buf[8192];
         ipc_build_workspaces(server, buf, sizeof(buf));
+        ipc_write_all(client->fd, buf, strlen(buf));
+        ipc_write_all(client->fd, "\n", 1);
+        return;
+    }
+
+    if (!strcasecmp(cmd, "views")) {
+        char buf[8192];
+        ipc_build_views(server, buf, sizeof(buf));
         ipc_write_all(client->fd, buf, strlen(buf));
         ipc_write_all(client->fd, "\n", 1);
         return;
