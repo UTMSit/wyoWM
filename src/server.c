@@ -588,8 +588,25 @@ void server_view_mapped(Server *server, View *view) {
             if (out) {
                 int width = view->width > 0 ? view->width : 640;
                 int height = view->height > 0 ? view->height : 480;
-                int x = (out->width - width) / 2;
-                int y = (out->height - height) / 2;
+                int x, y;
+#if defined(WYO_HAS_XWAYLAND)
+                bool client_positioned = view->type == VIEW_TYPE_XWAYLAND &&
+                    view->xwayland.xsurface &&
+                    view->xwayland.xsurface->override_redirect;
+                if (client_positioned) {
+                    /* X11 popups/menus pick their own spot (e.g. a corner). */
+                    x = view->xwayland.xsurface->x - out->x;
+                    y = view->xwayland.xsurface->y - out->y;
+                } else
+#endif
+                {
+                    x = (out->width - width) / 2;
+                    y = (out->height - height) / 2;
+                }
+                if (x < 0) x = 0;
+                if (y < 0) y = 0;
+                if (x + width > out->width) x = out->width - width;
+                if (y + height > out->height) y = out->height - height;
                 if (x < 0) x = 0;
                 if (y < 0) y = 0;
                 view_set_geometry(view, x, y, width, height);

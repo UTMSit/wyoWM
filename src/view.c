@@ -672,6 +672,7 @@ static void handle_xwayland_request_activate(struct wl_listener *listener, void 
 static void handle_xwayland_request_close(struct wl_listener *listener, void *data);
 static void handle_xwayland_destroy(struct wl_listener *listener, void *data);
 static void handle_xwayland_commit(struct wl_listener *listener, void *data);
+static void xwayland_reveal_degenerate(View *view);
 
 static void handle_xwayland_associate(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, xwayland.associate);
@@ -699,6 +700,7 @@ static void handle_xwayland_commit(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, xwayland.commit);
     (void)data;
     if (!view || !view->mapped) return;
+    xwayland_reveal_degenerate(view);
     view_foreign_sync_meta(view);
     view_cache_buffer(view);
 }
@@ -722,12 +724,57 @@ static void handle_xwayland_dissociate(struct wl_listener *listener, void *data)
     }
 }
 
+static void xwayland_reveal_degenerate(View *view) {
+	if (!view || !view->degenerate_hidden) return;
+
+	struct wlr_xwayland_surface *xsurface = view->xwayland.xsurface;
+	if (!xsurface) return;
+
+	int width = xsurface->width;
+	int height = xsurface->height;
+	if (xsurface->surface && (width <= 0 || height <= 0)) {
+		width = xsurface->surface->current.width;
+		height = xsurface->surface->current.height;
+	}
+	if (width < 8 || height < 8) return;
+
+	view->degenerate_hidden = false;
+	if (view->root_tree) {
+		wlr_scene_node_set_enabled(&view->root_tree->node, true);
+	}
+	if (view->scene_tree) {
+		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
+	}
+	if (view->server && !view->server->shutting_down) {
+		server_view_mapped(view->server, view);
+		view_foreign_create(view);
+		view_foreign_sync(view);
+		view_play_open_animation(view);
+	}
+}
+
 static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	View *view = wl_container_of(listener, view, xwayland.map);
 	(void)data;
 	if (!view || !view->server || view->server->shutting_down) return;
 
 	view->mapped = true;
+
+	/*
+	 * Some X11 clients map a 1x1 placeholder before their real window.
+	 * Keep it hidden until it grows, otherwise it shows up as a tiny
+	 * ungrabable window in the middle of the screen (e.g. Steam startup).
+	 */
+	struct wlr_xwayland_surface *xsurface = view->xwayland.xsurface;
+	int width = xsurface ? xsurface->width : view->width;
+	int height = xsurface ? xsurface->height : view->height;
+	if (width > 0 && height > 0 && (width < 8 || height < 8)) {
+		view->degenerate_hidden = true;
+		if (view->root_tree) {
+			wlr_scene_node_set_enabled(&view->root_tree->node, false);
+		}
+		return;
+	}
 
 	animation_set_target(&view->opacity, 0.0, 0, EASING_LINEAR, NULL);
 	view_apply_opacity(view);
@@ -749,6 +796,7 @@ static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
     if (view->server->shutting_down) return;
     if (!view->mapped) return;
     view->mapped = false;
+    view->degenerate_hidden = false;
     struct wlr_scene_buffer *sb = view_find_surface_buffer(view);
     struct wlr_buffer *buf = sb ? sb->buffer : NULL;
     if (!buf) {
@@ -788,6 +836,7 @@ static void handle_xwayland_request_configure(struct wl_listener *listener, void
     struct wlr_xwayland_surface_configure_event *event = data;
     if (!view || !view->xwayland.xsurface || !event) return;
     if (!view->xwayland.xsurface->surface) return;
+    xwayland_reveal_degenerate(view);
     if (view->floating || !view->tiled) {
         wlr_xwayland_surface_configure(event->surface, event->x, event->y, event->width, event->height);
         int rel_x = event->x;

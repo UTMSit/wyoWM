@@ -62,6 +62,7 @@ typedef struct View {
     bool dragging;
     bool sticky;
     bool closing;
+    bool degenerate_hidden;
     struct Output *closing_output;
     struct wlr_buffer *close_buffer;
     struct wlr_scene_buffer *closing_scene;
