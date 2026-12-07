@@ -30,6 +30,8 @@
 #define BLUR_MODE_ALL 0
 #define BLUR_MODE_SKIP 1
 #define BLUR_MODE_ONLY 2
+/* Render everything in a tree on top, without frame-done duplicates. */
+#define BLUR_MODE_ABOVE 3
 
 static BlurContext g_blur = {0};
 static bool g_blur_tried = false;
@@ -627,10 +629,17 @@ static void render_scene_tree(
 			needs_blur = rule != NULL;
 		}
 
+		/*
+		 * Popups are drawn by their parent window, so they must follow it
+		 * into the post-blur pass even without a blur rule of their own.
+		 */
+		bool is_popup = ss && ss->surface &&
+			wlr_xdg_popup_try_from_wlr_surface(ss->surface) != NULL;
+
 		if (blur_mode == BLUR_MODE_SKIP && needs_blur) {
 			continue;
 		}
-		if (blur_mode == BLUR_MODE_ONLY && !needs_blur) {
+		if (blur_mode == BLUR_MODE_ONLY && !needs_blur && !is_popup) {
 			continue;
 		}
 
@@ -680,7 +689,13 @@ static void render_scene_tree(
 
 		wlr_render_pass_add_texture(pass, &opts);
 
-		if (ss && ss->surface) {
+		/*
+		 * Surfaces redrawn in BLUR_MODE_ABOVE (and extra popups in
+		 * BLUR_MODE_ONLY) were already rendered in the sharp pass, so
+		 * their frame callbacks have been queued there already.
+		 */
+		if (ss && ss->surface && blur_mode != BLUR_MODE_ABOVE &&
+		    !(blur_mode == BLUR_MODE_ONLY && !needs_blur)) {
 			fsl_push(surfaces, ss->surface);
 		}
 	}
@@ -965,6 +980,32 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		BLUR_MODE_ONLY,
 		output
 	);
+
+	/*
+	 * Re-rendering blurred windows above the sharp backdrop would bury
+	 * everything that normally stacks above them: layer surfaces (bar,
+	 * their popups/submenus), fullscreen views and drag icons. Redraw
+	 * those trees last so the final frame keeps the scene's z-order.
+	 */
+	struct wlr_scene_tree *above_trees[] = {
+		server->layer_tree,
+		server->fullscreen_tree,
+		server->drag_icon_tree,
+	};
+	for (size_t i = 0; i < sizeof(above_trees) / sizeof(above_trees[0]); i++) {
+		render_scene_tree(
+			pass,
+			server->renderer,
+			above_trees[i],
+			-output->x,
+			-output->y,
+			scale,
+			&owned,
+			&surfaces,
+			BLUR_MODE_ABOVE,
+			output
+		);
+	}
 
 	pixman_region32_t damage;
 	pixman_region32_init_rect(&damage, 0, 0, ow, oh);
