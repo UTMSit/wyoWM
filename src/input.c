@@ -7,6 +7,7 @@
 #include "layer.h"
 #include "listener.h"
 #include <wlr/types/wlr_layer_shell_v1.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -743,30 +744,45 @@ static void process_drag(Server *server) {
 
         view_set_geometry(view, new_x, new_y, view->width, view->height);
     } else if (server->drag.resize) {
-			if (server->drag.tiled_resize && view->workspace) {
-				if (inc_dx != 0.0 || inc_dy != 0.0) {
-					dwindle_resize(&view->workspace->layout, (int)inc_dx, (int)inc_dy);
-					server_arrange(server);
-				}
-        } else {
-            int offset_x = 0;
-            int offset_y = 0;
+        DragState *drag = &server->drag;
 
-            if (view->output) {
-                offset_x = view->output->x;
-                offset_y = view->output->y;
+        /* Dragging away from the grabbed edge grows the window. */
+        int grow_dx = drag->resize_right ? (int)inc_dx : (drag->resize_left ? -(int)inc_dx : 0);
+        int grow_dy = drag->resize_bottom ? (int)inc_dy : (drag->resize_top ? -(int)inc_dy : 0);
+
+        if (drag->tiled_resize && view->workspace) {
+            if (grow_dx != 0 || grow_dy != 0) {
+                dwindle_resize(&view->workspace->layout, grow_dx, grow_dy);
+                server_arrange(server);
+            }
+        } else {
+            int new_x = drag->orig_x;
+            int new_y = drag->orig_y;
+            int new_width = drag->orig_width;
+            int new_height = drag->orig_height;
+
+            if (drag->resize_right) new_width += (int)total_dx;
+            if (drag->resize_left) {
+                new_width -= (int)total_dx;
+                new_x += (int)total_dx;
+            }
+            if (drag->resize_bottom) new_height += (int)total_dy;
+            if (drag->resize_top) {
+                new_height -= (int)total_dy;
+                new_y += (int)total_dy;
             }
 
-            int rel_x = view->x - offset_x;
-            int rel_y = view->y - offset_y;
+            const int min_size = 100;
+            if (new_width < min_size) {
+                if (drag->resize_left) new_x = drag->orig_x + drag->orig_width - min_size;
+                new_width = min_size;
+            }
+            if (new_height < min_size) {
+                if (drag->resize_top) new_y = drag->orig_y + drag->orig_height - min_size;
+                new_height = min_size;
+            }
 
-            int new_width = server->drag.orig_width + (int)total_dx;
-            int new_height = server->drag.orig_height + (int)total_dy;
-
-            if (new_width < 100) new_width = 100;
-            if (new_height < 100) new_height = 100;
-
-            view_set_geometry(view, rel_x, rel_y, new_width, new_height);
+            view_set_geometry(view, new_x, new_y, new_width, new_height);
         }
     }
 }
@@ -1103,6 +1119,32 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
                     if (view->tiled && view->output) {
                         server->drag.tiled_resize = true;
                     }
+
+                    /*
+                     * Resize from the edge/corner the pointer grabbed, not
+                     * always from the bottom-right: split the window into
+                     * thirds per axis and pick the nearest edge(s).
+                     */
+                    double gx = server->cursor->x - (double)view->x;
+                    double gy = server->cursor->y - (double)view->y;
+                    int zone_x = 0;
+                    int zone_y = 0;
+                    if (view->width > 0) {
+                        if (gx < view->width / 3.0) zone_x = -1;
+                        else if (gx > view->width * 2.0 / 3.0) zone_x = 1;
+                    }
+                    if (view->height > 0) {
+                        if (gy < view->height / 3.0) zone_y = -1;
+                        else if (gy > view->height * 2.0 / 3.0) zone_y = 1;
+                    }
+                    if (zone_x == 0 && zone_y == 0) {
+                        zone_x = 1;
+                        zone_y = 1;
+                    }
+                    server->drag.resize_left = zone_x < 0;
+                    server->drag.resize_right = zone_x > 0;
+                    server->drag.resize_top = zone_y < 0;
+                    server->drag.resize_bottom = zone_y > 0;
                 }
 
                 wlr_seat_pointer_clear_focus(server->seat);
@@ -1565,6 +1607,21 @@ static void handle_request_set_cursor(struct wl_listener *listener, void *data) 
 void input_reload_cursor(Server *server) {
     if (!server || !server->cursor) {
         return;
+    }
+
+    /*
+     * Xwayland and X11 clients (including XWayland launched later) pick
+     * their cursor theme from the environment, not from our wlroots
+     * xcursor manager. Export the configured theme so X11 apps match the
+     * Wayland session instead of falling back to the plain X cursor.
+     */
+    if (server->config.cursor_theme[0]) {
+        setenv("XCURSOR_THEME", server->config.cursor_theme, 1);
+    }
+    if (server->config.cursor_size > 0) {
+        char size_buf[16];
+        snprintf(size_buf, sizeof(size_buf), "%d", server->config.cursor_size);
+        setenv("XCURSOR_SIZE", size_buf, 1);
     }
 
     if (server->xcursor_manager) {

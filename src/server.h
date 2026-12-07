@@ -61,6 +61,10 @@ typedef struct DragState {
     bool active;
     bool move;
     bool resize;
+    bool resize_left;
+    bool resize_right;
+    bool resize_top;
+    bool resize_bottom;
     bool restore_tiled;
     bool tiled_resize;
     struct View *view;

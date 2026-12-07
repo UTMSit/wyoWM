@@ -564,14 +564,22 @@ void dwindle_resize(DwindleLayout *layout, int dx, int dy) {
 
         if (idx < 0) break;
 
+        /*
+         * split_ratio is the fraction given to the first child, so a
+         * positive delta grows the first child and shrinks the second.
+         * Flip it for the second child to make positive dx/dy always grow
+         * the focused view, whichever side of the split it is on.
+         */
+        int dir = idx == 0 ? 1 : -1;
+
         if (parent->split == SPLIT_VERTICAL && dx != 0 && parent->width > 0) {
-            double delta = (double)dx / (double)parent->width;
+            double delta = dir * (double)dx / (double)parent->width;
             parent->split_ratio += delta;
             parent->split_ratio = clamp_ratio(parent->split_ratio);
         }
 
         if (parent->split == SPLIT_HORIZONTAL && dy != 0 && parent->height > 0) {
-            double delta = (double)dy / (double)parent->height;
+            double delta = dir * (double)dy / (double)parent->height;
             parent->split_ratio += delta;
             parent->split_ratio = clamp_ratio(parent->split_ratio);
         }
