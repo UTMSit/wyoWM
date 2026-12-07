@@ -437,17 +437,18 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     if (!server->xwayland) return;
     setenv("DISPLAY", server->xwayland->display_name, 1);
     wlr_xwayland_set_seat(server->xwayland, server->seat);
-    if (server->xcursor_manager) {
-        struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(server->xcursor_manager, "left_ptr", 1);
-        if (xcursor && xcursor->image_count > 0) {
-            struct wlr_xcursor_image *image = xcursor->images[0];
-            struct wlr_buffer *buf = xcursor_image_to_buffer(server, image);
-            if (buf) {
-                wlr_xwayland_set_cursor(server->xwayland, buf, image->hotspot_x, image->hotspot_y);
-                wlr_buffer_drop(buf);
-            }
-        }
-    }
+    server_xwayland_update_cursor(server);
+}
+
+void server_xwayland_update_cursor(Server *server) {
+    if (!server || !server->xwayland || !server->xcursor_manager) return;
+    struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(server->xcursor_manager, "left_ptr", 1);
+    if (!xcursor || xcursor->image_count == 0) return;
+    struct wlr_xcursor_image *image = xcursor->images[0];
+    struct wlr_buffer *buf = xcursor_image_to_buffer(server, image);
+    if (!buf) return;
+    wlr_xwayland_set_cursor(server->xwayland, buf, image->hotspot_x, image->hotspot_y);
+    wlr_buffer_drop(buf);
 }
 
 static void handle_xwayland_new_surface(struct wl_listener *listener, void *data) {
@@ -460,6 +461,10 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, xwayland_destroy);
     (void)data;
     server->xwayland = NULL;
+}
+#else
+void server_xwayland_update_cursor(Server *server) {
+    (void)server;
 }
 #endif
 

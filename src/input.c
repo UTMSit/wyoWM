@@ -1658,6 +1658,9 @@ void input_reload_cursor(Server *server) {
     }
 
     wlr_cursor_set_xcursor(server->cursor, server->xcursor_manager, "left_ptr");
+
+    /* Keep Xwayland's own cursor on the same theme after a reload. */
+    server_xwayland_update_cursor(server);
 }
 
 void input_init(Server *server) {

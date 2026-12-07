@@ -199,6 +199,7 @@ void server_focus_view(struct Server *server, View *view);
 void server_focus_surface(struct Server *server, struct wlr_surface *surface);
 void server_arrange(struct Server *server);
 void server_reload_config(struct Server *server);
+void server_xwayland_update_cursor(struct Server *server);
 void server_update_output_manager_config(struct Server *server);
 void server_apply_output_rules(struct Server *server);
 
