@@ -184,6 +184,22 @@ static void ipc_process_command(IPCClient *client, char *line) {
         return;
     }
 
+#ifdef WYO_WS_DEBUG
+    if (!strncasecmp(cmd, "actout ", 7)) {
+        int idx = atoi(cmd + 7);
+        Output *o;
+        int i = 0;
+        wl_list_for_each(o, &server->outputs, link) {
+            if (i++ == idx) {
+                server->active_output = o;
+                fprintf(stderr, "WYODBG active output -> %s\n", o->wlr_output->name);
+                break;
+            }
+        }
+        return;
+    }
+#endif
+
     if (!strcasecmp(cmd, "views")) {
         char buf[8192];
         ipc_build_views(server, buf, sizeof(buf));
@@ -215,6 +231,9 @@ static void ipc_process_command(IPCClient *client, char *line) {
             if (out) {
                 server_switch_workspace(server, out, id);
             }
+#ifdef WYO_WS_DEBUG
+            workspace_debug_check(server);
+#endif
         }
 
         char buf[8192];
