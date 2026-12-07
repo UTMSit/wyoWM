@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <limits.h>
 #include "compat.h"
 #include <xkbcommon/xkbcommon.h>
@@ -1626,6 +1627,77 @@ static void handle_request_set_cursor(struct wl_listener *listener, void *data) 
 	cursor_show_default(server);
 }
 
+/*
+ * X11 apps commonly fall back to the Xcursor theme named "default" when they
+ * don't pick up XCURSOR_THEME (toolkits without an XSETTINGS daemon, older
+ * apps). If no "default" theme exists they show the basic X cursor. Provide a
+ * wyoWM-owned fallback theme in the cache dir that inherits the configured
+ * theme, and put it on XCURSOR_PATH.
+ */
+static void input_setup_xcursor_fallback(Server *server) {
+    const char *theme = server->config.cursor_theme;
+    if (!theme[0]) return;
+
+    const char *cache_home = getenv("XDG_CACHE_HOME");
+    const char *home = getenv("HOME");
+    char base[PATH_MAX];
+
+    if (cache_home && cache_home[0]) {
+        snprintf(base, sizeof(base), "%s/wyowm", cache_home);
+    } else if (home && home[0]) {
+        snprintf(base, sizeof(base), "%s/.cache/wyowm", home);
+    } else {
+        return;
+    }
+
+    char xcursor_dir[PATH_MAX];
+    char theme_dir[PATH_MAX];
+    char index_path[PATH_MAX];
+
+    snprintf(xcursor_dir, sizeof(xcursor_dir), "%s/xcursor", base);
+    snprintf(theme_dir, sizeof(theme_dir), "%s/default", xcursor_dir);
+    snprintf(index_path, sizeof(index_path), "%s/index.theme", theme_dir);
+
+    if (mkdir(base, 0755) < 0 && errno != EEXIST) return;
+    if (mkdir(xcursor_dir, 0755) < 0 && errno != EEXIST) return;
+    if (mkdir(theme_dir, 0755) < 0 && errno != EEXIST) return;
+
+    char content[512];
+    int len = snprintf(content, sizeof(content),
+        "[Icon Theme]\nName=Default\nComment=wyoWM fallback\nInherits=%s\n", theme);
+    if (len <= 0 || (size_t)len >= sizeof(content)) return;
+
+    char old[sizeof(content)];
+    size_t old_len = 0;
+    FILE *f = fopen(index_path, "r");
+    if (f) {
+        old_len = fread(old, 1, sizeof(old) - 1, f);
+        fclose(f);
+    }
+    old[old_len] = '\0';
+
+    if (strcmp(old, content) != 0) {
+        f = fopen(index_path, "w");
+        if (!f) return;
+        if (fwrite(content, 1, (size_t)len, f) != (size_t)len) {
+            fclose(f);
+            return;
+        }
+        fclose(f);
+    }
+
+    const char *old_path = getenv("XCURSOR_PATH");
+    if (old_path && strstr(old_path, xcursor_dir)) return;
+
+    char new_path[PATH_MAX * 2];
+    if (old_path && old_path[0]) {
+        snprintf(new_path, sizeof(new_path), "%s:%s", xcursor_dir, old_path);
+    } else {
+        snprintf(new_path, sizeof(new_path), "%s:/usr/share/icons:/usr/share/pixmaps", xcursor_dir);
+    }
+    setenv("XCURSOR_PATH", new_path, 1);
+}
+
 void input_reload_cursor(Server *server) {
     if (!server || !server->cursor) {
         return;
@@ -1645,6 +1717,8 @@ void input_reload_cursor(Server *server) {
         snprintf(size_buf, sizeof(size_buf), "%d", server->config.cursor_size);
         setenv("XCURSOR_SIZE", size_buf, 1);
     }
+
+    input_setup_xcursor_fallback(server);
 
     if (server->xcursor_manager) {
         wlr_cursor_unset_image(server->cursor);
