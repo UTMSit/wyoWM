@@ -539,6 +539,34 @@ static void view_apply_geometry(View *view) {
 	int vh = 0;
 	view_visual_size(view, &vw, &vh);
 
+	struct wlr_scene_buffer *sb = view_find_surface_buffer(view);
+
+	/*
+	 * While a resize is dragged, never scale the client's buffer to the
+	 * new geometry: that stretches the old content until the client
+	 * commits a matching buffer. Show the buffer at its natural size,
+	 * anchored to the edge opposite the grab, so the grabbed edge follows
+	 * the pointer and the other edge stays put.
+	 */
+	if (sb && sb->buffer && view->server && view->server->drag.active &&
+	    view->server->drag.resize && view->server->drag.view == view) {
+		DragState *drag = &view->server->drag;
+		struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(sb);
+		int nw = ss && ss->surface ? ss->surface->current.width : sb->buffer->width;
+		int nh = ss && ss->surface ? ss->surface->current.height : sb->buffer->height;
+		if (nw <= 0) nw = sb->buffer->width;
+		if (nh <= 0) nh = sb->buffer->height;
+
+		int x = view->x;
+		int y = view->y;
+		if (drag->resize_left) x += view->width - nw;
+		if (drag->resize_top) y += view->height - nh;
+
+		wlr_scene_node_set_position(&view->root_tree->node, x, y);
+		wlr_scene_buffer_set_dest_size(sb, nw, nh);
+		return;
+	}
+
 	int cx = (int)lround(view->anim_x.current);
 	int cy = (int)lround(view->anim_y.current);
 
@@ -552,7 +580,6 @@ static void view_apply_geometry(View *view) {
 		wlr_scene_node_set_position(&view->root_tree->node, x, y);
 	}
 
-	struct wlr_scene_buffer *sb = view_find_surface_buffer(view);
 	if (sb && sb->buffer) {
 		wlr_scene_buffer_set_dest_size(sb, vw, vh);
 	}
