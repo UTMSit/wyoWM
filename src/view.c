@@ -1236,6 +1236,15 @@ void view_update_scene_parent(View *view) {
 void view_set_geometry(View *view, int x, int y, int width, int height) {
 	if (!view) return;
 
+	/*
+	 * Ignore degenerate window geometries (e.g. a couple of pixels) that
+	 * clients emit before their real size is known; rendering them as
+	 * windows leaves stray tiny windows on screen.
+	 */
+	if (width > 0 && height > 0 && (width < 8 || height < 8)) {
+		return;
+	}
+
 	int offset_x = 0;
 	int offset_y = 0;
 
