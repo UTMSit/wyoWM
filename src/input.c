@@ -1396,17 +1396,27 @@ static struct xkb_keymap *keyboard_build_keymap(Server *server, struct xkb_conte
 }
 void input_reload_keymaps(Server *server) {
     if (!server) return;
-    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    if (!context) return;
-    struct xkb_keymap *keymap = keyboard_build_keymap(server, context);
-    if (keymap) {
-        Keyboard *kb;
-        wl_list_for_each(kb, &server->keyboards, link) {
-            wlr_keyboard_set_keymap(kb->wlr_keyboard, keymap);
-        }
-        xkb_keymap_unref(keymap);
+
+    /*
+     * One context and one compiled keymap are shared by every keyboard:
+     * keymaps are immutable and refcounted, so devices can share the same
+     * object instead of each compiling an identical copy.
+     */
+    if (!server->xkb_context) {
+        server->xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     }
-    xkb_context_unref(context);
+    if (!server->xkb_context) return;
+
+    struct xkb_keymap *keymap = keyboard_build_keymap(server, server->xkb_context);
+    if (!keymap) return;
+
+    Keyboard *kb;
+    wl_list_for_each(kb, &server->keyboards, link) {
+        wlr_keyboard_set_keymap(kb->wlr_keyboard, keymap);
+    }
+
+    xkb_keymap_unref(server->xkb_keymap);
+    server->xkb_keymap = keymap;
 }
 static Keyboard *keyboard_create(Server *server, struct wlr_input_device *device) {
     Keyboard *keyboard = calloc(1, sizeof(Keyboard));
@@ -1421,23 +1431,16 @@ static Keyboard *keyboard_create(Server *server, struct wlr_input_device *device
         return NULL;
     }
 
-    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    if (!context) {
+    if (!server->xkb_keymap) {
+        input_reload_keymaps(server);
+    }
+    if (!server->xkb_keymap) {
         free(keyboard);
         return NULL;
     }
 
-    struct xkb_keymap *keymap = keyboard_build_keymap(server, context);
-
-    if (!keymap) {
-        xkb_context_unref(context);
-        free(keyboard);
-        return NULL;
-    }
-
-    wlr_keyboard_set_keymap(keyboard->wlr_keyboard, keymap);
-    xkb_keymap_unref(keymap);
-    xkb_context_unref(context);
+    /* wlr_keyboard_set_keymap() takes its own reference. */
+    wlr_keyboard_set_keymap(keyboard->wlr_keyboard, server->xkb_keymap);
 
     wlr_keyboard_set_repeat_info(keyboard->wlr_keyboard, 25, 600);
 
@@ -1648,6 +1651,10 @@ void input_destroy(Server *server) {
     }
     wl_list_init(&server->keyboards);
     server->active_keyboard = NULL;
+    xkb_keymap_unref(server->xkb_keymap);
+    server->xkb_keymap = NULL;
+    xkb_context_unref(server->xkb_context);
+    server->xkb_context = NULL;
     listener_remove(&server->request_start_drag);
     listener_remove(&server->start_drag);
     wlr_seat_set_keyboard(server->seat, NULL);

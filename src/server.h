@@ -106,6 +106,8 @@ typedef struct Server {
     struct wlr_cursor *cursor;
     struct wlr_xcursor_manager *xcursor_manager;
     struct wlr_keyboard *active_keyboard;
+    struct xkb_context *xkb_context;
+    struct xkb_keymap *xkb_keymap;
     struct wlr_xdg_activation_v1 *xdg_activation;
     struct wlr_relative_pointer_manager_v1 *relative_pointer_manager;
     struct wlr_pointer_constraints_v1 *pointer_constraints;
