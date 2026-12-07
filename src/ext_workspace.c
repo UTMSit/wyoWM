@@ -106,15 +106,23 @@ void ext_workspace_output_add(Server *server, Output *output) {
 
 void ext_workspace_sync(Server *server) {
     if (!server || !server->ext_workspace_manager) return;
-    Output *active_out = server->active_output;
-    Workspace *active_ws = NULL;
-    if (active_out && active_out->active_workspace) {
-        active_ws = active_out->active_workspace;
-    }
     Workspace *ws;
     wl_list_for_each(ws, &server->workspaces, link) {
         if (!ws->handle) continue;
-        bool is_active = (ws == active_ws);
+        /*
+         * A workspace is active if any output shows it: with multiple
+         * monitors there is one active workspace per output, and marking
+         * only the last-focused output's one made bars highlight the
+         * wrong number.
+         */
+        bool is_active = false;
+        Output *out;
+        wl_list_for_each(out, &server->outputs, link) {
+            if (out->active_workspace == ws) {
+                is_active = true;
+                break;
+            }
+        }
         wlr_ext_workspace_handle_v1_set_active(ws->handle, is_active);
     }
 }

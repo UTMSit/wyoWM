@@ -174,7 +174,12 @@ bool workspace_empty(Server *server, Workspace *ws) {
 
 	View *view;
 	wl_list_for_each(view, &server->views, link) {
-		if (view->workspace == ws && view->mapped && !view->sticky) {
+		/*
+		 * Count unmapped views too: a window that is momentarily hidden
+		 * (Electron apps unmap/remap, a workspace may be hidden) still
+		 * belongs here and must not make the workspace look reusable.
+		 */
+		if (view->workspace == ws && !view->sticky) {
 			return false;
 		}
 	}

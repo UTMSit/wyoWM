@@ -570,9 +570,24 @@ void server_view_mapped(Server *server, View *view) {
         view->output = view->workspace->output;
     }
 
-    if (!view->workspace || !view->output) return;
+    if (!view->workspace) return;
+
+    if (!view->output) {
+        /*
+         * The view's workspace is not shown anywhere (it remapped while the
+         * user was on another workspace). Keep it in its layout so it comes
+         * back arranged, but leave it hidden for now.
+         */
+        if (!view->tiled && !view->floating && !view->fullscreen) {
+            workspace_add_view(view->workspace, view);
+            view->tiled = true;
+        }
+        return;
+    }
 
     if (!view->tiled && !view->floating && !view->fullscreen && !view->dragging) {
+        view_update_size_hints(view);
+
         bool transient = false;
         if (view->type == VIEW_TYPE_XDG &&
             view->xdg.toplevel &&
