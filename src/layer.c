@@ -202,7 +202,12 @@ bool layer_shell_arrange(Server *server) {
         for (uint32_t layer = 0; layer <= 3; layer++) {
             LayerSurface *ls;
 
-            wl_list_for_each(ls, &server->layer_surfaces, link) {
+            /*
+             * Iterate in reverse: layer surfaces are stored newest-first, so
+             * going backwards raises older surfaces first and the newest one
+             * last, leaving it on top (e.g. a bar submenu above the bar).
+             */
+            wl_list_for_each_reverse(ls, &server->layer_surfaces, link) {
                 if (!ls->scene || !ls->layer_surface) continue;
                 if (ls->layer_surface->current.layer != layer) continue;
 
