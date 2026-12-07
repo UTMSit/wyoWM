@@ -22,6 +22,16 @@ struct wl_listener surface_destroy;
 struct wl_list link;
 bool mapped;
 bool initial_configure_sent;
+
+/* Last configure sent while mapped, to avoid duplicate configures. */
+bool configured_once;
+int last_full_x, last_full_y, last_full_w, last_full_h;
+int last_usable_x, last_usable_y, last_usable_w, last_usable_h;
+uint32_t last_desired_width, last_desired_height;
+uint32_t last_anchor;
+int32_t last_exclusive_zone;
+int32_t last_margin_top, last_margin_right, last_margin_bottom, last_margin_left;
+uint32_t last_layer;
 } LayerSurface;
 
 void layer_shell_init(struct Server *server);

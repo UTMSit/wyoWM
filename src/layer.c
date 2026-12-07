@@ -27,6 +27,7 @@ static void handle_layer_unmap(struct wl_listener *listener, void *data) {
 LayerSurface *layer = wl_container_of(listener, layer, unmap);
 (void)data;
 layer->mapped = false;
+layer->configured_once = false;
 if (layer->scene) {
 wlr_scene_node_set_enabled(&layer->scene->tree->node, false);
 }
@@ -42,6 +43,20 @@ static void handle_layer_commit(struct wl_listener *listener, void *data) {
     (void)data;
 
     if (!layer->server || layer->server->shutting_down) return;
+
+    /*
+     * Only re-arrange when the commit changed something that affects layer
+     * layout. Redraws (animations, hover states, popup contents) must not
+     * trigger a configure storm: every configure makes the client re-layout
+     * its popups, which makes them jump around.
+     */
+    const uint32_t arrange_mask =
+        WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE |
+        WLR_LAYER_SURFACE_V1_STATE_ANCHOR |
+        WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_ZONE |
+        WLR_LAYER_SURFACE_V1_STATE_MARGIN |
+        WLR_LAYER_SURFACE_V1_STATE_LAYER;
+    if ((layer->layer_surface->current.committed & arrange_mask) == 0) return;
 
     if (layer_shell_arrange(layer->server)) {
         server_arrange(layer->server);
@@ -225,7 +240,56 @@ bool layer_shell_arrange(Server *server) {
                 if (!ls->layer_surface->initialized) continue;
 
                 if (ls->mapped) {
-                    wlr_scene_layer_surface_v1_configure(ls->scene, &full_area, &usable_area);
+                    struct wlr_layer_surface_v1_state *state = &ls->layer_surface->current;
+
+                    /*
+                     * Non-exclusive surfaces don't shrink usable_area, so an
+                     * identical configure is pure churn. Exclusive surfaces
+                     * must still run through the helper to keep usable_area
+                     * consistent for the surfaces stacked below them.
+                     */
+                    bool unchanged = state->exclusive_zone <= 0 &&
+                        ls->configured_once &&
+                        ls->last_full_x == full_area.x &&
+                        ls->last_full_y == full_area.y &&
+                        ls->last_full_w == full_area.width &&
+                        ls->last_full_h == full_area.height &&
+                        ls->last_usable_x == usable_area.x &&
+                        ls->last_usable_y == usable_area.y &&
+                        ls->last_usable_w == usable_area.width &&
+                        ls->last_usable_h == usable_area.height &&
+                        ls->last_desired_width == state->desired_width &&
+                        ls->last_desired_height == state->desired_height &&
+                        ls->last_anchor == state->anchor &&
+                        ls->last_exclusive_zone == state->exclusive_zone &&
+                        ls->last_margin_top == state->margin.top &&
+                        ls->last_margin_right == state->margin.right &&
+                        ls->last_margin_bottom == state->margin.bottom &&
+                        ls->last_margin_left == state->margin.left &&
+                        ls->last_layer == state->layer;
+
+                    if (!unchanged) {
+                        wlr_scene_layer_surface_v1_configure(ls->scene, &full_area, &usable_area);
+
+                        ls->configured_once = true;
+                        ls->last_full_x = full_area.x;
+                        ls->last_full_y = full_area.y;
+                        ls->last_full_w = full_area.width;
+                        ls->last_full_h = full_area.height;
+                        ls->last_usable_x = usable_area.x;
+                        ls->last_usable_y = usable_area.y;
+                        ls->last_usable_w = usable_area.width;
+                        ls->last_usable_h = usable_area.height;
+                        ls->last_desired_width = state->desired_width;
+                        ls->last_desired_height = state->desired_height;
+                        ls->last_anchor = state->anchor;
+                        ls->last_exclusive_zone = state->exclusive_zone;
+                        ls->last_margin_top = state->margin.top;
+                        ls->last_margin_right = state->margin.right;
+                        ls->last_margin_bottom = state->margin.bottom;
+                        ls->last_margin_left = state->margin.left;
+                        ls->last_layer = state->layer;
+                    }
                     wlr_scene_node_raise_to_top(&ls->scene->tree->node);
                 } else {
                     struct wlr_box dummy = usable_area;
