@@ -9,6 +9,9 @@
 #include <wlr/util/edges.h>
 #include <ctype.h>
 #include <string.h>
+#if defined(WYO_HAS_XWAYLAND)
+#include <xcb/xcb_icccm.h>
+#endif
 
 static void handle_map(struct wl_listener *listener, void *data);
 static void handle_unmap(struct wl_listener *listener, void *data);
@@ -1307,6 +1310,40 @@ void view_update_scene_parent(View *view) {
 	if (view->root_tree->node.parent != desired) {
 		wlr_scene_node_reparent(&view->root_tree->node, desired);
 	}
+}
+
+/*
+ * Cache the client's min/max size hints. Fixed-size windows (min == max)
+ * are dialogs/utility windows that must float instead of being tiled and
+ * stretched, and floating resizes are clamped to these limits.
+ */
+void view_update_size_hints(View *view) {
+    if (!view) return;
+
+    int min_w = 0, min_h = 0, max_w = 0, max_h = 0;
+
+    if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel) {
+        struct wlr_xdg_toplevel_state *state = &view->xdg.toplevel->current;
+        min_w = (int)state->min_width;
+        min_h = (int)state->min_height;
+        max_w = (int)state->max_width;
+        max_h = (int)state->max_height;
+    }
+#if defined(WYO_HAS_XWAYLAND)
+    else if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface &&
+             view->xwayland.xsurface->size_hints) {
+        xcb_size_hints_t *hints = view->xwayland.xsurface->size_hints;
+        min_w = hints->min_width;
+        min_h = hints->min_height;
+        max_w = hints->max_width;
+        max_h = hints->max_height;
+    }
+#endif
+
+    view->min_width = min_w > 0 ? min_w : 0;
+    view->min_height = min_h > 0 ? min_h : 0;
+    view->max_width = max_w > 0 ? max_w : 0;
+    view->max_height = max_h > 0 ? max_h : 0;
 }
 
 void view_set_geometry(View *view, int x, int y, int width, int height) {

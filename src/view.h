@@ -43,6 +43,12 @@ typedef struct View {
     int width;
     int height;
 
+    /* Client size hints (0 = unset). */
+    int min_width;
+    int min_height;
+    int max_width;
+    int max_height;
+
     int target_x;
     int target_y;
     int target_width;
@@ -132,6 +138,7 @@ typedef struct View {
 View *view_create_xdg(struct Server *server, struct wlr_xdg_surface *xdg_surface, struct wlr_xdg_toplevel *toplevel);
 void view_destroy(View *view);
 void view_set_geometry(View *view, int x, int y, int width, int height);
+void view_update_size_hints(View *view);
 void view_set_opacity(View *view, double opacity);
 void view_apply_opacity(View *view);
 void view_focus(View *view);

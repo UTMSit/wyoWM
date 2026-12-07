@@ -602,12 +602,26 @@ void server_view_mapped(Server *server, View *view) {
             }
         }
 #endif
-        if (transient) {
+
+        /*
+         * A window whose min and max size are identical cannot be resized:
+         * it is a dialog/utility window (e.g. Electron's small popups) and
+         * tiling it would stretch it across the whole workspace.
+         */
+        bool fixed = view->max_width > 0 && view->max_height > 0 &&
+            view->min_width == view->max_width &&
+            view->min_height == view->max_height;
+
+        if (transient || fixed) {
             view->floating = true;
             Output *out = view->output;
             if (out) {
                 int width = view->width > 0 ? view->width : 640;
                 int height = view->height > 0 ? view->height : 480;
+                if (view->max_width > 0 && width > view->max_width) width = view->max_width;
+                if (view->max_height > 0 && height > view->max_height) height = view->max_height;
+                if (view->min_width > 0 && width < view->min_width) width = view->min_width;
+                if (view->min_height > 0 && height < view->min_height) height = view->min_height;
                 int x, y;
 #if defined(WYO_HAS_XWAYLAND)
                 bool client_positioned = view->type == VIEW_TYPE_XWAYLAND &&

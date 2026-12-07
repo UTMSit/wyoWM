@@ -780,14 +780,26 @@ static void process_drag(Server *server) {
                 new_y += (int)total_dy;
             }
 
-            const int min_size = 100;
-            if (new_width < min_size) {
-                if (drag->resize_left) new_x = drag->orig_x + drag->orig_width - min_size;
-                new_width = min_size;
+            int min_w = view->min_width > 0 ? view->min_width : 100;
+            int min_h = view->min_height > 0 ? view->min_height : 100;
+            int max_w = view->max_width > 0 ? view->max_width : INT_MAX;
+            int max_h = view->max_height > 0 ? view->max_height : INT_MAX;
+            if (min_w > max_w) min_w = max_w;
+            if (min_h > max_h) min_h = max_h;
+
+            if (new_width < min_w) {
+                if (drag->resize_left) new_x = drag->orig_x + drag->orig_width - min_w;
+                new_width = min_w;
+            } else if (new_width > max_w) {
+                if (drag->resize_left) new_x = drag->orig_x + drag->orig_width - max_w;
+                new_width = max_w;
             }
-            if (new_height < min_size) {
-                if (drag->resize_top) new_y = drag->orig_y + drag->orig_height - min_size;
-                new_height = min_size;
+            if (new_height < min_h) {
+                if (drag->resize_top) new_y = drag->orig_y + drag->orig_height - min_h;
+                new_height = min_h;
+            } else if (new_height > max_h) {
+                if (drag->resize_top) new_y = drag->orig_y + drag->orig_height - max_h;
+                new_height = max_h;
             }
 
             view_set_geometry(view, new_x, new_y, new_width, new_height);
