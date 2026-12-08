@@ -129,6 +129,11 @@ typedef struct Server {
     View *focused_view;
     struct wlr_surface *focused_surface;
     struct wl_listener focused_surface_destroy;
+    /*
+     * Topmost mapped X11 popup menu view. While set, clicks are delivered
+     * to it like an X pointer grab would, so it can dismiss itself.
+     */
+    View *x11_popup_view;
     Output *active_output;
     DragState drag;
     bool shutting_down;

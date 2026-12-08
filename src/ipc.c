@@ -4,6 +4,7 @@
 #include "workspace.h"
 #include "output.h"
 #include "view.h"
+#include "input.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -195,6 +196,15 @@ static void ipc_process_command(IPCClient *client, char *line) {
                 fprintf(stderr, "WYODBG active output -> %s\n", o->wlr_output->name);
                 break;
             }
+        }
+        return;
+    }
+
+    if (!strncasecmp(cmd, "click ", 6)) {
+        double x = 0, y = 0;
+        int btn = 1;
+        if (sscanf(cmd + 6, "%lf %lf %d", &x, &y, &btn) >= 2) {
+            input_debug_click(server, x, y, btn);
         }
         return;
     }

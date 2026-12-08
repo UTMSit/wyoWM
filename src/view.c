@@ -715,6 +715,7 @@ static void handle_xwayland_request_activate(struct wl_listener *listener, void 
 static void handle_xwayland_request_close(struct wl_listener *listener, void *data);
 static void handle_xwayland_destroy(struct wl_listener *listener, void *data);
 static void handle_xwayland_commit(struct wl_listener *listener, void *data);
+static void x11_popup_forget(Server *server, View *view);
 static void xwayland_reveal_degenerate(View *view);
 
 static void handle_xwayland_associate(struct wl_listener *listener, void *data) {
@@ -754,6 +755,7 @@ static void handle_xwayland_dissociate(struct wl_listener *listener, void *data)
     listener_remove(&view->xwayland.map);
     listener_remove(&view->xwayland.unmap);
     listener_remove(&view->xwayland.commit);
+    x11_popup_forget(view->server, view);
     view->closing = false;
     view->closing_output = NULL;
     view->closing_scene = NULL;
@@ -796,6 +798,36 @@ static void xwayland_reveal_degenerate(View *view) {
 	}
 }
 
+/*
+ * X11 menu windows grab the pointer while open: under a real X server every
+ * click is redirected to them so they can dismiss themselves. A Wayland
+ * compositor must emulate that, otherwise the menu never learns the user
+ * clicked elsewhere and stays on screen forever.
+ */
+static bool xwayland_surface_is_menu(struct wlr_xwayland_surface *xsurface) {
+    if (!xsurface) return false;
+    return wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU) ||
+           wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU) ||
+           wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) ||
+           wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO) ||
+           wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND);
+}
+
+static void x11_popup_forget(Server *server, View *view) {
+    if (!server || server->x11_popup_view != view) return;
+    server->x11_popup_view = NULL;
+    /* A parent menu of the closed one may still be mapped. */
+    View *v;
+    wl_list_for_each(v, &server->views, link) {
+        if (v == view || !v->mapped || v->type != VIEW_TYPE_XWAYLAND) continue;
+        if (v->xwayland.xsurface && v->xwayland.xsurface->override_redirect &&
+            xwayland_surface_is_menu(v->xwayland.xsurface)) {
+            server->x11_popup_view = v;
+            break;
+        }
+    }
+}
+
 static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	View *view = wl_container_of(listener, view, xwayland.map);
 	(void)data;
@@ -827,6 +859,10 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	}
 
 	server_view_mapped(view->server, view);
+	if (xsurface && xsurface->override_redirect &&
+	    xwayland_surface_is_menu(xsurface)) {
+		view->server->x11_popup_view = view;
+	}
 	view_foreign_create(view);
 	view_foreign_sync(view);
 	view_play_open_animation(view);
@@ -840,6 +876,7 @@ static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
     if (!view->mapped) return;
     view->mapped = false;
     view->degenerate_hidden = false;
+    x11_popup_forget(view->server, view);
     struct wlr_scene_buffer *sb = view_find_surface_buffer(view);
     struct wlr_buffer *buf = sb ? sb->buffer : NULL;
     if (!buf) {
@@ -1136,6 +1173,8 @@ void view_destroy(View *view) {
         server->drag.resize = false;
         server->drag.view = NULL;
     }
+
+    x11_popup_forget(server, view);
 
     if (server && !server->shutting_down) {
         server_view_destroyed(server, view);

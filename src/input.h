@@ -27,4 +27,7 @@ void input_reload_keymaps(struct Server *server);
 void input_reload_cursor(struct Server *server);
 void input_mark_cursor_output(struct Server *server);
 void input_refocus_pointer(struct Server *server);
+#ifdef WYO_WS_DEBUG
+void input_debug_click(struct Server *server, double x, double y, int button);
+#endif
 #endif

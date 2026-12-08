@@ -1265,6 +1265,34 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         return;
     }
 
+#if defined(WYO_HAS_XWAYLAND)
+    /*
+     * A mapped X11 popup menu holds the pointer grab: under a real X
+     * server every click is redirected to it so it can dismiss itself.
+     * Without this the popup stays on screen forever when the user
+     * clicks on another window. Deliver the click to the popup and
+     * leave everything else untouched, exactly like the X grab would.
+     */
+    View *x11_popup = server->x11_popup_view;
+    if (x11_popup && x11_popup->mapped &&
+        x11_popup->type == VIEW_TYPE_XWAYLAND &&
+        x11_popup->xwayland.xsurface &&
+        x11_popup->xwayland.xsurface->surface) {
+        struct wlr_surface *popup_surface = x11_popup->xwayland.xsurface->surface;
+        double px = server->cursor->x - x11_popup->x;
+        double py = server->cursor->y - x11_popup->y;
+        if (server->seat->pointer_state.focused_surface != popup_surface) {
+            wlr_seat_pointer_notify_enter(server->seat, popup_surface, px, py);
+        }
+        wlr_seat_pointer_notify_motion(server->seat, event->time_msec, px, py);
+        wlr_seat_pointer_notify_frame(server->seat);
+        wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+                                      event->button, event->state);
+        wlr_seat_pointer_notify_frame(server->seat);
+        return;
+    }
+#endif
+
     if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
         double sx = 0.0;
         double sy = 0.0;
@@ -1280,6 +1308,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
    	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 		process_cursor(server, event->time_msec);
 	}
+
 	wlr_seat_pointer_notify_button(
 		server->seat,
 		event->time_msec,
@@ -1291,6 +1320,25 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 	}
 	wlr_seat_pointer_notify_frame(server->seat);
    }
+
+#ifdef WYO_WS_DEBUG
+/* Test-only: warp the cursor and deliver a click through the normal path. */
+void input_debug_click(struct Server *server, double x, double y, int button) {
+    if (!server || !server->cursor || !server->seat) return;
+    wlr_cursor_warp(server->cursor, NULL, x, y);
+    uint32_t time = (uint32_t)animation_now_ms();
+    struct wlr_pointer_button_event ev = {
+        .pointer = NULL,
+        .button = button == 3 ? BTN_RIGHT : (button == 2 ? BTN_MIDDLE : BTN_LEFT),
+        .state = WL_POINTER_BUTTON_STATE_PRESSED,
+        .time_msec = time,
+    };
+    handle_cursor_button(&server->cursor_button, &ev);
+    ev.state = WL_POINTER_BUTTON_STATE_RELEASED;
+    handle_cursor_button(&server->cursor_button, &ev);
+    fprintf(stderr, "WYODBG click at %.0f,%.0f button %u\n", x, y, ev.button);
+}
+#endif
 
    #ifdef __NetBSD__
    #include <dev/wscons/wsdisplay_usl_io.h>
