@@ -7,6 +7,18 @@
 #include <xcb/xcb.h>
 #include <xcb/render.h>
 #include <xcb/xfixes.h>
+
+struct wyo_xwm_selection {
+	struct wyo_xwm *xwm;
+
+	xcb_atom_t atom;
+	xcb_window_t window;
+	xcb_window_t owner;
+	xcb_timestamp_t timestamp;
+
+	struct wl_list incoming;
+	struct wl_list outgoing;
+};
 #include <wlr/backend.h>
 #include <wlr/backend/session.h>
 #include <wlr/render/allocator.h>
@@ -1057,17 +1069,7 @@ enum atom_name {
 	ATOM_LAST // keep last
 };
 
-struct wyo_xwm_selection {
-	struct wyo_xwm *xwm;
 
-	xcb_atom_t atom;
-	xcb_window_t window;
-	xcb_window_t owner;
-	xcb_timestamp_t timestamp;
-
-	struct wl_list incoming;
-	struct wl_list outgoing;
-};
 
 struct wyo_xwm {
 	struct wyo_xwayland *xwayland;
