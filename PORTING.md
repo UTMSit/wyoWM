@@ -151,3 +151,16 @@ In wlroots 0.20.2:
   /tmp/opencode/wlroots-src/include/wlr/types/wlr_seat.h:194:	struct wlr_seat_pointer_button buttons[WLR_POINTER_BUTTONS_CAP];
   /tmp/opencode/wlroots-src/include/wlr/types/wlr_pointer.h:17:#define WLR_POINTER_BUTTONS_CAP 16
   /tmp/opencode/wlroots-src/include/wlr/types/wlr_pointer.h:28:	uint32_t buttons[WLR_POINTER_BUTTONS_CAP];
+
+## Update 12 - remaining errors are include ORDER, not missing code
+
+- struct wyo_surface_synced and wyo_surface_iterator_func_t DO exist
+  in server.h (lines ~775 and ~540).
+- They are incomplete in view.h because layout.h and workspace.h
+  include view.h, and server.h includes both: view.h is processed
+  while server.h is still half-done.
+- Fix: remove the view.h includes from layout.h/workspace.h (forward
+  declare View there), or move the core types into a dependency-free
+  header included first.
+- WYO_POINTER_BUTTONS_CAP has no definition: add
+  #define WYO_POINTER_BUTTONS_CAP 16 (from wlr_pointer.h).
