@@ -45,3 +45,18 @@ prefixed type (touch_point, grab interfaces, ...) to wyo_*.
 - Still not building: the final flip (remove the wlroots core headers
   from all WM headers, rename every remaining non-prefixed type, fix
   the include layering) has not been done.
+
+## Update 3 - flip blockers (measured)
+
+After removing <wlr/types/wlr_seat.h> and <wlr/types/wlr_compositor.h>
+from the WM headers, these still pull them back transitively:
+
+  wlr/types/wlr_data_device.h           (already ported - drop the include)
+  wlr/types/wlr_subcompositor.h         (already ported - drop the include)
+  wlr/types/wlr_primary_selection_v1.h  (needs the seat cluster - port it)
+  wlr/types/wlr_text_input_v3.h         (needs the seat cluster - port it)
+
+So the flip also requires porting primary-selection-v1 and
+text-input-v3, or removing their includes where the WM does not use
+them. After that no installed wlroots header is left that reaches
+wlr_seat.h/wlr_compositor.h.
