@@ -134,3 +134,20 @@ view.h includes server.h. Compile of input.c now reports:
   src/view.h:724:17: error: unknown type name ‘wyo_surface_iterator_func_t’; did you mean ‘wyo_scene_buffer_iterator_func_t’?
   src/view.h:790:43: error: field ‘synced’ has incomplete type
   src/input.h:497:48: error: ‘WYO_POINTER_BUTTONS_CAP’ undeclared here (not in a function); did you mean ‘WL_POINTER_BUTTON’?
+
+## Update 11 - where the missing types come from
+
+In the WM tree:
+  src/input.h:170:		struct wyo_surface_synced synced;
+  src/input.h:497:	struct wyo_seat_pointer_button buttons[WYO_POINTER_BUTTONS_CAP];
+  src/layer.h:85:    struct wyo_surface_synced synced;
+  src/layer.h:119:    wyo_surface_iterator_func_t iterator, void *user_data);
+  src/layer.h:121:    wyo_surface_iterator_func_t iterator, void *user_data);
+  src/server.h:326:	// Sync'ed object states, one per struct wyo_surface_synced
+
+In wlroots 0.20.2:
+  /tmp/opencode/wlroots-src/include/wlr/types/wlr_compositor.h:291:typedef void (*wlr_surface_iterator_func_t)(struct wlr_surface *surface,
+  /tmp/opencode/wlroots-src/include/wlr/types/wlr_compositor.h:526:struct wlr_surface_synced {
+  /tmp/opencode/wlroots-src/include/wlr/types/wlr_seat.h:194:	struct wlr_seat_pointer_button buttons[WLR_POINTER_BUTTONS_CAP];
+  /tmp/opencode/wlroots-src/include/wlr/types/wlr_pointer.h:17:#define WLR_POINTER_BUTTONS_CAP 16
+  /tmp/opencode/wlroots-src/include/wlr/types/wlr_pointer.h:28:	uint32_t buttons[WLR_POINTER_BUTTONS_CAP];
