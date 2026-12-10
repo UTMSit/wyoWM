@@ -60,3 +60,11 @@ So the flip also requires porting primary-selection-v1 and
 text-input-v3, or removing their includes where the WM does not use
 them. After that no installed wlroots header is left that reaches
 wlr_seat.h/wlr_compositor.h.
+
+## Update 4
+
+- Dropped the stale <wlr/types/wlr_data_device.h> and
+  <wlr/types/wlr_subcompositor.h> includes (their code is in-tree).
+- Remaining before the flip can build: port primary-selection-v1 and
+  text-input-v3, rename all remaining non-prefixed types, fix the
+  input.h/server.h include layering.
