@@ -9,6 +9,7 @@
 #include <wlr/util/edges.h>
 #include <ctype.h>
 #include <string.h>
+#include <strings.h>
 #if defined(WYO_HAS_XWAYLAND)
 #include <xcb/xcb_icccm.h>
 #endif

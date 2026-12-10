@@ -3,7 +3,7 @@
 #include "view.h"
 #include "output.h"
 #include "layout.h"
-#include "config.h"
+#include "wyoconf.h"
 #include "layer.h"
 #include "listener.h"
 #include <wlr/types/wlr_layer_shell_v1.h>

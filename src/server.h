@@ -42,7 +42,7 @@
 #include "ipc.h"
 #include "workspace.h"
 #include "ext_workspace.h"
-#include "config.h"
+#include "wyoconf.h"
 #include "view.h"
 #include "output.h"
 #include "layout.h"
