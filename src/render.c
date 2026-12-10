@@ -1,4 +1,5 @@
 #include "render.h"
+#include "view.h"
 #include "output.h"
 #include "server.h"
 #include "blur.h"

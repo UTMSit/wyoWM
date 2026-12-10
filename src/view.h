@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <wayland-server.h>
 #include "server.h"
+#include "input.h"
 #include "render.h"
 #include "xdg-shell-protocol.h"
 #include "xdg-decoration-unstable-v1-protocol.h"

@@ -1,5 +1,6 @@
 #include "ext_workspace.h"
 #include "server.h"
+#include "view.h"
 #include "workspace.h"
 #include "output.h"
 #include "listener.h"

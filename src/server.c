@@ -1,4 +1,5 @@
 #include "server.h"
+#include "view.h"
 #include "input.h"
 #include "wallpaper.h"
 #include <assert.h>

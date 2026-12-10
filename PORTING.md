@@ -173,3 +173,11 @@ which object is which - wlroots-owned subsystems (xwayland) still hand
 out wlr_surface objects while the WM's own code produces wyo_surface.
 Resolve by converting each site to the owning side's type (no blind
 casts).
+
+## Update 14 - whole-tree build inventory
+
+input.c compiles; the remaining errors are:
+  - view.c still uses struct wlr_surface (lines 513, 730, 739-786)
+  - view.c references Server.foreign_toplevel_manager (field rename mismatch)
+  - server.c/ext_workspace.c needed view.h includes (fixed)
+  - view.h needed input.h for the grab structs (fixed)
