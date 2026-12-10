@@ -86,3 +86,18 @@ wlr_seat.h/wlr_compositor.h.
 - input-method-v2 merged into input.c/input.h under wyo_ names.
 - Next: the final rename pass, include layering fix, and the green
   build.
+
+## Update 8 - first build error inventory (input.c)
+
+1. Non-prefixed seat types still collide with wlroots' wlr_seat.h:
+   struct wlr_touch_point, wlr_pointer_grab_interface,
+   wlr_keyboard_grab_interface, wlr_touch_grab_interface and
+   wlr_surface_accepts_touch must be renamed to wyo_* (they are ours
+   now).
+2. WLR_POINTER_BUTTONS_CAP macro is still the wlroots one.
+3. WM consumer code in input.c still uses wlroots names (struct
+   wlr_drag, ...) while the ported implementation uses wyo_* - the
+   consumer rename pass is not done.
+
+After these: remove <wlr/types/wlr_seat.h>/<wlr/types/wlr_compositor.h>
+from all headers, fix input.h/server.h layering, then build.
