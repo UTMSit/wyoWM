@@ -3810,7 +3810,7 @@ static void surface_synced_finish_state(void *_state) {
 	wl_list_remove(&state->link);
 }
 
-static void ssm_1(void *_dst, void *_src) {
+static void ssm_1b(void *_dst, void *_src) {
 	struct wyo_subsurface_parent_state *dst = _dst, *src = _src;
 	dst->x = src->x;
 	dst->y = src->y;
@@ -3824,7 +3824,7 @@ static struct wyo_surface_synced_impl surface_synced_impl = {
 	.state_size = sizeof(struct wyo_subsurface_parent_state),
 	.init_state = surface_synced_init_state,
 	.finish_state = surface_synced_finish_state,
-	.move_state = ssm_1,
+	.move_state = ssm_1b,
 };
 
 static void subsurface_handle_parent_destroy(struct wl_listener *listener,
