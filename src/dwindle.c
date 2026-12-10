@@ -1,3 +1,4 @@
+#include "view.h"
 #include "layout.h"
 #include <stdlib.h>
 #include <math.h>

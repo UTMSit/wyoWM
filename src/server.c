@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <wlr/util/region.h>
+#include <wlr/util/transform.h>
 #include <signal.h>
 #include "layer.h"
 #include <dlfcn.h>
