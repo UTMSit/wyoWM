@@ -1,6 +1,6 @@
 CC = gcc
 PKG_CONFIG = pkg-config
-PKG_MODULES = wayland-server wayland-client xkbcommon libinput libdrm gbm pixman-1 gdk-pixbuf-2.0 egl glesv2 xcb xcb-composite xcb-dri3 xcb-ewmh xcb-icccm xcb-present xcb-render xcb-renderutil xcb-res xcb-shm xcb-xfixes xcb-xinput xcb-errors libdisplay-info libseat libudev
+PKG_MODULES = wayland-server wlroots-0.20 xkbcommon libinput libdrm gbm pixman-1 gdk-pixbuf-2.0 egl glesv2
 # Portable by default. Set NATIVE = 1 below to tune for this machine's CPU.
 # (UMK does not read variables from the environment, so this is a file opt-in.)
 NATIVE = 0
@@ -8,57 +8,20 @@ NATIVE_FLAGS =
 if $(NATIVE) == 1
     NATIVE_FLAGS = -march=native
 endif
-# src/wlroots is the compositor core ported in-tree from wlroots 0.20.2.
-# It is built from source here; wlroots is no longer an external dependency.
-WLR_INCLUDES = -Isrc/wlroots -Isrc/wlroots/include -Isrc/wlroots/protocol -Isrc/wlroots/render/gles2/shaders
-WLR_DEFINES = -DWLR_PRIVATE= -DWLR_LITTLE_ENDIAN=1 -DWLR_BIG_ENDIAN=0
-CFLAGS = -Isrc $(WLR_INCLUDES) $(NATIVE_FLAGS) -O3 -Wall -Wextra -Werror -flto=auto -DWLR_USE_UNSTABLE -D_POSIX_C_SOURCE=200809L $(WLR_DEFINES) $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES))
+CFLAGS = -Isrc $(NATIVE_FLAGS) -O3 -Wall -Wextra -Werror -flto=auto -DWLR_USE_UNSTABLE $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PKG_MODULES) | tr ' ' '\n' | grep -vx -e -ldl | tr '\n' ' ')
 DL_LIBS = $(shell uname -s | grep -qv -e NetBSD -e FreeBSD -e OpenBSD -e DragonFly -e Darwin && printf -- '-ldl' || :)
 LDFLAGS = $(PKG_LIBS) -lm $(DL_LIBS)
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:.c=.o)
-# UMK truncates a single variable expansion at 4095 characters, so the
-# wlroots sources are kept in groups that each stay below that limit and
-# linked together through libwlr.a.
-WLR_BACKEND_SRCS = $(wildcard src/wlroots/backend/*.c) $(wildcard src/wlroots/backend/drm/*.c) $(wildcard src/wlroots/backend/headless/*.c) $(wildcard src/wlroots/backend/libinput/*.c) $(wildcard src/wlroots/backend/multi/*.c) $(wildcard src/wlroots/backend/session/*.c) $(wildcard src/wlroots/backend/wayland/*.c) $(wildcard src/wlroots/backend/x11/*.c)
-WLR_RENDER_SRCS = $(wildcard src/wlroots/render/*.c) $(wildcard src/wlroots/render/allocator/*.c) $(wildcard src/wlroots/render/gles2/*.c) $(wildcard src/wlroots/render/pixman/*.c)
-WLR_TYPES_SRCS = $(wildcard src/wlroots/types/*.c)
-WLR_TYPES_SUB_SRCS = $(wildcard src/wlroots/types/buffer/*.c) $(wildcard src/wlroots/types/data_device/*.c) $(wildcard src/wlroots/types/ext_image_capture_source_v1/*.c) $(wildcard src/wlroots/types/output/*.c) $(wildcard src/wlroots/types/scene/*.c) $(wildcard src/wlroots/types/seat/*.c) $(wildcard src/wlroots/types/tablet_v2/*.c) $(wildcard src/wlroots/types/xdg_shell/*.c)
-WLR_UTIL_SRCS = $(wildcard src/wlroots/util/*.c) $(wildcard src/wlroots/xcursor/*.c) $(wildcard src/wlroots/xwayland/*.c) $(wildcard src/wlroots/xwayland/selection/*.c) $(wildcard src/wlroots/protocol/*.c)
-WLR_BACKEND_OBJS = $(WLR_BACKEND_SRCS:.c=.o)
-WLR_RENDER_OBJS = $(WLR_RENDER_SRCS:.c=.o)
-WLR_TYPES_OBJS = $(WLR_TYPES_SRCS:.c=.o)
-WLR_TYPES_SUB_OBJS = $(WLR_TYPES_SUB_SRCS:.c=.o)
-WLR_UTIL_OBJS = $(WLR_UTIL_SRCS:.c=.o)
-# wlroots is warning-clean under its own warning set; these only relax
-# unused-parameter/initializer noise from the ported code.
-WLR_WARNINGS = -Wno-unused-parameter -Wno-missing-braces -Wno-missing-field-initializers
 src/%.o: src/%.c
-	$(CC) $(CFLAGS) $(WLR_WARNINGS) -c -o $@ $<
+	$(CC) $(CFLAGS) -c -o $@ $<
 eoc
 tools/%.o: tools/%.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 eoc
-wlr_backend: $(WLR_BACKEND_OBJS)
-eoc
-wlr_render: $(WLR_RENDER_OBJS)
-eoc
-wlr_types: $(WLR_TYPES_OBJS)
-eoc
-wlr_types_sub: $(WLR_TYPES_SUB_OBJS)
-eoc
-wlr_util: $(WLR_UTIL_OBJS)
-eoc
-wyowm: $(OBJS) wlr_backend wlr_render wlr_types wlr_types_sub wlr_util tools/wyoctl.o
-	rm -f libwlr.a
-	ar qc libwlr.a $(WLR_BACKEND_OBJS)
-	ar qc libwlr.a $(WLR_RENDER_OBJS)
-	ar qc libwlr.a $(WLR_TYPES_OBJS)
-	ar qc libwlr.a $(WLR_TYPES_SUB_OBJS)
-	ar qc libwlr.a $(WLR_UTIL_OBJS)
-	ranlib libwlr.a
-	$(CC) $(CFLAGS) -o $@ $(OBJS) libwlr.a $(LDFLAGS)
+wyowm: $(OBJS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 eoc
 wyoctl: tools/wyoctl.o
 	$(CC) $(CFLAGS) -o $@ $^
@@ -66,15 +29,8 @@ eoc
 # Link from here instead of `call wyowm/wyoctl`: UMK's hash cache updates a
 # rebuilt object's hash before checking its parent, so file targets can be
 # skipped even when their .o files changed.
-build: $(OBJS) wlr_backend wlr_render wlr_types wlr_types_sub wlr_util tools/wyoctl.o
-	rm -f libwlr.a
-	ar qc libwlr.a $(WLR_BACKEND_OBJS)
-	ar qc libwlr.a $(WLR_RENDER_OBJS)
-	ar qc libwlr.a $(WLR_TYPES_OBJS)
-	ar qc libwlr.a $(WLR_TYPES_SUB_OBJS)
-	ar qc libwlr.a $(WLR_UTIL_OBJS)
-	ranlib libwlr.a
-	$(CC) $(CFLAGS) -o wyowm $(OBJS) libwlr.a $(LDFLAGS)
+build: $(OBJS) tools/wyoctl.o
+	$(CC) $(CFLAGS) -o wyowm $(OBJS) $(LDFLAGS)
 	$(CC) $(CFLAGS) -o wyoctl tools/wyoctl.o
 eoc
 update:
@@ -103,7 +59,5 @@ uninstall:
 	sudo rm -f /usr/local/share/wayland-sessions/wyowm.desktop
 eoc
 clean:
-	rm -f src/*.o src/*.d tools/*.o tools/*.d wyowm wyoctl libwlr.a
-	find src/wlroots -name '*.o' -delete
-	find src/wlroots -name '*.d' -delete
+	rm -f src/*.o src/*.d tools/*.o tools/*.d wyowm wyoctl
 eoc

@@ -1,6 +1,6 @@
 # wyoWM
 
-Wayland compositor with its compositor core ported in-tree from wlroots 0.20 (no external wlroots dependency). Uses dwindle tiling layout. Written in C.
+Wayland compositor based on wlroots 0.20. Uses dwindle tiling layout. Written in C.
 
 ## Features
 
@@ -27,7 +27,8 @@ xdg-shell, layer-shell, ext-workspace, foreign-toplevel, screencopy, viewporter,
 
 ## Requirements
 
-- wayland-server, wayland-client
+- wlroots 0.20
+- wayland-server
 - xkbcommon
 - libinput
 - libdrm, gbm, pixman-1
