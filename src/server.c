@@ -28,8 +28,6 @@
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
-#include <wlr/types/wlr_idle_inhibit_v1.h>
-#include <wlr/types/wlr_gamma_control_v1.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_output_management_v1.h>
 #include <wlr/render/drm_format_set.h>
@@ -1132,7 +1130,7 @@ bool server_init(Server *server) {
     wyo_tearing_control_manager_create(server->display, 1);
     wlr_primary_selection_v1_device_manager_create(server->display);
     wlr_idle_inhibit_v1_create(server->display);
-    wlr_gamma_control_manager_v1_create(server->display);
+    wyo_gamma_control_manager_v1_create(server->display);
 
     server->compositor = wlr_compositor_create(server->display, 6, server->renderer);
     if (!server->compositor) return false;
