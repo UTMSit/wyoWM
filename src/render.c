@@ -29,7 +29,6 @@
 #include <wlr/types/wlr_alpha_modifier_v1.h>
 #include <wlr/types/wlr_color_management_v1.h>
 #include <wlr/types/wlr_color_representation_v1.h>
-#include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_viewporter.h>
@@ -4059,7 +4058,7 @@ static void handle_scene_buffer_outputs_update(
 	}
 
 	double scale = get_surface_preferred_buffer_scale(surface->surface);
-	wlr_fractional_scale_v1_notify_scale(surface->surface, scale);
+	wyo_fractional_scale_v1_notify_scale(surface->surface, scale);
 	wlr_surface_set_preferred_buffer_scale(surface->surface, ceil(scale));
 
 }

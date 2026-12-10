@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_seat.h>
 #include "xdg-shell-protocol.h"
 #include "xdg-decoration-unstable-v1-protocol.h"
+#include "fractional-scale-v1-protocol.h"
 #define WYO_HAS_FOREIGN_TOPLEVEL 1
 #include "wlr-foreign-toplevel-management-unstable-v1-protocol.h"
 #include "animation.h"
@@ -934,5 +935,25 @@ void wyo_foreign_toplevel_handle_v1_set_parent(
 	struct wyo_foreign_toplevel_handle_v1 *parent);
 
 
+
+
+struct wlr_surface;
+
+struct wyo_fractional_scale_manager_v1 {
+	struct wl_global *global;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+
+		struct wl_listener display_destroy;
+	};
+
+void wyo_fractional_scale_v1_notify_scale(
+		struct wlr_surface *surface, double scale);
+
+struct wyo_fractional_scale_manager_v1 *wyo_fractional_scale_manager_v1_create(
+		struct wl_display *display, uint32_t version);
 
 #endif

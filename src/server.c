@@ -1174,9 +1174,7 @@ bool server_init(Server *server) {
         wl_signal_add(&server->cursor_shape_manager->events.request_set_shape, &server->request_set_cursor_shape);
     }
 
-    typedef void *(*wyo_versioned_global_fn)(struct wl_display *display, uint32_t version);
-    wyo_versioned_global_fn create_frac_scale = (wyo_versioned_global_fn)dlsym(RTLD_DEFAULT, "wlr_fractional_scale_manager_v1_create");
-    if (create_frac_scale) create_frac_scale(server->display, 1);
+    wyo_fractional_scale_manager_v1_create(server->display, 1);
 
     server->output_layout = wlr_output_layout_create(server->display);
     if (!server->output_layout) return false;
