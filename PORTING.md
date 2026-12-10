@@ -221,3 +221,23 @@ Next: print wl_resource_get_interface(resource)->name at the assert
 (or run with WAYLAND_DEBUG=1) to identify the protocol handler that
 passes the wrong resource; likely a get_* request wiring the wrong
 argument (e.g. a manager resource instead of the surface).
+
+## Update 18 - Xwayland port plan (next big step)
+
+The runtime seam requires Xwayland to be ours too. Upstream files:
+     520 /tmp/opencode/wlroots-src/xwayland/server.c
+     241 /tmp/opencode/wlroots-src/xwayland/shell.c
+     205 /tmp/opencode/wlroots-src/xwayland/sockets.c
+     213 /tmp/opencode/wlroots-src/xwayland/xwayland.c
+    2925 /tmp/opencode/wlroots-src/xwayland/xwm.c
+     393 /tmp/opencode/wlroots-src/xwayland/selection/dnd.c
+     542 /tmp/opencode/wlroots-src/xwayland/selection/incoming.c
+     483 /tmp/opencode/wlroots-src/xwayland/selection/outgoing.c
+     345 /tmp/opencode/wlroots-src/xwayland/selection/selection.c
+    5867 total
+
+Consumers in the WM: server.c (create/destroy, set_seat, set_cursor),
+view.c (xsurface types/events), input.c (X11 popup bridging).
+Rename: wlr_xwayland* -> wyo_xwayland*; keep xcb types.
+Order: xwm.c (window management) first, then xwayland.c/server.c/
+sockets.c/shell.c/selection/*.

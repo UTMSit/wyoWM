@@ -2715,6 +2715,11 @@ static const struct wl_surface_interface surface_implementation = {
 };
 
 struct wyo_surface *wyo_surface_from_resource(struct wl_resource *resource) {
+	if (!wl_resource_instance_of(resource, &wl_surface_interface,
+			&surface_implementation)) {
+		fprintf(stderr, "wyowm: surface assert: interface=%s\n",
+			wl_resource_get_interface(resource)->name);
+	}
 	assert(wl_resource_instance_of(resource, &wl_surface_interface,
 		&surface_implementation));
 	return wl_resource_get_user_data(resource);
