@@ -135,9 +135,7 @@ typedef struct Server {
     IPCServer ipc;
     struct WyoLayerShell *layer_shell;
     struct wyo_xdg_output_manager_v1 *xdg_output_manager;
-#if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     struct wyo_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
-#endif
     struct wyo_xdg_decoration_manager *xdg_decoration_manager;
 #if defined(WYO_HAS_XWAYLAND)
     struct wlr_xwayland *xwayland;

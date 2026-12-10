@@ -510,7 +510,7 @@ static struct wyo_scene_buffer *view_find_surface_buffer(View *view) {
 	}
 #if defined(WYO_HAS_XWAYLAND)
 	else if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface) {
-		root = view->xwayland.xsurface->surface;
+		root = (struct wyo_surface *)view->xwayland.xsurface->surface;
 	}
 #endif
 	if (!root) return NULL;
@@ -727,7 +727,7 @@ static void handle_xwayland_associate(struct wl_listener *listener, void *data) 
     (void)data;
     struct wlr_xwayland_surface *xsurface = view->xwayland.xsurface;
     if (!xsurface || !xsurface->surface) return;
-    view->scene_tree = wyo_scene_subsurface_tree_create(view->root_tree, xsurface->surface);
+    view->scene_tree = wyo_scene_subsurface_tree_create(view->root_tree, (struct wyo_surface *)xsurface->surface);
     if (view->scene_tree) {
         wl_list_init(&view->scene_node_destroy.link);
         view->scene_node_destroy.notify = handle_scene_node_destroy;
@@ -736,12 +736,13 @@ static void handle_xwayland_associate(struct wl_listener *listener, void *data) 
     wl_list_init(&view->xwayland.map.link);
     wl_list_init(&view->xwayland.unmap.link);
     view->xwayland.map.notify = handle_xwayland_map;
-    wl_signal_add(&xsurface->surface->events.map, &view->xwayland.map);
+    struct wyo_surface *xsurf = (struct wyo_surface *)xsurface->surface;
+    wl_signal_add(&xsurf->events.map, &view->xwayland.map);
     view->xwayland.unmap.notify = handle_xwayland_unmap;
-    wl_signal_add(&xsurface->surface->events.unmap, &view->xwayland.unmap);
+    wl_signal_add(&xsurf->events.unmap, &view->xwayland.unmap);
     wl_list_init(&view->xwayland.commit.link);
     view->xwayland.commit.notify = handle_xwayland_commit;
-    wl_signal_add(&xsurface->surface->events.commit, &view->xwayland.commit);
+    wl_signal_add(&xsurf->events.commit, &view->xwayland.commit);
 }
 
 static void handle_xwayland_commit(struct wl_listener *listener, void *data) {
@@ -782,8 +783,8 @@ static void xwayland_reveal_degenerate(View *view) {
 	int width = xsurface->width;
 	int height = xsurface->height;
 	if (xsurface->surface && (width <= 0 || height <= 0)) {
-		width = xsurface->surface->current.width;
-		height = xsurface->surface->current.height;
+		width = ((struct wyo_surface *)xsurface->surface)->current.width;
+		height = ((struct wyo_surface *)xsurface->surface)->current.height;
 	}
 	if (width < 8 || height < 8) return;
 
