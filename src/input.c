@@ -665,7 +665,7 @@ static void process_cursor(Server *server, uint64_t time_msec) {
 					if (server->xcursor_manager) {
 						input_set_cursor(server, "left_ptr");
 					}
-					wyo_seat_pointer_notify_enter(server->seat, view->xwayland.xsurface->surface, local_sx, local_sy);
+					/* bridge: the object is created by our compositor; wlroots-owned API declares it as wlr_surface */ wyo_seat_pointer_notify_enter(server->seat, (struct wyo_surface *)view->xwayland.xsurface->surface, local_sx, local_sy);
 				}
 				wyo_seat_pointer_notify_motion(server->seat, time_msec, local_sx, local_sy);
 				wyo_seat_pointer_notify_frame(server->seat);
@@ -1261,8 +1261,8 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         x11_popup->xwayland.xsurface &&
         x11_popup->xwayland.xsurface->surface) {
         struct wyo_surface *under = server->seat->pointer_state.focused_surface;
-        if (!under || !wlr_xwayland_surface_try_from_wlr_surface(under)) {
-            struct wyo_surface *popup_surface = x11_popup->xwayland.xsurface->surface;
+        if (!under || !wlr_xwayland_surface_try_from_wlr_surface((struct wlr_surface *)under)) {
+            struct wyo_surface *popup_surface = (struct wyo_surface *)x11_popup->xwayland.xsurface->surface;
             double px = server->cursor->x - x11_popup->x;
             double py = server->cursor->y - x11_popup->y;
             wyo_seat_pointer_notify_enter(server->seat, popup_surface, px, py);
@@ -1640,7 +1640,7 @@ static void handle_request_set_cursor(struct wl_listener *listener, void *data) 
 
 		wlr_cursor_set_surface(
 			server->cursor,
-			event->surface,
+			(struct wlr_surface *)event->surface,
 			event->hotspot_x,
 			event->hotspot_y
 		);
@@ -5192,7 +5192,7 @@ void wyo_seat_destroy(struct wyo_seat *seat) {
 	wl_list_remove(&seat->display_destroy.link);
 
 	wyo_data_source_destroy(seat->selection_source);
-	wyo_primary_selection_source_destroy(seat->primary_selection_source);
+	wyo_primary_selection_source_destroy((struct wyo_primary_selection_source *)seat->primary_selection_source);
 
 	struct wyo_seat_client *client, *tmp;
 	wl_list_for_each_safe(client, tmp, &seat->clients, link) {
@@ -9023,7 +9023,7 @@ void wyo_seat_set_primary_selection(struct wyo_seat *seat,
 
 	if (seat->primary_selection_source != NULL) {
 		wl_list_remove(&seat->primary_selection_source_destroy.link);
-		wyo_primary_selection_source_destroy(seat->primary_selection_source);
+		wyo_primary_selection_source_destroy((struct wyo_primary_selection_source *)seat->primary_selection_source);
 		seat->primary_selection_source = NULL;
 	}
 
