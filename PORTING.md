@@ -241,3 +241,8 @@ view.c (xsurface types/events), input.c (X11 popup bridging).
 Rename: wlr_xwayland* -> wyo_xwayland*; keep xcb types.
 Order: xwm.c (window management) first, then xwayland.c/server.c/
 sockets.c/shell.c/selection/*.
+## Update 19
+
+- Xwayland sources merged into server.c/server.h under wyo_xwayland_*/
+  wyo_xwm names. Consumers not flipped yet; the worktree may not build
+  until the Xwayland integration is finished.
