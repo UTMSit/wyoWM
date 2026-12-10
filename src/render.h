@@ -35,7 +35,7 @@ void render_cleanup(struct Server *server);
 
 struct wlr_output_layout;
 struct wlr_output_layout_output;
-struct wlr_xdg_surface;
+struct wyo_xdg_surface;
 struct WyoLayerSurface;
 struct wlr_drag_icon;
 struct wlr_swapchain;
@@ -305,7 +305,7 @@ struct wyo_scene_output_layout *wyo_scene_attach_output_layout(struct wyo_scene 
 void wyo_scene_output_layout_add_output(struct wyo_scene_output_layout *sol, struct wlr_output_layout_output *lo, struct wyo_scene_output *so);
 struct wyo_scene_tree *wyo_scene_subsurface_tree_create(struct wyo_scene_tree *parent, struct wlr_surface *surface);
 void wyo_scene_subsurface_tree_set_clip(struct wyo_scene_node *node, const struct wlr_box *clip);
-struct wyo_scene_tree *wyo_scene_xdg_surface_create(struct wyo_scene_tree *parent, struct wlr_xdg_surface *xdg_surface);
+struct wyo_scene_tree *wyo_scene_xdg_surface_create(struct wyo_scene_tree *parent, struct wyo_xdg_surface *xdg_surface);
 struct wyo_scene_layer_surface_v1 *wyo_scene_layer_surface_v1_create(struct wyo_scene_tree *parent, struct WyoLayerSurface *layer_surface);
 void wyo_scene_layer_surface_v1_configure(struct wyo_scene_layer_surface_v1 *scene_layer_surface, const struct wlr_box *full_area, struct wlr_box *usable_area);
 

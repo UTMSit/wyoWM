@@ -19,7 +19,6 @@
 #include "render.h"
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
-#include <wlr/types/wlr_xdg_shell.h>
 #include "layer.h"
 #include <wlr/util/box.h>
 #include <wlr/util/region.h>
@@ -230,8 +229,8 @@ static const ConfigBlurRule *surface_blur_rule(Server *server, struct wlr_surfac
 		return NULL;
 	}
 
-	struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(surface);
-	if (xdg && xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL && xdg->toplevel) {
+	struct wyo_xdg_surface *xdg = wyo_xdg_surface_try_from_wlr_surface(surface);
+	if (xdg && xdg->role == WYO_XDG_SURFACE_ROLE_TOPLEVEL && xdg->toplevel) {
 		for (int i = 0; i < server->config.blur_rule_count; i++) {
 			const ConfigBlurRule *rule = &server->config.blur_rules[i];
 
@@ -652,7 +651,7 @@ static void render_scene_tree(
 		 * into the post-blur pass even without a blur rule of their own.
 		 */
 		bool is_popup = ss && ss->surface &&
-			wlr_xdg_popup_try_from_wlr_surface(ss->surface) != NULL;
+			wyo_xdg_popup_try_from_wlr_surface(ss->surface) != NULL;
 
 		if ((blur_mode == BLUR_MODE_SKIP ||
 		     blur_mode == BLUR_MODE_ABOVE_NOBLUR) && needs_blur) {
@@ -4661,7 +4660,7 @@ void wyo_scene_subsurface_tree_set_clip(struct wyo_scene_node *node,
 
 struct wyo_scene_xdg_surface {
 	struct wyo_scene_tree *tree;
-	struct wlr_xdg_surface *xdg_surface;
+	struct wyo_xdg_surface *xdg_surface;
 	struct wyo_scene_tree *surface_tree;
 
 	struct wl_listener tree_destroy;
@@ -4689,13 +4688,13 @@ static void scene_xdg_surface_handle_xdg_surface_destroy(struct wl_listener *lis
 
 static void scene_xdg_surface_update_position(
 		struct wyo_scene_xdg_surface *scene_xdg_surface) {
-	struct wlr_xdg_surface *xdg_surface = scene_xdg_surface->xdg_surface;
+	struct wyo_xdg_surface *xdg_surface = scene_xdg_surface->xdg_surface;
 
 	wyo_scene_node_set_position(&scene_xdg_surface->surface_tree->node,
 		-xdg_surface->geometry.x, -xdg_surface->geometry.y);
 
-	if (xdg_surface->role == WLR_XDG_SURFACE_ROLE_POPUP) {
-		struct wlr_xdg_popup *popup = xdg_surface->popup;
+	if (xdg_surface->role == WYO_XDG_SURFACE_ROLE_POPUP) {
+		struct wyo_xdg_popup *popup = xdg_surface->popup;
 		if (popup != NULL) {
 			wyo_scene_node_set_position(&scene_xdg_surface->tree->node,
 				popup->current.geometry.x, popup->current.geometry.y);
@@ -4711,7 +4710,7 @@ static void scene_xdg_surface_handle_xdg_surface_commit(struct wl_listener *list
 }
 
 struct wyo_scene_tree *wyo_scene_xdg_surface_create(
-		struct wyo_scene_tree *parent, struct wlr_xdg_surface *xdg_surface) {
+		struct wyo_scene_tree *parent, struct wyo_xdg_surface *xdg_surface) {
 	struct wyo_scene_xdg_surface *scene_xdg_surface =
 		calloc(1, sizeof(*scene_xdg_surface));
 	if (scene_xdg_surface == NULL) {

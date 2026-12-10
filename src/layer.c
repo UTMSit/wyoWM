@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "render.h"
-#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
 
 static void handle_layer_surface_destroy(struct wl_listener *listener, void *data);
@@ -92,7 +91,7 @@ free(layer);
 
 static void handle_new_popup(struct wl_listener *listener, void *data) {
 LayerSurface *layer = wl_container_of(listener, layer, new_popup);
-struct wlr_xdg_popup *popup = data;
+struct wyo_xdg_popup *popup = data;
 if (!popup || !popup->base || popup->base->data) return;
 struct wyo_scene_tree *parent = layer->scene ? layer->scene->tree : layer->server->scene_tree;
 struct wyo_scene_tree *popup_tree = wyo_scene_xdg_surface_create(parent, popup->base);
@@ -361,9 +360,9 @@ static void ls_reset(struct WyoLayerSurface *surface) {
 	surface->configured = false;
 	surface->initialized = false;
 
-	struct wlr_xdg_popup *popup, *popup_tmp;
+	struct wyo_xdg_popup *popup, *popup_tmp;
 	wl_list_for_each_safe(popup, popup_tmp, &surface->popups, link) {
-		wlr_xdg_popup_destroy(popup);
+		wyo_xdg_popup_destroy(popup);
 	}
 
 	struct WyoLayerSurfaceConfigure *configure, *tmp;
@@ -569,8 +568,8 @@ static void ls_handle_get_popup(struct wl_client *client,
 		struct wl_resource *popup_resource) {
 	struct WyoLayerSurface *parent =
 		wyo_layer_surface_from_resource(layer_resource);
-	struct wlr_xdg_popup *popup =
-		wlr_xdg_popup_from_resource(popup_resource);
+	struct wyo_xdg_popup *popup =
+		wyo_xdg_popup_from_resource(popup_resource);
 
 	if (!parent) {
 		return;
@@ -930,7 +929,7 @@ void wyo_layer_surface_for_each_surface(struct WyoLayerSurface *surface,
 
 void wyo_layer_surface_for_each_popup_surface(struct WyoLayerSurface *surface,
 		wlr_surface_iterator_func_t iterator, void *user_data) {
-	struct wlr_xdg_popup *popup;
+	struct wyo_xdg_popup *popup;
 	wl_list_for_each(popup, &surface->popups, link) {
 		if (!popup->base->surface->mapped) {
 			continue;
@@ -946,7 +945,7 @@ void wyo_layer_surface_for_each_popup_surface(struct WyoLayerSurface *surface,
 			.x = popup_sx, .y = popup_sy,
 		};
 
-		wlr_xdg_surface_for_each_surface(popup->base,
+		wyo_xdg_surface_for_each_surface(popup->base,
 			ls_iterator, &data);
 	}
 }
@@ -965,7 +964,7 @@ struct wlr_surface *wyo_layer_surface_surface_at(
 struct wlr_surface *wyo_layer_surface_popup_surface_at(
 		struct WyoLayerSurface *surface, double sx, double sy,
 		double *sub_x, double *sub_y) {
-	struct wlr_xdg_popup *popup;
+	struct wyo_xdg_popup *popup;
 	wl_list_for_each(popup, &surface->popups, link) {
 		if (!popup->base->surface->mapped) {
 			continue;
@@ -975,7 +974,7 @@ struct wlr_surface *wyo_layer_surface_popup_surface_at(
 		popup_sx = popup->current.geometry.x - popup->base->geometry.x;
 		popup_sy = popup->current.geometry.y - popup->base->geometry.y;
 
-		struct wlr_surface *sub = wlr_xdg_surface_surface_at(
+		struct wlr_surface *sub = wyo_xdg_surface_surface_at(
 			popup->base, sx - popup_sx, sy - popup_sy, sub_x, sub_y);
 		if (sub != NULL) {
 			return sub;

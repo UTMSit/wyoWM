@@ -15,7 +15,6 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
 #include "render.h"
-#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_cursor.h>
@@ -108,7 +107,7 @@ typedef struct Server {
     struct wyo_scene_tree *fullscreen_tree;
     struct wyo_scene_output_layout *scene_layout;
     struct wyo_scene_rect *background;
-    struct wlr_xdg_shell *xdg_shell;
+    struct wyo_xdg_shell *xdg_shell;
     struct wlr_seat *seat;
     struct wlr_cursor *cursor;
     struct WyoXCursorManager *xcursor_manager;
@@ -151,7 +150,7 @@ typedef struct Server {
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     struct wlr_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
 #endif
-    struct wlr_xdg_decoration_manager_v1 *xdg_decoration_manager;
+    struct wyo_xdg_decoration_manager *xdg_decoration_manager;
 #if defined(WYO_HAS_XWAYLAND)
     struct wlr_xwayland *xwayland;
     struct wl_listener xwayland_ready;

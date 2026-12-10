@@ -332,7 +332,7 @@ if (!view || !view->server || view->server->shutting_down) return;
 
 typedef struct PopupConstrain {
     View *view;
-    struct wlr_xdg_popup *popup;
+    struct wyo_xdg_popup *popup;
     struct wl_listener commit;
     struct wl_listener destroy;
 } PopupConstrain;
@@ -350,7 +350,7 @@ static void popup_constrain_commit(struct wl_listener *listener, void *data) {
     PopupConstrain *pc = wl_container_of(listener, pc, commit);
     (void)data;
 
-    struct wlr_xdg_popup *popup = pc->popup;
+    struct wyo_xdg_popup *popup = pc->popup;
     if (!popup->base || !popup->base->initialized) return;
 
     View *view = pc->view;
@@ -386,7 +386,7 @@ static void popup_constrain_commit(struct wl_listener *listener, void *data) {
     box.width = out->usable_width;
     box.height = out->usable_height;
 
-    wlr_xdg_popup_unconstrain_from_box(popup, &box);
+    wyo_xdg_popup_unconstrain_from_box(popup, &box);
 
     if (popup->base->data) {
         struct wyo_scene_tree *tree = popup->base->data;
@@ -415,7 +415,7 @@ static void popup_surface_destroy_notify(struct wl_listener *listener, void *dat
 
 static void handle_new_popup(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, xdg.new_popup);
-    struct wlr_xdg_popup *popup = data;
+    struct wyo_xdg_popup *popup = data;
 
     if (!view || !popup || !popup->base || popup->base->data) return;
 
@@ -614,7 +614,7 @@ static void view_update_xdg_tiled_state(View *view) {
 		edges = WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT;
 	}
 	/*
-	 * wlr_xdg_toplevel_set_tiled() always schedules a configure, even when
+	 * wyo_xdg_toplevel_set_tiled() always schedules a configure, even when
 	 * the state is unchanged. view_update_border() runs on every surface
 	 * commit, so calling it unconditionally causes a configure/ack/commit
 	 * feedback loop with the client.
@@ -622,7 +622,7 @@ static void view_update_xdg_tiled_state(View *view) {
 	if (view->xdg.toplevel->scheduled.tiled == edges) {
 		return;
 	}
-	wlr_xdg_toplevel_set_tiled(view->xdg.toplevel, edges);
+	wyo_xdg_toplevel_set_tiled(view->xdg.toplevel, edges);
 }
 
 static void view_update_border(View *view) {
@@ -1054,7 +1054,7 @@ static void handle_surface_destroy(struct wl_listener *listener, void *data) {
     listener_remove(&view->xdg.surface_destroy);
 }
 
-View *view_create_xdg(Server *server, struct wlr_xdg_surface *xdg_surface, struct wlr_xdg_toplevel *toplevel) {
+View *view_create_xdg(Server *server, struct wyo_xdg_surface *xdg_surface, struct wyo_xdg_toplevel *toplevel) {
     View *view = calloc(1, sizeof(View));
     if (!view) return NULL;
 
@@ -1160,7 +1160,7 @@ View *view_create_xdg(Server *server, struct wlr_xdg_surface *xdg_surface, struc
     if (!transient && xdg_surface->initialized) {
         struct wlr_box geo = xdg_surface->current.geometry;
         if (geo.width <= 0 || geo.height <= 0) {
-            wlr_xdg_toplevel_set_size(toplevel, 800, 600);
+            wyo_xdg_toplevel_set_size(toplevel, 800, 600);
         }
     }
 	return view;
@@ -1379,7 +1379,7 @@ void view_update_size_hints(View *view) {
     int min_w = 0, min_h = 0, max_w = 0, max_h = 0;
 
     if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel) {
-        struct wlr_xdg_toplevel_state *state = &view->xdg.toplevel->current;
+        struct wyo_xdg_toplevel_state *state = &view->xdg.toplevel->current;
         min_w = (int)state->min_width;
         min_h = (int)state->min_height;
         max_w = (int)state->max_width;
@@ -1528,7 +1528,7 @@ void view_set_geometry(View *view, int x, int y, int width, int height) {
 		view->xdg.xdg_surface &&
 		view->xdg.xdg_surface->initialized &&
 		size_changed) {
-		wlr_xdg_toplevel_set_size(view->xdg.toplevel, width, height);
+		wyo_xdg_toplevel_set_size(view->xdg.toplevel, width, height);
 	}
 #if defined(WYO_HAS_XWAYLAND)
 	else if (view->type == VIEW_TYPE_XWAYLAND &&
@@ -1562,7 +1562,7 @@ void view_focus(View *view) {
     }
 
     if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel && view->xdg.xdg_surface && view->xdg.xdg_surface->initialized) {
-        wlr_xdg_toplevel_set_activated(view->xdg.toplevel, true);
+        wyo_xdg_toplevel_set_activated(view->xdg.toplevel, true);
     }
 
     #if defined(WYO_HAS_XWAYLAND)
@@ -1605,7 +1605,7 @@ void view_unfocus(View *view) {
     if (!view) return;
 
     if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel && view->xdg.xdg_surface && view->xdg.xdg_surface->initialized) {
-        wlr_xdg_toplevel_set_activated(view->xdg.toplevel, false);
+        wyo_xdg_toplevel_set_activated(view->xdg.toplevel, false);
     }
 
     #if defined(WYO_HAS_XWAYLAND)
@@ -1988,12 +1988,12 @@ static void handle_commit(struct wl_listener *listener, void *data) {
         view->height == 0) {
         struct wlr_box geo = view->xdg.xdg_surface->current.geometry;
         if (geo.width <= 0 || geo.height <= 0) {
-            wlr_xdg_toplevel_set_size(view->xdg.toplevel, 800, 600);
+            wyo_xdg_toplevel_set_size(view->xdg.toplevel, 800, 600);
         }
     }
 
     if (view->decoration && !view->decoration_mode_set && view->xdg.xdg_surface && view->xdg.xdg_surface->initialized) {
-        wlr_xdg_toplevel_decoration_v1_set_mode(view->decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        wyo_xdg_toplevel_decoration_set_mode(view->decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         view->decoration_mode_set = true;
     }
 
@@ -2019,7 +2019,7 @@ void view_close(View *view) {
     if (!view || !view->mapped) return;
     if (view->type == VIEW_TYPE_XDG) {
         if (!view->xdg.xdg_surface || !view->xdg.toplevel) return;
-        wlr_xdg_toplevel_send_close(view->xdg.toplevel);
+        wyo_xdg_toplevel_send_close(view->xdg.toplevel);
     } else if (view->type == VIEW_TYPE_XWAYLAND) {
 #if defined(WYO_HAS_XWAYLAND)
         if (!view->xwayland.xsurface) return;
@@ -2038,7 +2038,7 @@ void view_toggle_fullscreen(View *view) {
 	if (view->fullscreen) {
 		view->fullscreen = false;
 		if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel && view->xdg.xdg_surface && view->xdg.xdg_surface->initialized) {
-			wlr_xdg_toplevel_set_fullscreen(view->xdg.toplevel, false);
+			wyo_xdg_toplevel_set_fullscreen(view->xdg.toplevel, false);
 		}
 
 		if (view->saved_tiled) {
@@ -2079,7 +2079,7 @@ void view_toggle_fullscreen(View *view) {
 
 	view->fullscreen = true;
 	if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel && view->xdg.xdg_surface && view->xdg.xdg_surface->initialized) {
-		wlr_xdg_toplevel_set_fullscreen(view->xdg.toplevel, true);
+		wyo_xdg_toplevel_set_fullscreen(view->xdg.toplevel, true);
 	}
 
 	view_set_geometry(view, 0, 0, output->width, output->height);
@@ -2714,6 +2714,2922 @@ void wyo_tearing_control_manager_create(
 		wl_list_remove(&manager->display_destroy.link);
 		free(manager);
 	}
+}
+
+#pragma GCC diagnostic pop
+
+/* ------------------------------------------------------------------ */
+/* xdg-shell and xdg-decoration, ported from wlroots 0.20.2 (MIT).    */
+/* ------------------------------------------------------------------ */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+
+bool is_utf8(const char *string);
+
+void create_xdg_surface(struct wyo_xdg_client *client, struct wlr_surface *wlr_surface,
+	uint32_t id);
+void destroy_xdg_surface(struct wyo_xdg_surface *surface);
+bool set_xdg_surface_role(struct wyo_xdg_surface *surface, enum wyo_xdg_surface_role role);
+void set_xdg_surface_role_object(struct wyo_xdg_surface *surface,
+	struct wl_resource *role_resource);
+void create_xdg_positioner(struct wyo_xdg_client *client, uint32_t id);
+void create_xdg_popup(struct wyo_xdg_surface *surface,
+	struct wyo_xdg_surface *parent,
+	struct wyo_xdg_positioner *positioner, uint32_t id);
+void reset_xdg_popup(struct wyo_xdg_popup *popup);
+void destroy_xdg_popup(struct wyo_xdg_popup *popup);
+void handle_xdg_popup_client_commit(struct wyo_xdg_popup *popup);
+struct wyo_xdg_popup_configure *send_xdg_popup_configure(struct wyo_xdg_popup *popup);
+void handle_xdg_popup_ack_configure(struct wyo_xdg_popup *popup,
+	struct wyo_xdg_popup_configure *configure);
+void create_xdg_toplevel(struct wyo_xdg_surface *surface, uint32_t id);
+void reset_xdg_toplevel(struct wyo_xdg_toplevel *toplevel);
+void destroy_xdg_toplevel(struct wyo_xdg_toplevel *toplevel);
+void handle_xdg_toplevel_client_commit(struct wyo_xdg_toplevel *toplevel);
+struct wyo_xdg_toplevel_configure *send_xdg_toplevel_configure(struct wyo_xdg_toplevel *toplevel);
+void handle_xdg_toplevel_ack_configure(struct wyo_xdg_toplevel *toplevel,
+	struct wyo_xdg_toplevel_configure *configure);
+
+#define WM_BASE_VERSION 7
+
+static const struct xdg_wm_base_interface xdg_shell_impl;
+
+static struct wyo_xdg_client *xdg_client_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &xdg_wm_base_interface,
+		&xdg_shell_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void xdg_shell_handle_create_positioner(struct wl_client *wl_client,
+		struct wl_resource *resource, uint32_t id) {
+	struct wyo_xdg_client *client =
+		xdg_client_from_resource(resource);
+	create_xdg_positioner(client, id);
+}
+
+static void xdg_shell_handle_get_xdg_surface(struct wl_client *wl_client,
+		struct wl_resource *client_resource, uint32_t id,
+		struct wl_resource *surface_resource) {
+	struct wyo_xdg_client *client =
+		xdg_client_from_resource(client_resource);
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+	create_xdg_surface(client, surface, id);
+}
+
+static void xdg_shell_handle_pong(struct wl_client *wl_client,
+		struct wl_resource *resource, uint32_t serial) {
+	struct wyo_xdg_client *client = xdg_client_from_resource(resource);
+
+	if (client->ping_serial != serial) {
+		return;
+	}
+
+	wl_event_source_timer_update(client->ping_timer, 0);
+	client->ping_serial = 0;
+}
+
+static void xdg_shell_handle_destroy(struct wl_client *wl_client,
+		struct wl_resource *resource) {
+	struct wyo_xdg_client *client = xdg_client_from_resource(resource);
+
+	if (!wl_list_empty(&client->surfaces)) {
+		wl_resource_post_error(client->resource,
+			XDG_WM_BASE_ERROR_DEFUNCT_SURFACES,
+			"xdg_wm_base was destroyed before children");
+		return;
+	}
+
+	wl_resource_destroy(resource);
+}
+
+static const struct xdg_wm_base_interface xdg_shell_impl = {
+	.destroy = xdg_shell_handle_destroy,
+	.create_positioner = xdg_shell_handle_create_positioner,
+	.get_xdg_surface = xdg_shell_handle_get_xdg_surface,
+	.pong = xdg_shell_handle_pong,
+};
+
+static void xdg_client_handle_resource_destroy(struct wl_resource *resource) {
+	struct wyo_xdg_client *client = xdg_client_from_resource(resource);
+
+	struct wyo_xdg_surface *surface, *tmp = NULL;
+	wl_list_for_each_safe(surface, tmp, &client->surfaces, link) {
+		destroy_xdg_surface(surface);
+	}
+
+	if (client->ping_timer != NULL) {
+		wl_event_source_remove(client->ping_timer);
+	}
+
+	wl_list_remove(&client->link);
+	free(client);
+}
+
+static int xdg_client_ping_timeout(void *user_data) {
+	struct wyo_xdg_client *client = user_data;
+
+	struct wyo_xdg_surface *surface;
+	wl_list_for_each(surface, &client->surfaces, link) {
+		wl_signal_emit_mutable(&surface->events.ping_timeout, NULL);
+	}
+
+	client->ping_serial = 0;
+	return 1;
+}
+
+static void xdg_shell_bind(struct wl_client *wl_client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wyo_xdg_shell *xdg_shell = data;
+
+	struct wyo_xdg_client *client = calloc(1, sizeof(*client));
+	if (client == NULL) {
+		wl_client_post_no_memory(wl_client);
+		return;
+	}
+
+	wl_list_init(&client->surfaces);
+
+	client->resource =
+		wl_resource_create(wl_client, &xdg_wm_base_interface, version, id);
+	if (client->resource == NULL) {
+		free(client);
+		wl_client_post_no_memory(wl_client);
+		return;
+	}
+	client->client = wl_client;
+	client->shell = xdg_shell;
+
+	wl_resource_set_implementation(client->resource, &xdg_shell_impl, client,
+		xdg_client_handle_resource_destroy);
+	wl_list_insert(&xdg_shell->clients, &client->link);
+
+	struct wl_display *display = wl_client_get_display(client->client);
+	struct wl_event_loop *loop = wl_display_get_event_loop(display);
+	client->ping_timer = wl_event_loop_add_timer(loop,
+		xdg_client_ping_timeout, client);
+	if (client->ping_timer == NULL) {
+		wl_client_post_no_memory(client->client);
+	}
+}
+
+static void handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xdg_shell *xdg_shell =
+		wl_container_of(listener, xdg_shell, display_destroy);
+	wl_signal_emit_mutable(&xdg_shell->events.destroy, xdg_shell);
+
+	assert(wl_list_empty(&xdg_shell->events.new_surface.listener_list));
+	assert(wl_list_empty(&xdg_shell->events.new_toplevel.listener_list));
+	assert(wl_list_empty(&xdg_shell->events.new_popup.listener_list));
+	assert(wl_list_empty(&xdg_shell->events.destroy.listener_list));
+
+	wl_list_remove(&xdg_shell->display_destroy.link);
+	wl_global_destroy(xdg_shell->global);
+	free(xdg_shell);
+}
+
+struct wyo_xdg_shell *wyo_xdg_shell_create(struct wl_display *display,
+		uint32_t version) {
+	assert(version <= WM_BASE_VERSION);
+
+	struct wyo_xdg_shell *xdg_shell = calloc(1, sizeof(*xdg_shell));
+	if (!xdg_shell) {
+		return NULL;
+	}
+
+	xdg_shell->version = version;
+	xdg_shell->ping_timeout = 10000;
+
+	wl_list_init(&xdg_shell->clients);
+	wl_list_init(&xdg_shell->popup_grabs);
+
+	struct wl_global *global = wl_global_create(display,
+		&xdg_wm_base_interface, version, xdg_shell, xdg_shell_bind);
+	if (!global) {
+		free(xdg_shell);
+		return NULL;
+	}
+	xdg_shell->global = global;
+
+	wl_signal_init(&xdg_shell->events.new_surface);
+	wl_signal_init(&xdg_shell->events.new_toplevel);
+	wl_signal_init(&xdg_shell->events.new_popup);
+	wl_signal_init(&xdg_shell->events.destroy);
+
+	xdg_shell->display_destroy.notify = handle_display_destroy;
+	wl_display_add_destroy_listener(display, &xdg_shell->display_destroy);
+
+	return xdg_shell;
+}
+
+static void xdg_surface_configure_destroy(
+		struct wyo_xdg_surface_configure *configure) {
+	if (configure == NULL) {
+		return;
+	}
+	wl_list_remove(&configure->link);
+	free(configure->toplevel_configure);
+	free(configure);
+}
+
+// An xdg_surface implementation is reset, when:
+// 1) a surface is unmapped due to a commit with NULL buffer, or
+// 2) the xdg_surface role object is destroyed, or
+// 3) wyo_xdg_surface is destroyed
+// An xdg_surface role object implementation is reset, when:
+// 1) a surface is unmapped due to a commit with NULL buffer, or
+// 2) the xdg_surface role object implementation is destroyed
+
+static void reset_xdg_surface(struct wyo_xdg_surface *surface) {
+	surface->configured = false;
+	surface->initialized = false;
+
+	struct wyo_xdg_popup *popup, *popup_tmp;
+	wl_list_for_each_safe(popup, popup_tmp, &surface->popups, link) {
+		wyo_xdg_popup_destroy(popup);
+	}
+
+	struct wyo_xdg_surface_configure *configure, *tmp;
+	wl_list_for_each_safe(configure, tmp, &surface->configure_list, link) {
+		xdg_surface_configure_destroy(configure);
+	}
+
+	if (surface->configure_idle) {
+		wl_event_source_remove(surface->configure_idle);
+		surface->configure_idle = NULL;
+	}
+}
+
+static void reset_xdg_surface_role_object(struct wyo_xdg_surface *surface) {
+	switch (surface->role) {
+	case WYO_XDG_SURFACE_ROLE_TOPLEVEL:
+	 	if (surface->toplevel != NULL) {
+			reset_xdg_toplevel(surface->toplevel);
+		}
+		break;
+	case WYO_XDG_SURFACE_ROLE_POPUP:
+	 	if (surface->popup != NULL) {
+			reset_xdg_popup(surface->popup);
+		}
+		break;
+	case WYO_XDG_SURFACE_ROLE_NONE:
+		break;
+	}
+}
+
+static void xdg_surface_handle_ack_configure(struct wl_client *client,
+		struct wl_resource *resource, uint32_t serial) {
+	struct wyo_xdg_surface *surface = wyo_xdg_surface_from_resource(resource);
+	if (surface == NULL) {
+		return;
+	}
+
+	if (surface->role == WYO_XDG_SURFACE_ROLE_NONE) {
+		wl_resource_post_error(surface->resource,
+			XDG_SURFACE_ERROR_NOT_CONSTRUCTED,
+			"xdg_surface must have a role");
+		return;
+	}
+
+	// First find the ack'ed configure
+	bool found = false;
+	struct wyo_xdg_surface_configure *configure, *tmp;
+	wl_list_for_each(configure, &surface->configure_list, link) {
+		if (configure->serial == serial) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		wl_resource_post_error(surface->client->resource,
+			XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
+			"wrong configure serial: %u", serial);
+		return;
+	}
+	// Then remove old configures from the list
+	wl_list_for_each_safe(configure, tmp, &surface->configure_list, link) {
+		if (configure->serial == serial) {
+			break;
+		}
+		wl_signal_emit_mutable(&surface->events.ack_configure, configure);
+		xdg_surface_configure_destroy(configure);
+	}
+
+	switch (surface->role) {
+	case WYO_XDG_SURFACE_ROLE_NONE:
+		assert(0 && "not reached");
+		break;
+	case WYO_XDG_SURFACE_ROLE_TOPLEVEL:
+		if (surface->toplevel != NULL) {
+			handle_xdg_toplevel_ack_configure(surface->toplevel,
+				configure->toplevel_configure);
+		}
+		break;
+	case WYO_XDG_SURFACE_ROLE_POPUP:
+		if (surface->popup != NULL) {
+			handle_xdg_popup_ack_configure(surface->popup,
+				configure->popup_configure);
+		}
+		break;
+	}
+
+	surface->configured = true;
+	surface->pending.configure_serial = serial;
+
+	wl_signal_emit_mutable(&surface->events.ack_configure, configure);
+	xdg_surface_configure_destroy(configure);
+}
+
+static void surface_send_configure(void *user_data) {
+	struct wyo_xdg_surface *surface = user_data;
+
+	surface->configure_idle = NULL;
+
+	struct wyo_xdg_surface_configure *configure = calloc(1, sizeof(*configure));
+	if (configure == NULL) {
+		wl_client_post_no_memory(surface->client->client);
+		return;
+	}
+
+	wl_list_insert(surface->configure_list.prev, &configure->link);
+	configure->serial = surface->scheduled_serial;
+	configure->surface = surface;
+
+	switch (surface->role) {
+	case WYO_XDG_SURFACE_ROLE_NONE:
+		assert(0 && "not reached");
+		break;
+	case WYO_XDG_SURFACE_ROLE_TOPLEVEL:
+	 	if (surface->toplevel != NULL) {
+			configure->toplevel_configure =
+				send_xdg_toplevel_configure(surface->toplevel);
+		}
+		break;
+	case WYO_XDG_SURFACE_ROLE_POPUP:
+		if (surface->popup != NULL) {
+			configure->popup_configure =
+				send_xdg_popup_configure(surface->popup);
+		}
+		break;
+	}
+
+	wl_signal_emit_mutable(&surface->events.configure, configure);
+
+	xdg_surface_send_configure(surface->resource, configure->serial);
+}
+
+uint32_t wyo_xdg_surface_schedule_configure(struct wyo_xdg_surface *surface) {
+	struct wl_display *display = wl_client_get_display(surface->client->client);
+	struct wl_event_loop *loop = wl_display_get_event_loop(display);
+
+	assert(surface->initialized);
+
+	if (surface->configure_idle == NULL) {
+		surface->scheduled_serial = wl_display_next_serial(display);
+		surface->configure_idle = wl_event_loop_add_idle(loop,
+			surface_send_configure, surface);
+		if (surface->configure_idle == NULL) {
+			wl_client_post_no_memory(surface->client->client);
+		}
+	}
+	return surface->scheduled_serial;
+}
+
+static void xdg_surface_handle_get_popup(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id,
+		struct wl_resource *parent_resource,
+		struct wl_resource *positioner_resource) {
+	struct wyo_xdg_surface *xdg_surface =
+		wyo_xdg_surface_from_resource(resource);
+	assert(xdg_surface != NULL);
+	struct wyo_xdg_surface *parent = NULL;
+	if (parent_resource != NULL) {
+		parent = wyo_xdg_surface_from_resource(parent_resource);
+	}
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(positioner_resource);
+	create_xdg_popup(xdg_surface, parent, positioner, id);
+}
+
+static void xdg_surface_handle_get_toplevel(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id) {
+	struct wyo_xdg_surface *xdg_surface =
+		wyo_xdg_surface_from_resource(resource);
+	assert(xdg_surface != NULL);
+	create_xdg_toplevel(xdg_surface, id);
+}
+
+static void xdg_surface_handle_set_window_geometry(struct wl_client *client,
+		struct wl_resource *resource, int32_t x, int32_t y, int32_t width,
+		int32_t height) {
+	struct wyo_xdg_surface *surface = wyo_xdg_surface_from_resource(resource);
+	assert(surface != NULL);
+
+	if (surface->role == WYO_XDG_SURFACE_ROLE_NONE) {
+		wl_resource_post_error(surface->resource,
+			XDG_SURFACE_ERROR_NOT_CONSTRUCTED,
+			"xdg_surface must have a role");
+		return;
+	}
+
+	if (width <= 0 || height <= 0) {
+		wl_resource_post_error(resource, XDG_SURFACE_ERROR_INVALID_SIZE,
+			"Tried to set invalid xdg-surface geometry");
+		return;
+	}
+
+	surface->pending.committed |= WYO_XDG_SURFACE_STATE_WINDOW_GEOMETRY;
+	surface->pending.geometry.x = x;
+	surface->pending.geometry.y = y;
+	surface->pending.geometry.width = width;
+	surface->pending.geometry.height = height;
+}
+
+static void xdg_surface_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wyo_xdg_surface *surface = wyo_xdg_surface_from_resource(resource);
+	if (surface == NULL) {
+		return;
+	}
+
+	if (surface->role_resource != NULL) {
+		wl_resource_post_error(resource,
+			XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT,
+			"surface was destroyed before its role object");
+		return;
+	}
+
+	wl_resource_destroy(resource);
+}
+
+static const struct xdg_surface_interface xdg_surface_implementation = {
+	.destroy = xdg_surface_handle_destroy,
+	.get_toplevel = xdg_surface_handle_get_toplevel,
+	.get_popup = xdg_surface_handle_get_popup,
+	.ack_configure = xdg_surface_handle_ack_configure,
+	.set_window_geometry = xdg_surface_handle_set_window_geometry,
+};
+
+// The window geometry is updated on commit, unless the commit is going to map
+// the surface, in which case it's updated on map, so that subsurfaces are
+// mapped and surface extents are computed correctly.
+static void update_geometry(struct wyo_xdg_surface *surface) {
+	if (!wlr_box_empty(&surface->current.geometry)) {
+		if ((surface->current.committed & WYO_XDG_SURFACE_STATE_WINDOW_GEOMETRY) != 0) {
+			struct wlr_box *geom = &surface->geometry;
+			wlr_surface_get_extents(surface->surface, geom);
+
+			wlr_box_intersection(geom, geom, &surface->current.geometry);
+			if (wlr_box_empty(geom)) {
+				fprintf(stderr,
+					"A client has committed an invalid effective window geometry (%d,%d %dx%d); "
+					"this will result in client disconnection in the future",
+					geom->x, geom->y, geom->width, geom->height);
+
+				// Fall back to the explicitly set window geometry as extents could be empty which
+				// would result in strange state when the client commits a buffer later
+				*geom = surface->current.geometry;
+			}
+		}
+	} else {
+		wlr_surface_get_extents(surface->surface, &surface->geometry);
+	}
+}
+
+static void xdg_surface_role_client_commit(struct wlr_surface *wlr_surface) {
+	struct wyo_xdg_surface *surface = wyo_xdg_surface_try_from_wlr_surface(wlr_surface);
+	assert(surface != NULL);
+
+	if (wlr_surface_state_has_buffer(&wlr_surface->pending) && !surface->configured) {
+		wlr_surface_reject_pending(wlr_surface, surface->resource,
+			XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "xdg_surface has never been configured");
+		return;
+	}
+
+	if (surface->role_resource == NULL) {
+		wlr_surface_reject_pending(wlr_surface, surface->resource,
+			XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "xdg_surface must have a role object");
+		return;
+	}
+
+	switch (surface->role) {
+	case WYO_XDG_SURFACE_ROLE_NONE:
+		assert(0 && "not reached");
+		return;
+	case WYO_XDG_SURFACE_ROLE_TOPLEVEL:
+		if (surface->toplevel != NULL) {
+			handle_xdg_toplevel_client_commit(surface->toplevel);
+		}
+		break;
+	case WYO_XDG_SURFACE_ROLE_POPUP:
+		if (surface->popup != NULL) {
+			handle_xdg_popup_client_commit(surface->popup);
+		}
+		break;
+	}
+}
+
+static void xdg_surface_role_commit(struct wlr_surface *wlr_surface) {
+	struct wyo_xdg_surface *surface = wyo_xdg_surface_try_from_wlr_surface(wlr_surface);
+	assert(surface != NULL);
+
+	/*
+	 * wlr_surface's unmap_commit is private in wlroots 0.20. A surface
+	 * that is initialized, was mapped, and is no longer mapped has just
+	 * been unmapped - the initial_commit guard keeps the first
+	 * configure cycle intact for never-mapped surfaces.
+	 */
+	if (!surface->surface->mapped && surface->initialized && !surface->initial_commit) {
+		reset_xdg_surface_role_object(surface);
+		reset_xdg_surface(surface);
+		surface->initial_commit = false;
+	} else {
+		surface->initial_commit = !surface->initialized;
+		surface->initialized = true;
+	}
+
+	switch (surface->role) {
+	case WYO_XDG_SURFACE_ROLE_NONE:
+		assert(0 && "not reached");
+		return;
+	case WYO_XDG_SURFACE_ROLE_TOPLEVEL:
+		if (surface->toplevel == NULL) {
+			return;
+		}
+		break;
+	case WYO_XDG_SURFACE_ROLE_POPUP:
+		if (surface->popup == NULL) {
+			return;
+		}
+		break;
+	}
+
+	if (!wlr_surface->mapped && wlr_surface_has_buffer(wlr_surface)) {
+		wlr_surface_map(wlr_surface);
+	} else {
+		update_geometry(surface);
+	}
+}
+
+static void xdg_surface_role_map(struct wlr_surface *wlr_surface) {
+	struct wyo_xdg_surface *surface = wyo_xdg_surface_try_from_wlr_surface(wlr_surface);
+	assert(surface != NULL);
+
+	update_geometry(surface);
+}
+
+static void xdg_surface_role_destroy(struct wlr_surface *wlr_surface) {
+	struct wyo_xdg_surface *surface = wyo_xdg_surface_try_from_wlr_surface(wlr_surface);
+	if (surface == NULL) {
+		// This is the only time xdg_surface can be inert
+		return;
+	}
+
+	destroy_xdg_surface(surface);
+}
+
+static const struct wlr_surface_role xdg_surface_role = {
+	.name = "xdg_surface",
+	.client_commit = xdg_surface_role_client_commit,
+	.commit = xdg_surface_role_commit,
+	.map = xdg_surface_role_map,
+	.destroy = xdg_surface_role_destroy,
+};
+
+static void xdg_surface_synced_move_state(void *_dst, void *_src) {
+	struct wyo_xdg_surface_state *dst = _dst, *src = _src;
+	*dst = *src;
+	src->committed = 0;
+}
+
+static const struct wlr_surface_synced_impl xdg_surface_synced_impl = {
+	.state_size = sizeof(struct wyo_xdg_surface_state),
+	.move_state = xdg_surface_synced_move_state,
+};
+
+struct wyo_xdg_surface *wyo_xdg_surface_try_from_wlr_surface(
+		struct wlr_surface *surface) {
+	if (surface->role != &xdg_surface_role || surface->role_resource == NULL) {
+		return NULL;
+	}
+	return wyo_xdg_surface_from_resource(surface->role_resource);
+}
+
+void create_xdg_surface(struct wyo_xdg_client *client, struct wlr_surface *wlr_surface,
+		uint32_t id) {
+	if (!wlr_surface_set_role(wlr_surface, &xdg_surface_role, client->resource,
+			XDG_WM_BASE_ERROR_ROLE)) {
+		return;
+	}
+
+	if (wlr_surface_has_buffer(wlr_surface)) {
+		wl_resource_post_error(client->resource,
+			XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER,
+			"xdg_surface must not have a buffer at creation");
+		return;
+	}
+
+	struct wyo_xdg_surface *surface = calloc(1, sizeof(*surface));
+	if (surface == NULL) {
+		wl_client_post_no_memory(client->client);
+		return;
+	}
+
+	if (!wlr_surface_synced_init(&surface->synced, wlr_surface,
+			&xdg_surface_synced_impl, &surface->pending, &surface->current)) {
+		goto error_surface;
+	}
+
+	surface->client = client;
+	surface->role = WYO_XDG_SURFACE_ROLE_NONE;
+	surface->surface = wlr_surface;
+	surface->resource = wl_resource_create(client->client,
+		&xdg_surface_interface, wl_resource_get_version(client->resource),
+		id);
+	if (surface->resource == NULL) {
+		goto error_synced;
+	}
+
+	wl_list_init(&surface->configure_list);
+	wl_list_init(&surface->popups);
+
+	wl_signal_init(&surface->events.destroy);
+	wl_signal_init(&surface->events.ping_timeout);
+	wl_signal_init(&surface->events.new_popup);
+	wl_signal_init(&surface->events.configure);
+	wl_signal_init(&surface->events.ack_configure);
+
+	fprintf(stderr, "new xdg_surface %p (res %p)", surface,
+		surface->resource);
+	wl_resource_set_implementation(surface->resource,
+		&xdg_surface_implementation, surface, NULL);
+	wl_list_insert(&client->surfaces, &surface->link);
+
+	wlr_surface_set_role_object(wlr_surface, surface->resource);
+
+	wl_signal_emit_mutable(&surface->client->shell->events.new_surface, surface);
+
+	return;
+
+error_synced:
+	wlr_surface_synced_finish(&surface->synced);
+error_surface:
+	free(surface);
+	wl_client_post_no_memory(client->client);
+}
+
+bool set_xdg_surface_role(struct wyo_xdg_surface *surface, enum wyo_xdg_surface_role role) {
+	assert(role != WYO_XDG_SURFACE_ROLE_NONE);
+
+	static const char *role_names[] = {
+		[WYO_XDG_SURFACE_ROLE_TOPLEVEL] = "xdg_toplevel",
+		[WYO_XDG_SURFACE_ROLE_POPUP] = "xdg_popup",
+	};
+
+	if (surface->role != WYO_XDG_SURFACE_ROLE_NONE && surface->role != role) {
+		wl_resource_post_error(surface->client->resource, XDG_WM_BASE_ERROR_ROLE,
+			"Cannot assign role %s to xdg_surface@%" PRIu32 ", already has role %s",
+			role_names[role], wl_resource_get_id(surface->resource),
+			role_names[surface->role]);
+		return false;
+	}
+	if (surface->role_resource != NULL) {
+		wl_resource_post_error(surface->client->resource, XDG_WM_BASE_ERROR_ROLE,
+			"Cannot reassign role %s to xdg_surface@%" PRIu32 ", role object still exists",
+			role_names[role], wl_resource_get_id(surface->resource));
+		return false;
+	}
+
+	surface->role = role;
+	return true;
+}
+
+static void destroy_xdg_surface_role_object(struct wyo_xdg_surface *surface) {
+	if (surface->role_resource == NULL) {
+		return;
+	}
+
+	switch (surface->role) {
+	case WYO_XDG_SURFACE_ROLE_NONE:
+		assert(0 && "not reached");
+		break;
+	case WYO_XDG_SURFACE_ROLE_TOPLEVEL:
+		if (surface->toplevel != NULL) {
+			destroy_xdg_toplevel(surface->toplevel);
+		}
+		break;
+	case WYO_XDG_SURFACE_ROLE_POPUP:
+		if (surface->popup != NULL) {
+			destroy_xdg_popup(surface->popup);
+		}
+		break;
+	}
+
+	surface->role_resource = NULL;
+	wl_list_remove(&surface->role_resource_destroy.link);
+	wl_list_init(&surface->role_resource_destroy.link);
+}
+
+static void xdg_surface_handle_role_resource_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xdg_surface *surface = wl_container_of(listener, surface, role_resource_destroy);
+	destroy_xdg_surface_role_object(surface);
+	reset_xdg_surface(surface);
+}
+
+void set_xdg_surface_role_object(struct wyo_xdg_surface *surface,
+		struct wl_resource *role_resource) {
+	assert(surface->role != WYO_XDG_SURFACE_ROLE_NONE);
+	assert(surface->role_resource == NULL);
+	assert(role_resource != NULL);
+	surface->role_resource = role_resource;
+	surface->role_resource_destroy.notify = xdg_surface_handle_role_resource_destroy;
+	wl_resource_add_destroy_listener(role_resource, &surface->role_resource_destroy);
+}
+
+void destroy_xdg_surface(struct wyo_xdg_surface *surface) {
+	destroy_xdg_surface_role_object(surface);
+	reset_xdg_surface(surface);
+
+	wl_signal_emit_mutable(&surface->events.destroy, NULL);
+
+	assert(wl_list_empty(&surface->events.destroy.listener_list));
+	assert(wl_list_empty(&surface->events.ping_timeout.listener_list));
+	assert(wl_list_empty(&surface->events.new_popup.listener_list));
+	assert(wl_list_empty(&surface->events.configure.listener_list));
+	assert(wl_list_empty(&surface->events.ack_configure.listener_list));
+
+	wl_list_remove(&surface->link);
+	wlr_surface_synced_finish(&surface->synced);
+	wl_resource_set_user_data(surface->resource, NULL);
+	free(surface);
+}
+
+struct wyo_xdg_surface *wyo_xdg_surface_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &xdg_surface_interface,
+		&xdg_surface_implementation));
+	return wl_resource_get_user_data(resource);
+}
+
+void wyo_xdg_surface_ping(struct wyo_xdg_surface *surface) {
+	if (surface->client->ping_serial != 0) {
+		// already pinged
+		return;
+	}
+
+	surface->client->ping_serial =
+		wl_display_next_serial(wl_client_get_display(surface->client->client));
+	wl_event_source_timer_update(surface->client->ping_timer,
+		surface->client->shell->ping_timeout);
+	xdg_wm_base_send_ping(surface->client->resource,
+		surface->client->ping_serial);
+}
+
+void wyo_xdg_popup_get_position(struct wyo_xdg_popup *popup,
+		double *popup_sx, double *popup_sy) {
+	struct wyo_xdg_surface *parent = wyo_xdg_surface_try_from_wlr_surface(popup->parent);
+	assert(parent != NULL);
+	*popup_sx = parent->geometry.x + popup->current.geometry.x - popup->base->geometry.x;
+	*popup_sy = parent->geometry.y + popup->current.geometry.y - popup->base->geometry.y;
+}
+
+struct wlr_surface *wyo_xdg_surface_surface_at(
+		struct wyo_xdg_surface *surface, double sx, double sy,
+		double *sub_x, double *sub_y) {
+	struct wlr_surface *sub = wyo_xdg_surface_popup_surface_at(surface, sx, sy,
+			sub_x, sub_y);
+	if (sub != NULL) {
+		return sub;
+	}
+	return wlr_surface_surface_at(surface->surface, sx, sy, sub_x, sub_y);
+}
+
+struct wlr_surface *wyo_xdg_surface_popup_surface_at(
+		struct wyo_xdg_surface *surface, double sx, double sy,
+		double *sub_x, double *sub_y) {
+	struct wyo_xdg_popup *popup;
+	wl_list_for_each(popup, &surface->popups, link) {
+		if (!popup->base->surface->mapped) {
+			continue;
+		}
+
+		double popup_sx, popup_sy;
+		wyo_xdg_popup_get_position(popup, &popup_sx, &popup_sy);
+
+		struct wlr_surface *sub = wyo_xdg_surface_surface_at(
+			popup->base, sx - popup_sx, sy - popup_sy,
+			sub_x, sub_y);
+		if (sub != NULL) {
+			return sub;
+		}
+	}
+
+	return NULL;
+}
+
+struct xdg_surface_iterator_data {
+	wlr_surface_iterator_func_t user_iterator;
+	void *user_data;
+	int x, y;
+};
+
+static void xdg_surface_iterator(struct wlr_surface *surface,
+		int sx, int sy, void *data) {
+	struct xdg_surface_iterator_data *iter_data = data;
+	iter_data->user_iterator(surface, iter_data->x + sx, iter_data->y + sy,
+		iter_data->user_data);
+}
+
+static void xdg_surface_for_each_popup_surface(struct wyo_xdg_surface *surface,
+		int x, int y, wlr_surface_iterator_func_t iterator, void *user_data) {
+	struct wyo_xdg_popup *popup;
+	wl_list_for_each(popup, &surface->popups, link) {
+		if (!popup->base->surface->mapped) {
+			continue;
+		}
+
+		double popup_sx, popup_sy;
+		wyo_xdg_popup_get_position(popup, &popup_sx, &popup_sy);
+
+		struct xdg_surface_iterator_data data = {
+			.user_iterator = iterator,
+			.user_data = user_data,
+			.x = x + popup_sx, .y = y + popup_sy,
+		};
+		wlr_surface_for_each_surface(popup->base->surface,
+			xdg_surface_iterator, &data);
+
+		xdg_surface_for_each_popup_surface(popup->base,
+			x + popup_sx, y + popup_sy, iterator, user_data);
+	}
+}
+
+void wyo_xdg_surface_for_each_surface(struct wyo_xdg_surface *surface,
+		wlr_surface_iterator_func_t iterator, void *user_data) {
+	wlr_surface_for_each_surface(surface->surface, iterator, user_data);
+	xdg_surface_for_each_popup_surface(surface, 0, 0, iterator, user_data);
+}
+
+void wyo_xdg_surface_for_each_popup_surface(struct wyo_xdg_surface *surface,
+		wlr_surface_iterator_func_t iterator, void *user_data) {
+	xdg_surface_for_each_popup_surface(surface, 0, 0, iterator, user_data);
+}
+
+void handle_xdg_toplevel_ack_configure(
+		struct wyo_xdg_toplevel *toplevel,
+		struct wyo_xdg_toplevel_configure *configure) {
+	toplevel->pending.maximized = configure->maximized;
+	toplevel->pending.fullscreen = configure->fullscreen;
+	toplevel->pending.resizing = configure->resizing;
+	toplevel->pending.activated = configure->activated;
+	toplevel->pending.tiled = configure->tiled;
+	toplevel->pending.constrained = configure->constrained;
+	toplevel->pending.suspended = configure->suspended;
+
+	toplevel->pending.width = configure->width;
+	toplevel->pending.height = configure->height;
+}
+
+struct wyo_xdg_toplevel_configure *send_xdg_toplevel_configure(
+		struct wyo_xdg_toplevel *toplevel) {
+	struct wyo_xdg_toplevel_configure *configure =
+		calloc(1, sizeof(*configure));
+	if (configure == NULL) {
+		fprintf(stderr, "Allocation failed");
+		wl_resource_post_no_memory(toplevel->resource);
+		return NULL;
+	}
+	*configure = toplevel->scheduled;
+
+	uint32_t version = wl_resource_get_version(toplevel->resource);
+
+	if ((configure->fields & WYO_XDG_TOPLEVEL_CONFIGURE_BOUNDS) &&
+			version >= XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION) {
+		xdg_toplevel_send_configure_bounds(toplevel->resource,
+			configure->bounds.width, configure->bounds.height);
+	}
+
+	if ((configure->fields & WYO_XDG_TOPLEVEL_CONFIGURE_WM_CAPABILITIES) &&
+			version >= XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
+		size_t caps_len = 0;
+		uint32_t caps[32];
+		if (configure->wm_capabilities & WYO_XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU) {
+			caps[caps_len++] = XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU;
+		}
+		if (configure->wm_capabilities & WYO_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE) {
+			caps[caps_len++] = XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE;
+		}
+		if (configure->wm_capabilities & WYO_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN) {
+			caps[caps_len++] = XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN;
+		}
+		if (configure->wm_capabilities & WYO_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE) {
+			caps[caps_len++] = XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
+		}
+		assert(caps_len <= sizeof(caps) / sizeof(caps[0]));
+
+		struct wl_array caps_array = {
+			.size = caps_len * sizeof(caps[0]),
+			.data = caps,
+		};
+		xdg_toplevel_send_wm_capabilities(toplevel->resource, &caps_array);
+	}
+
+	size_t nstates = 0;
+	uint32_t states[32];
+	if (configure->maximized) {
+		states[nstates++] = XDG_TOPLEVEL_STATE_MAXIMIZED;
+	}
+	if (configure->fullscreen) {
+		states[nstates++] = XDG_TOPLEVEL_STATE_FULLSCREEN;
+	}
+	if (configure->resizing) {
+		states[nstates++] = XDG_TOPLEVEL_STATE_RESIZING;
+	}
+	if (configure->activated) {
+		states[nstates++] = XDG_TOPLEVEL_STATE_ACTIVATED;
+	}
+	if (configure->tiled && version >= XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION) {
+		static const struct {
+			enum wlr_edges edge;
+			enum xdg_toplevel_state state;
+		} tiled[] = {
+			{ WLR_EDGE_LEFT, XDG_TOPLEVEL_STATE_TILED_LEFT },
+			{ WLR_EDGE_RIGHT, XDG_TOPLEVEL_STATE_TILED_RIGHT },
+			{ WLR_EDGE_TOP, XDG_TOPLEVEL_STATE_TILED_TOP },
+			{ WLR_EDGE_BOTTOM, XDG_TOPLEVEL_STATE_TILED_BOTTOM },
+		};
+
+		for (size_t i = 0; i < sizeof(tiled) / sizeof(tiled[0]); ++i) {
+			if ((configure->tiled & tiled[i].edge) == 0) {
+				continue;
+			}
+			states[nstates++] = tiled[i].state;
+		}
+	}
+	if (configure->suspended && version >= XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION) {
+		states[nstates++] = XDG_TOPLEVEL_STATE_SUSPENDED;
+	}
+	if (configure->constrained && version >= XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT_SINCE_VERSION) {
+		static const struct {
+			enum wlr_edges edge;
+			enum xdg_toplevel_state state;
+		} constrained[] = {
+			{ WLR_EDGE_LEFT, XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT },
+			{ WLR_EDGE_RIGHT, XDG_TOPLEVEL_STATE_CONSTRAINED_RIGHT },
+			{ WLR_EDGE_TOP, XDG_TOPLEVEL_STATE_CONSTRAINED_TOP },
+			{ WLR_EDGE_BOTTOM, XDG_TOPLEVEL_STATE_CONSTRAINED_BOTTOM },
+		};
+
+		for (size_t i = 0; i < sizeof(constrained) / sizeof(constrained[0]); ++i) {
+			if ((configure->constrained & constrained[i].edge) == 0) {
+				continue;
+			}
+			states[nstates++] = constrained[i].state;
+		}
+	}
+	assert(nstates <= sizeof(states) / sizeof(states[0]));
+
+	int32_t width = configure->width;
+	int32_t height = configure->height;
+	struct wl_array wl_states = {
+		.size = nstates * sizeof(states[0]),
+		.data = states,
+	};
+	xdg_toplevel_send_configure(toplevel->resource,
+		width, height, &wl_states);
+
+	toplevel->scheduled.fields = 0;
+
+	return configure;
+}
+
+void handle_xdg_toplevel_client_commit(struct wyo_xdg_toplevel *toplevel) {
+	struct wyo_xdg_toplevel_state *pending = &toplevel->pending;
+
+	// 1) Negative values are prohibited
+	// 2) If both min and max are set (aren't 0), min ≤ max
+	if (pending->min_width < 0 || pending->min_height < 0 ||
+			pending->max_width < 0 || pending->max_height < 0 ||
+			(pending->max_width != 0 && pending->max_width < pending->min_width) ||
+			(pending->max_height != 0 && pending->max_height < pending->min_height)) {
+		wlr_surface_reject_pending(toplevel->base->surface, toplevel->resource,
+			XDG_TOPLEVEL_ERROR_INVALID_SIZE, "client provided an invalid min or max size");
+		return;
+	}
+}
+
+static const struct xdg_toplevel_interface xdg_toplevel_implementation;
+
+struct wyo_xdg_toplevel *wyo_xdg_toplevel_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &xdg_toplevel_interface,
+		&xdg_toplevel_implementation));
+	return wl_resource_get_user_data(resource);
+}
+
+struct wyo_xdg_toplevel *wyo_xdg_toplevel_try_from_wlr_surface(struct wlr_surface *surface) {
+	struct wyo_xdg_surface *xdg_surface = wyo_xdg_surface_try_from_wlr_surface(surface);
+	if (xdg_surface == NULL || xdg_surface->role != WYO_XDG_SURFACE_ROLE_TOPLEVEL) {
+		return NULL;
+	}
+	return xdg_surface->toplevel;
+}
+
+static void handle_parent_unmap(struct wl_listener *listener, void *data) {
+	struct wyo_xdg_toplevel *toplevel =
+		wl_container_of(listener, toplevel, parent_unmap);
+	if (!wyo_xdg_toplevel_set_parent(toplevel, toplevel->parent->parent)) {
+		assert(0 && "Unreachable");
+	}
+}
+
+bool wyo_xdg_toplevel_set_parent(struct wyo_xdg_toplevel *toplevel,
+		struct wyo_xdg_toplevel *parent) {
+	// Check for a loop
+	struct wyo_xdg_toplevel *iter = parent;
+	while (iter != NULL) {
+		if (iter == toplevel) {
+			return false;
+		}
+		iter = iter->parent;
+	}
+
+	if (toplevel->parent != NULL) {
+		wl_list_remove(&toplevel->parent_unmap.link);
+	}
+
+	if (parent != NULL && parent->base->surface->mapped) {
+		toplevel->parent = parent;
+		toplevel->parent_unmap.notify = handle_parent_unmap;
+		wl_signal_add(&toplevel->parent->base->surface->events.unmap,
+			&toplevel->parent_unmap);
+	} else {
+		toplevel->parent = NULL;
+	}
+
+	wl_signal_emit_mutable(&toplevel->events.set_parent, NULL);
+	return true;
+}
+
+static void xdg_toplevel_handle_set_parent(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *parent_resource) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	struct wyo_xdg_toplevel *parent = NULL;
+
+	if (parent_resource != NULL) {
+		parent = wyo_xdg_toplevel_from_resource(parent_resource);
+	}
+
+	if (!wyo_xdg_toplevel_set_parent(toplevel, parent)) {
+		wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_PARENT,
+			"a toplevel cannot be a parent of itself or its ancestor");
+	}
+}
+
+static void xdg_toplevel_handle_set_title(struct wl_client *client,
+		struct wl_resource *resource, const char *title) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	char *tmp;
+
+	if (!is_utf8(title)) {
+		// TODO: update when xdg_toplevel has a dedicated error code for this
+		wl_resource_post_error(resource, (uint32_t)-1, "xdg_toplevel title is not valid UTF-8");
+		return;
+	}
+
+	tmp = strdup(title);
+	if (tmp == NULL) {
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+
+	free(toplevel->title);
+	toplevel->title = tmp;
+	wl_signal_emit_mutable(&toplevel->events.set_title, NULL);
+}
+
+static void xdg_toplevel_handle_set_app_id(struct wl_client *client,
+		struct wl_resource *resource, const char *app_id) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	char *tmp;
+
+	tmp = strdup(app_id);
+	if (tmp == NULL) {
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+
+	free(toplevel->app_id);
+	toplevel->app_id = tmp;
+	wl_signal_emit_mutable(&toplevel->events.set_app_id, NULL);
+}
+
+static void xdg_toplevel_handle_show_window_menu(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *seat_resource,
+		uint32_t serial, int32_t x, int32_t y) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	struct wlr_seat_client *seat =
+		wlr_seat_client_from_resource(seat_resource);
+
+	if (!toplevel->base->configured) {
+		wl_resource_post_error(toplevel->base->resource,
+			XDG_SURFACE_ERROR_NOT_CONSTRUCTED,
+			"surface has not been configured yet");
+		return;
+	}
+
+	struct wyo_xdg_toplevel_show_window_menu_event event = {
+		.toplevel = toplevel,
+		.seat = seat,
+		.serial = serial,
+		.x = x,
+		.y = y,
+	};
+
+	wl_signal_emit_mutable(&toplevel->events.request_show_window_menu, &event);
+}
+
+static void xdg_toplevel_handle_move(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *seat_resource,
+		uint32_t serial) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	struct wlr_seat_client *seat =
+		wlr_seat_client_from_resource(seat_resource);
+
+	if (!toplevel->base->configured) {
+		wl_resource_post_error(toplevel->base->resource,
+			XDG_SURFACE_ERROR_NOT_CONSTRUCTED,
+			"surface has not been configured yet");
+		return;
+	}
+
+	struct wyo_xdg_toplevel_move_event event = {
+		.toplevel = toplevel,
+		.seat = seat,
+		.serial = serial,
+	};
+
+	wl_signal_emit_mutable(&toplevel->events.request_move, &event);
+}
+
+static void xdg_toplevel_handle_resize(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *seat_resource,
+		uint32_t serial, uint32_t edges) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	struct wlr_seat_client *seat =
+		wlr_seat_client_from_resource(seat_resource);
+
+	uint32_t version = wl_resource_get_version(toplevel->base->resource);
+	if (!xdg_toplevel_resize_edge_is_valid(edges, version)) {
+		wl_resource_post_error(toplevel->base->resource,
+			XDG_TOPLEVEL_ERROR_INVALID_RESIZE_EDGE,
+			"provided value is not a valid variant of the resize_edge enum");
+		return;
+	}
+
+	if (!toplevel->base->configured) {
+		wl_resource_post_error(toplevel->base->resource,
+			XDG_SURFACE_ERROR_NOT_CONSTRUCTED,
+			"surface has not been configured yet");
+		return;
+	}
+
+	struct wyo_xdg_toplevel_resize_event event = {
+		.toplevel = toplevel,
+		.seat = seat,
+		.serial = serial,
+		.edges = edges,
+	};
+
+	wl_signal_emit_mutable(&toplevel->events.request_resize, &event);
+}
+
+static void xdg_toplevel_handle_set_max_size(struct wl_client *client,
+		struct wl_resource *resource, int32_t width, int32_t height) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	toplevel->pending.max_width = width;
+	toplevel->pending.max_height = height;
+}
+
+static void xdg_toplevel_handle_set_min_size(struct wl_client *client,
+		struct wl_resource *resource, int32_t width, int32_t height) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	toplevel->pending.min_width = width;
+	toplevel->pending.min_height = height;
+}
+
+static void xdg_toplevel_handle_set_maximized(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	toplevel->requested.maximized = true;
+	wl_signal_emit_mutable(&toplevel->events.request_maximize, NULL);
+}
+
+static void xdg_toplevel_handle_unset_maximized(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	toplevel->requested.maximized = false;
+	wl_signal_emit_mutable(&toplevel->events.request_maximize, NULL);
+}
+
+static void handle_fullscreen_output_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_xdg_toplevel_requested *req =
+		wl_container_of(listener, req, fullscreen_output_destroy);
+	req->fullscreen_output = NULL;
+	wl_list_remove(&req->fullscreen_output_destroy.link);
+}
+
+static void store_fullscreen_requested(struct wyo_xdg_toplevel *toplevel,
+		bool fullscreen, struct wlr_output *output) {
+	struct wyo_xdg_toplevel_requested *req = &toplevel->requested;
+	req->fullscreen = fullscreen;
+	if (req->fullscreen_output) {
+		wl_list_remove(&req->fullscreen_output_destroy.link);
+	}
+	req->fullscreen_output = output;
+	if (req->fullscreen_output) {
+		req->fullscreen_output_destroy.notify =
+			handle_fullscreen_output_destroy;
+		wl_signal_add(&req->fullscreen_output->events.destroy,
+				&req->fullscreen_output_destroy);
+	}
+}
+
+static void xdg_toplevel_handle_set_fullscreen(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *output_resource) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+
+	struct wlr_output *output = NULL;
+	if (output_resource != NULL) {
+		output = wlr_output_from_resource(output_resource);
+	}
+
+	store_fullscreen_requested(toplevel, true, output);
+
+	wl_signal_emit_mutable(&toplevel->events.request_fullscreen, NULL);
+}
+
+static void xdg_toplevel_handle_unset_fullscreen(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+
+	store_fullscreen_requested(toplevel, false, NULL);
+
+	wl_signal_emit_mutable(&toplevel->events.request_fullscreen, NULL);
+}
+
+static void xdg_toplevel_handle_set_minimized(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(resource);
+	toplevel->requested.minimized = true;
+	wl_signal_emit_mutable(&toplevel->events.request_minimize, NULL);
+}
+
+static void xdg_toplevel_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct xdg_toplevel_interface xdg_toplevel_implementation = {
+	.destroy = xdg_toplevel_handle_destroy,
+	.set_parent = xdg_toplevel_handle_set_parent,
+	.set_title = xdg_toplevel_handle_set_title,
+	.set_app_id = xdg_toplevel_handle_set_app_id,
+	.show_window_menu = xdg_toplevel_handle_show_window_menu,
+	.move = xdg_toplevel_handle_move,
+	.resize = xdg_toplevel_handle_resize,
+	.set_max_size = xdg_toplevel_handle_set_max_size,
+	.set_min_size = xdg_toplevel_handle_set_min_size,
+	.set_maximized = xdg_toplevel_handle_set_maximized,
+	.unset_maximized = xdg_toplevel_handle_unset_maximized,
+	.set_fullscreen = xdg_toplevel_handle_set_fullscreen,
+	.unset_fullscreen = xdg_toplevel_handle_unset_fullscreen,
+	.set_minimized = xdg_toplevel_handle_set_minimized,
+};
+
+static const struct wlr_surface_synced_impl xdg_toplevel_synced_impl = {
+	.state_size = sizeof(struct wyo_xdg_toplevel_state),
+};
+
+void create_xdg_toplevel(struct wyo_xdg_surface *surface,
+		uint32_t id) {
+	if (!set_xdg_surface_role(surface, WYO_XDG_SURFACE_ROLE_TOPLEVEL)) {
+		return;
+	}
+
+	assert(surface->toplevel == NULL);
+	surface->toplevel = calloc(1, sizeof(*surface->toplevel));
+	if (surface->toplevel == NULL) {
+		wl_resource_post_no_memory(surface->resource);
+		return;
+	}
+	surface->toplevel->base = surface;
+
+	wl_signal_init(&surface->toplevel->events.destroy);
+	wl_signal_init(&surface->toplevel->events.request_maximize);
+	wl_signal_init(&surface->toplevel->events.request_fullscreen);
+	wl_signal_init(&surface->toplevel->events.request_minimize);
+	wl_signal_init(&surface->toplevel->events.request_move);
+	wl_signal_init(&surface->toplevel->events.request_resize);
+	wl_signal_init(&surface->toplevel->events.request_show_window_menu);
+	wl_signal_init(&surface->toplevel->events.set_parent);
+	wl_signal_init(&surface->toplevel->events.set_title);
+	wl_signal_init(&surface->toplevel->events.set_app_id);
+
+	if (!wlr_surface_synced_init(&surface->toplevel->synced, surface->surface,
+			&xdg_toplevel_synced_impl, &surface->toplevel->pending, &surface->toplevel->current)) {
+		goto error_toplevel;
+	}
+
+	surface->toplevel->resource = wl_resource_create(
+		surface->client->client, &xdg_toplevel_interface,
+		wl_resource_get_version(surface->resource), id);
+	if (surface->toplevel->resource == NULL) {
+		goto error_synced;
+	}
+	wl_resource_set_implementation(surface->toplevel->resource,
+		&xdg_toplevel_implementation, surface->toplevel, NULL);
+
+	set_xdg_surface_role_object(surface, surface->toplevel->resource);
+
+	if (surface->client->shell->version >= XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
+		// The first configure event must carry WM capabilities
+		surface->toplevel->scheduled.wm_capabilities =
+			WYO_XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU |
+			WYO_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE |
+			WYO_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN |
+			WYO_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
+		surface->toplevel->scheduled.fields |= WYO_XDG_TOPLEVEL_CONFIGURE_WM_CAPABILITIES;
+	}
+
+	wl_signal_emit_mutable(&surface->client->shell->events.new_toplevel, surface->toplevel);
+
+	return;
+
+error_synced:
+	wlr_surface_synced_finish(&surface->toplevel->synced);
+error_toplevel:
+	free(surface->toplevel);
+	surface->toplevel = NULL;
+	wl_resource_post_no_memory(surface->resource);
+}
+
+void reset_xdg_toplevel(struct wyo_xdg_toplevel *toplevel) {
+	if (toplevel->parent) {
+		wl_list_remove(&toplevel->parent_unmap.link);
+		toplevel->parent = NULL;
+	}
+	free(toplevel->title);
+	toplevel->title = NULL;
+	free(toplevel->app_id);
+	toplevel->app_id = NULL;
+
+	if (toplevel->requested.fullscreen_output) {
+		wl_list_remove(&toplevel->requested.fullscreen_output_destroy.link);
+		toplevel->requested.fullscreen_output = NULL;
+	}
+	toplevel->requested.fullscreen = false;
+	toplevel->requested.maximized = false;
+	toplevel->requested.minimized = false;
+}
+
+void destroy_xdg_toplevel(struct wyo_xdg_toplevel *toplevel) {
+	wlr_surface_unmap(toplevel->base->surface);
+	reset_xdg_toplevel(toplevel);
+
+	wl_signal_emit_mutable(&toplevel->events.destroy, NULL);
+
+	assert(wl_list_empty(&toplevel->events.destroy.listener_list));
+	assert(wl_list_empty(&toplevel->events.request_maximize.listener_list));
+	assert(wl_list_empty(&toplevel->events.request_fullscreen.listener_list));
+	assert(wl_list_empty(&toplevel->events.request_minimize.listener_list));
+	assert(wl_list_empty(&toplevel->events.request_move.listener_list));
+	assert(wl_list_empty(&toplevel->events.request_resize.listener_list));
+	assert(wl_list_empty(&toplevel->events.request_show_window_menu.listener_list));
+	assert(wl_list_empty(&toplevel->events.set_parent.listener_list));
+	assert(wl_list_empty(&toplevel->events.set_title.listener_list));
+	assert(wl_list_empty(&toplevel->events.set_app_id.listener_list));
+
+	wlr_surface_synced_finish(&toplevel->synced);
+	toplevel->base->toplevel = NULL;
+	wl_resource_set_user_data(toplevel->resource, NULL);
+	free(toplevel);
+}
+
+void wyo_xdg_toplevel_send_close(struct wyo_xdg_toplevel *toplevel) {
+	xdg_toplevel_send_close(toplevel->resource);
+}
+
+uint32_t wyo_xdg_toplevel_configure(struct wyo_xdg_toplevel *toplevel,
+		const struct wyo_xdg_toplevel_configure *configure) {
+	toplevel->scheduled.width = configure->width;
+	toplevel->scheduled.height = configure->height;
+	toplevel->scheduled.maximized = configure->maximized;
+	toplevel->scheduled.fullscreen = configure->fullscreen;
+	toplevel->scheduled.resizing = configure->resizing;
+	toplevel->scheduled.activated = configure->activated;
+	toplevel->scheduled.suspended = configure->suspended;
+	toplevel->scheduled.tiled = configure->tiled;
+
+	if (configure->fields & WYO_XDG_TOPLEVEL_CONFIGURE_BOUNDS) {
+		toplevel->scheduled.fields |= WYO_XDG_TOPLEVEL_CONFIGURE_BOUNDS;
+		toplevel->scheduled.bounds = configure->bounds;
+	}
+
+	if (configure->fields & WYO_XDG_TOPLEVEL_CONFIGURE_WM_CAPABILITIES) {
+		toplevel->scheduled.fields |= WYO_XDG_TOPLEVEL_CONFIGURE_WM_CAPABILITIES;
+		toplevel->scheduled.wm_capabilities = configure->wm_capabilities;
+	}
+
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_size(struct wyo_xdg_toplevel *toplevel,
+		int32_t width, int32_t height) {
+	assert(width >= 0 && height >= 0);
+	toplevel->scheduled.width = width;
+	toplevel->scheduled.height = height;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_activated(struct wyo_xdg_toplevel *toplevel,
+		bool activated) {
+	toplevel->scheduled.activated = activated;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_maximized(struct wyo_xdg_toplevel *toplevel,
+		bool maximized) {
+	toplevel->scheduled.maximized = maximized;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_fullscreen(struct wyo_xdg_toplevel *toplevel,
+		bool fullscreen) {
+	toplevel->scheduled.fullscreen = fullscreen;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_resizing(struct wyo_xdg_toplevel *toplevel,
+		bool resizing) {
+	toplevel->scheduled.resizing = resizing;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_tiled(struct wyo_xdg_toplevel *toplevel,
+		uint32_t tiled) {
+	assert(toplevel->base->client->shell->version >=
+		XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION);
+	toplevel->scheduled.tiled = tiled;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_bounds(struct wyo_xdg_toplevel *toplevel,
+		int32_t width, int32_t height) {
+	assert(toplevel->base->client->shell->version >=
+		XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION);
+	assert(width >= 0 && height >= 0);
+	toplevel->scheduled.fields |= WYO_XDG_TOPLEVEL_CONFIGURE_BOUNDS;
+	toplevel->scheduled.bounds.width = width;
+	toplevel->scheduled.bounds.height = height;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_wm_capabilities(struct wyo_xdg_toplevel *toplevel,
+		uint32_t caps) {
+	assert(toplevel->base->client->shell->version >=
+		XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION);
+	toplevel->scheduled.fields |= WYO_XDG_TOPLEVEL_CONFIGURE_WM_CAPABILITIES;
+	toplevel->scheduled.wm_capabilities = caps;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_suspended(struct wyo_xdg_toplevel *toplevel,
+		bool suspended) {
+	assert(toplevel->base->client->shell->version >=
+		XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION);
+	toplevel->scheduled.suspended = suspended;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+uint32_t wyo_xdg_toplevel_set_constrained(struct wyo_xdg_toplevel *toplevel, uint32_t constrained) {
+	assert(toplevel->base->client->shell->version >=
+		XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT_SINCE_VERSION);
+	toplevel->scheduled.constrained = constrained;
+	return wyo_xdg_surface_schedule_configure(toplevel->base);
+}
+
+void handle_xdg_popup_ack_configure(
+		struct wyo_xdg_popup *popup,
+		struct wyo_xdg_popup_configure *configure) {
+	popup->pending.geometry = configure->geometry;
+	popup->pending.reactive = configure->rules.reactive;
+}
+
+struct wyo_xdg_popup_configure *send_xdg_popup_configure(
+		struct wyo_xdg_popup *popup) {
+	struct wyo_xdg_popup_configure *configure = calloc(1, sizeof(*configure));
+	if (configure == NULL) {
+		wl_resource_post_no_memory(popup->resource);
+		return NULL;
+	}
+	*configure = popup->scheduled;
+
+	uint32_t version = wl_resource_get_version(popup->resource);
+
+	if ((configure->fields & WYO_XDG_POPUP_CONFIGURE_REPOSITION_TOKEN) &&
+			version >= XDG_POPUP_REPOSITIONED_SINCE_VERSION) {
+		xdg_popup_send_repositioned(popup->resource,
+			configure->reposition_token);
+	}
+
+	struct wlr_box *geometry = &configure->geometry;
+	assert(geometry->width > 0 && geometry->height > 0);
+	xdg_popup_send_configure(popup->resource,
+		geometry->x, geometry->y,
+		geometry->width, geometry->height);
+
+	popup->scheduled.fields = 0;
+
+	return configure;
+}
+
+static void xdg_popup_grab_end(struct wyo_xdg_popup_grab *popup_grab) {
+	struct wyo_xdg_popup *popup, *tmp;
+	wl_list_for_each_safe(popup, tmp, &popup_grab->popups, grab_link) {
+		xdg_popup_send_popup_done(popup->resource);
+	}
+
+	wlr_seat_pointer_end_grab(popup_grab->seat);
+	wlr_seat_keyboard_end_grab(popup_grab->seat);
+	wlr_seat_touch_end_grab(popup_grab->seat);
+}
+
+static void xdg_pointer_grab_enter(struct wlr_seat_pointer_grab *grab,
+		struct wlr_surface *surface, double sx, double sy) {
+	struct wyo_xdg_popup_grab *popup_grab = grab->data;
+	if (wl_resource_get_client(surface->resource) == popup_grab->client) {
+		wlr_seat_pointer_enter(grab->seat, surface, sx, sy);
+	} else {
+		wlr_seat_pointer_clear_focus(grab->seat);
+	}
+}
+
+static void xdg_pointer_grab_clear_focus(struct wlr_seat_pointer_grab *grab) {
+	wlr_seat_pointer_clear_focus(grab->seat);
+}
+
+static void xdg_pointer_grab_motion(struct wlr_seat_pointer_grab *grab,
+		uint32_t time, double sx, double sy) {
+	wlr_seat_pointer_send_motion(grab->seat, time, sx, sy);
+}
+
+static uint32_t xdg_pointer_grab_button(struct wlr_seat_pointer_grab *grab,
+		uint32_t time, uint32_t button, uint32_t state) {
+	uint32_t serial =
+		wlr_seat_pointer_send_button(grab->seat, time, button, state);
+	if (serial) {
+		return serial;
+	} else {
+		xdg_popup_grab_end(grab->data);
+		return 0;
+	}
+}
+
+static void xdg_pointer_grab_axis(struct wlr_seat_pointer_grab *grab,
+		uint32_t time, enum wl_pointer_axis orientation, double value,
+		int32_t value_discrete, enum wl_pointer_axis_source source,
+		enum wl_pointer_axis_relative_direction relative_direction) {
+	wlr_seat_pointer_send_axis(grab->seat, time, orientation, value,
+		value_discrete, source, relative_direction);
+}
+
+static void xdg_pointer_grab_frame(struct wlr_seat_pointer_grab *grab) {
+	wlr_seat_pointer_send_frame(grab->seat);
+}
+
+static void xdg_pointer_grab_cancel(struct wlr_seat_pointer_grab *grab) {
+	xdg_popup_grab_end(grab->data);
+}
+
+static const struct wlr_pointer_grab_interface xdg_pointer_grab_impl = {
+	.enter = xdg_pointer_grab_enter,
+	.clear_focus = xdg_pointer_grab_clear_focus,
+	.motion = xdg_pointer_grab_motion,
+	.button = xdg_pointer_grab_button,
+	.cancel = xdg_pointer_grab_cancel,
+	.axis = xdg_pointer_grab_axis,
+	.frame = xdg_pointer_grab_frame,
+};
+
+static void xdg_keyboard_grab_enter(struct wlr_seat_keyboard_grab *grab,
+		struct wlr_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	// keyboard focus should remain on the popup
+}
+
+static void xdg_keyboard_grab_clear_focus(struct wlr_seat_keyboard_grab *grab) {
+	// keyboard focus should remain on the popup
+}
+
+static void xdg_keyboard_grab_key(struct wlr_seat_keyboard_grab *grab, uint32_t time,
+		uint32_t key, uint32_t state) {
+	wlr_seat_keyboard_send_key(grab->seat, time, key, state);
+}
+
+static void xdg_keyboard_grab_modifiers(struct wlr_seat_keyboard_grab *grab,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	wlr_seat_keyboard_send_modifiers(grab->seat, modifiers);
+}
+
+static void xdg_keyboard_grab_cancel(struct wlr_seat_keyboard_grab *grab) {
+	wlr_seat_pointer_end_grab(grab->seat);
+}
+
+static const struct wlr_keyboard_grab_interface xdg_keyboard_grab_impl = {
+	.enter = xdg_keyboard_grab_enter,
+	.clear_focus = xdg_keyboard_grab_clear_focus,
+	.key = xdg_keyboard_grab_key,
+	.modifiers = xdg_keyboard_grab_modifiers,
+	.cancel = xdg_keyboard_grab_cancel,
+};
+
+static uint32_t xdg_touch_grab_down(struct wlr_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	struct wyo_xdg_popup_grab *popup_grab = grab->data;
+
+	if (wl_resource_get_client(point->surface->resource) != popup_grab->client) {
+		xdg_popup_grab_end(grab->data);
+		return 0;
+	}
+
+	return wlr_seat_touch_send_down(grab->seat, point->surface, time,
+			point->touch_id, point->sx, point->sy);
+}
+
+static uint32_t xdg_touch_grab_up(struct wlr_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	return wlr_seat_touch_send_up(grab->seat, time, point->touch_id);
+}
+
+static void xdg_touch_grab_motion(struct wlr_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	wlr_seat_touch_send_motion(grab->seat, time, point->touch_id, point->sx,
+		point->sy);
+}
+
+static void xdg_touch_grab_enter(struct wlr_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+}
+
+static void xdg_touch_grab_frame(struct wlr_seat_touch_grab *grab) {
+	wlr_seat_touch_send_frame(grab->seat);
+}
+
+static void xdg_touch_grab_cancel(struct wlr_seat_touch_grab *grab) {
+	wlr_seat_touch_end_grab(grab->seat);
+}
+
+static void xdg_touch_grab_clear_focus(struct wlr_seat_touch_grab *grab, uint32_t time_msec,
+		struct wlr_touch_point *point) {
+	wlr_seat_touch_point_clear_focus(grab->seat, time_msec, point->touch_id);
+}
+
+static const struct wlr_touch_grab_interface xdg_touch_grab_impl = {
+	.down = xdg_touch_grab_down,
+	.up = xdg_touch_grab_up,
+	.motion = xdg_touch_grab_motion,
+	.enter = xdg_touch_grab_enter,
+	.frame = xdg_touch_grab_frame,
+	.cancel = xdg_touch_grab_cancel,
+	.clear_focus = xdg_touch_grab_clear_focus,
+};
+
+static void destroy_xdg_popup_grab(struct wyo_xdg_popup_grab *xdg_grab) {
+	if (xdg_grab == NULL) {
+		return;
+	}
+
+	wl_list_remove(&xdg_grab->seat_destroy.link);
+
+	struct wyo_xdg_popup *popup, *tmp;
+	wl_list_for_each_safe(popup, tmp, &xdg_grab->popups, grab_link) {
+		wyo_xdg_popup_destroy(popup);
+	}
+
+	wl_list_remove(&xdg_grab->link);
+	free(xdg_grab);
+}
+
+static void xdg_popup_grab_handle_seat_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wyo_xdg_popup_grab *xdg_grab =
+		wl_container_of(listener, xdg_grab, seat_destroy);
+	destroy_xdg_popup_grab(xdg_grab);
+}
+
+static struct wyo_xdg_popup_grab *get_xdg_shell_popup_grab_from_seat(
+		struct wyo_xdg_shell *shell, struct wlr_seat *seat) {
+	struct wyo_xdg_popup_grab *xdg_grab;
+	wl_list_for_each(xdg_grab, &shell->popup_grabs, link) {
+		if (xdg_grab->seat == seat) {
+			return xdg_grab;
+		}
+	}
+
+	xdg_grab = calloc(1, sizeof(*xdg_grab));
+	if (!xdg_grab) {
+		return NULL;
+	}
+
+	xdg_grab->pointer_grab.data = xdg_grab;
+	xdg_grab->pointer_grab.interface = &xdg_pointer_grab_impl;
+	xdg_grab->keyboard_grab.data = xdg_grab;
+	xdg_grab->keyboard_grab.interface = &xdg_keyboard_grab_impl;
+	xdg_grab->touch_grab.data = xdg_grab;
+	xdg_grab->touch_grab.interface = &xdg_touch_grab_impl;
+
+	wl_list_init(&xdg_grab->popups);
+
+	wl_list_insert(&shell->popup_grabs, &xdg_grab->link);
+	xdg_grab->seat = seat;
+
+	xdg_grab->seat_destroy.notify = xdg_popup_grab_handle_seat_destroy;
+	wl_signal_add(&seat->events.destroy, &xdg_grab->seat_destroy);
+
+	return xdg_grab;
+}
+
+void handle_xdg_popup_client_commit(struct wyo_xdg_popup *popup) {
+	if (!popup->parent) {
+		wlr_surface_reject_pending(popup->base->surface, popup->base->resource,
+			XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "xdg_popup has no parent");
+		return;
+	}
+}
+
+static const struct xdg_popup_interface xdg_popup_implementation;
+
+struct wyo_xdg_popup *wyo_xdg_popup_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &xdg_popup_interface,
+		&xdg_popup_implementation));
+	return wl_resource_get_user_data(resource);
+}
+
+struct wyo_xdg_popup *wyo_xdg_popup_try_from_wlr_surface(struct wlr_surface *surface) {
+	struct wyo_xdg_surface *xdg_surface = wyo_xdg_surface_try_from_wlr_surface(surface);
+	if (xdg_surface == NULL || xdg_surface->role != WYO_XDG_SURFACE_ROLE_POPUP) {
+		return NULL;
+	}
+	return xdg_surface->popup;
+}
+
+static void xdg_popup_handle_grab(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *seat_resource,
+		uint32_t serial) {
+	struct wyo_xdg_popup *popup =
+		wyo_xdg_popup_from_resource(resource);
+	if (!popup) {
+		return;
+	}
+
+	struct wlr_seat_client *seat_client =
+		wlr_seat_client_from_resource(seat_resource);
+	if (seat_client == NULL) {
+		wyo_xdg_popup_destroy(popup);
+		return;
+	}
+	if (popup->base->surface->mapped) {
+		wl_resource_post_error(popup->resource,
+			XDG_POPUP_ERROR_INVALID_GRAB,
+			"xdg_popup is already mapped");
+		return;
+	}
+
+	struct wyo_xdg_popup_grab *popup_grab = get_xdg_shell_popup_grab_from_seat(
+		popup->base->client->shell, seat_client->seat);
+
+	if (!wl_list_empty(&popup->base->popups)) {
+		wl_resource_post_error(popup->base->client->resource,
+			XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP,
+			"xdg_popup was not created on the topmost popup");
+		return;
+	}
+
+	popup_grab->client = popup->base->client->client;
+	popup->seat = seat_client->seat;
+
+	wl_list_insert(&popup_grab->popups, &popup->grab_link);
+
+	wlr_seat_pointer_start_grab(seat_client->seat,
+		&popup_grab->pointer_grab);
+	wlr_seat_keyboard_start_grab(seat_client->seat,
+		&popup_grab->keyboard_grab);
+	wlr_seat_touch_start_grab(seat_client->seat,
+		&popup_grab->touch_grab);
+}
+
+static void xdg_popup_handle_reposition(
+		struct wl_client *client, struct wl_resource *resource,
+		struct wl_resource *positioner_resource, uint32_t token) {
+	struct wyo_xdg_popup *popup =
+		wyo_xdg_popup_from_resource(resource);
+	if (!popup) {
+		return;
+	}
+
+	struct wyo_xdg_positioner *positioner = wyo_xdg_positioner_from_resource(positioner_resource);
+	if (!wyo_xdg_positioner_is_complete(positioner)) {
+		wl_resource_post_error(popup->base->client->resource,
+			XDG_WM_BASE_ERROR_INVALID_POSITIONER, "positioner object is not complete");
+		return;
+	}
+
+	wyo_xdg_positioner_rules_get_geometry(
+		&positioner->rules, &popup->scheduled.geometry);
+	popup->scheduled.rules = positioner->rules;
+
+	popup->scheduled.fields |= WYO_XDG_POPUP_CONFIGURE_REPOSITION_TOKEN;
+	popup->scheduled.reposition_token = token;
+
+	wyo_xdg_surface_schedule_configure(popup->base);
+
+	wl_signal_emit_mutable(&popup->events.reposition, NULL);
+}
+
+static void xdg_popup_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wyo_xdg_popup *popup =
+		wyo_xdg_popup_from_resource(resource);
+
+	if (popup && !wl_list_empty(&popup->base->popups)) {
+		wl_resource_post_error(popup->base->client->resource,
+			XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP,
+			"xdg_popup was destroyed while it was not the topmost popup");
+		return;
+	}
+
+	wl_resource_destroy(resource);
+}
+
+static const struct xdg_popup_interface xdg_popup_implementation = {
+	.destroy = xdg_popup_handle_destroy,
+	.grab = xdg_popup_handle_grab,
+	.reposition = xdg_popup_handle_reposition,
+};
+
+static const struct wlr_surface_synced_impl xdg_popup_synced_impl = {
+	.state_size = sizeof(struct wyo_xdg_popup_state),
+};
+
+void create_xdg_popup(struct wyo_xdg_surface *surface, struct wyo_xdg_surface *parent,
+		struct wyo_xdg_positioner *positioner, uint32_t id) {
+	if (!wyo_xdg_positioner_is_complete(positioner)) {
+		wl_resource_post_error(surface->client->resource,
+			XDG_WM_BASE_ERROR_INVALID_POSITIONER, "positioner object is not complete");
+		return;
+	}
+
+	if (!set_xdg_surface_role(surface, WYO_XDG_SURFACE_ROLE_POPUP)) {
+		return;
+	}
+
+	if (parent != NULL && parent->role == WYO_XDG_SURFACE_ROLE_NONE) {
+		wl_resource_post_error(surface->client->resource, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
+			"a popup parent must have a role");
+		return;
+	}
+
+	assert(surface->popup == NULL);
+	surface->popup = calloc(1, sizeof(*surface->popup));
+	if (!surface->popup) {
+		wl_resource_post_no_memory(surface->resource);
+		return;
+	}
+	surface->popup->base = surface;
+
+	if (!wlr_surface_synced_init(&surface->popup->synced, surface->surface,
+			&xdg_popup_synced_impl, &surface->popup->pending,
+			&surface->popup->current)) {
+		goto error_popup;
+	}
+
+	surface->popup->resource = wl_resource_create(
+		surface->client->client, &xdg_popup_interface,
+		wl_resource_get_version(surface->resource), id);
+	if (surface->popup->resource == NULL) {
+		goto error_synced;
+	}
+	wl_resource_set_implementation(surface->popup->resource,
+		&xdg_popup_implementation, surface->popup, NULL);
+
+	surface->role = WYO_XDG_SURFACE_ROLE_POPUP;
+
+	wyo_xdg_positioner_rules_get_geometry(
+		&positioner->rules, &surface->popup->scheduled.geometry);
+	surface->popup->scheduled.rules = positioner->rules;
+
+	wl_signal_init(&surface->popup->events.destroy);
+	wl_signal_init(&surface->popup->events.reposition);
+
+	if (parent) {
+		surface->popup->parent = parent->surface;
+		wl_list_insert(&parent->popups, &surface->popup->link);
+	} else {
+		wl_list_init(&surface->popup->link);
+	}
+
+	set_xdg_surface_role_object(surface, surface->popup->resource);
+
+	wl_signal_emit_mutable(&surface->client->shell->events.new_popup, surface->popup);
+	if (parent) {
+		wl_signal_emit_mutable(&parent->events.new_popup, surface->popup);
+	}
+
+	return;
+
+error_synced:
+	wlr_surface_synced_finish(&surface->popup->synced);
+error_popup:
+	free(surface->popup);
+	surface->popup = NULL;
+	wl_resource_post_no_memory(surface->resource);
+}
+
+void reset_xdg_popup(struct wyo_xdg_popup *popup) {
+	if (popup->seat != NULL) {
+		struct wyo_xdg_popup_grab *grab =
+			get_xdg_shell_popup_grab_from_seat(
+				popup->base->client->shell, popup->seat);
+
+		wl_list_remove(&popup->grab_link);
+
+		if (wl_list_empty(&grab->popups)) {
+			if (grab->seat->pointer_state.grab == &grab->pointer_grab) {
+				wlr_seat_pointer_end_grab(grab->seat);
+			}
+			if (grab->seat->keyboard_state.grab == &grab->keyboard_grab) {
+				wlr_seat_keyboard_end_grab(grab->seat);
+			}
+			if (grab->seat->touch_state.grab == &grab->touch_grab) {
+				wlr_seat_touch_end_grab(grab->seat);
+			}
+
+			destroy_xdg_popup_grab(grab);
+		}
+
+		popup->seat = NULL;
+	}
+}
+
+void destroy_xdg_popup(struct wyo_xdg_popup *popup) {
+	wlr_surface_unmap(popup->base->surface);
+	reset_xdg_popup(popup);
+
+	wl_signal_emit_mutable(&popup->events.destroy, NULL);
+
+	assert(wl_list_empty(&popup->events.destroy.listener_list));
+	assert(wl_list_empty(&popup->events.reposition.listener_list));
+
+	wlr_surface_synced_finish(&popup->synced);
+	popup->base->popup = NULL;
+	wl_list_remove(&popup->link);
+	wl_resource_set_user_data(popup->resource, NULL);
+	free(popup);
+}
+
+void wyo_xdg_popup_destroy(struct wyo_xdg_popup *popup) {
+	if (popup == NULL) {
+		return;
+	}
+
+	struct wyo_xdg_popup *child, *child_tmp;
+	wl_list_for_each_safe(child, child_tmp, &popup->base->popups, link) {
+		wyo_xdg_popup_destroy(child);
+	}
+
+	xdg_popup_send_popup_done(popup->resource);
+	destroy_xdg_popup(popup);
+}
+
+void wyo_xdg_popup_get_toplevel_coords(struct wyo_xdg_popup *popup,
+		int popup_sx, int popup_sy, int *toplevel_sx, int *toplevel_sy) {
+	struct wlr_surface *parent = popup->parent;
+	struct wyo_xdg_surface *xdg_surface;
+	while ((xdg_surface = wyo_xdg_surface_try_from_wlr_surface(parent))) {
+		if (xdg_surface->role == WYO_XDG_SURFACE_ROLE_POPUP && xdg_surface->popup != NULL) {
+			popup_sx += xdg_surface->popup->current.geometry.x;
+			popup_sy += xdg_surface->popup->current.geometry.y;
+			parent = xdg_surface->popup->parent;
+		} else {
+			popup_sx += xdg_surface->geometry.x;
+			popup_sy += xdg_surface->geometry.y;
+			break;
+		}
+	}
+	assert(parent);
+
+	*toplevel_sx = popup_sx;
+	*toplevel_sy = popup_sy;
+}
+
+void wyo_xdg_popup_unconstrain_from_box(struct wyo_xdg_popup *popup,
+		const struct wlr_box *toplevel_space_box) {
+	int toplevel_sx, toplevel_sy;
+	wyo_xdg_popup_get_toplevel_coords(popup,
+		0, 0, &toplevel_sx, &toplevel_sy);
+	struct wlr_box popup_constraint = {
+		.x = toplevel_space_box->x - toplevel_sx,
+		.y = toplevel_space_box->y - toplevel_sy,
+		.width = toplevel_space_box->width,
+		.height = toplevel_space_box->height,
+	};
+	wyo_xdg_positioner_rules_unconstrain_box(&popup->scheduled.rules,
+		&popup_constraint, &popup->scheduled.geometry);
+	wyo_xdg_surface_schedule_configure(popup->base);
+}
+
+static const struct xdg_positioner_interface xdg_positioner_implementation;
+
+struct wyo_xdg_positioner *wyo_xdg_positioner_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &xdg_positioner_interface,
+		&xdg_positioner_implementation));
+	return wl_resource_get_user_data(resource);
+}
+
+static void xdg_positioner_handle_set_size(struct wl_client *client,
+		struct wl_resource *resource, int32_t width, int32_t height) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	if (width < 1 || height < 1) {
+		wl_resource_post_error(resource,
+			XDG_POSITIONER_ERROR_INVALID_INPUT,
+			"width and height must be positive and non-zero");
+		return;
+	}
+
+	positioner->rules.size.width = width;
+	positioner->rules.size.height = height;
+}
+
+static void xdg_positioner_handle_set_anchor_rect(struct wl_client *client,
+		struct wl_resource *resource, int32_t x, int32_t y, int32_t width,
+		int32_t height) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	if (width < 0 || height < 0) {
+		wl_resource_post_error(resource,
+			XDG_POSITIONER_ERROR_INVALID_INPUT,
+			"width and height must be positive");
+		return;
+	}
+
+	positioner->rules.anchor_rect.x = x;
+	positioner->rules.anchor_rect.y = y;
+	positioner->rules.anchor_rect.width = width;
+	positioner->rules.anchor_rect.height = height;
+}
+
+static void xdg_positioner_handle_set_anchor(struct wl_client *client,
+		struct wl_resource *resource, uint32_t anchor) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	uint32_t version = wl_resource_get_version(resource);
+	if (!xdg_positioner_anchor_is_valid(anchor, version)) {
+		wl_resource_post_error(resource,
+			XDG_POSITIONER_ERROR_INVALID_INPUT,
+			"invalid anchor value");
+		return;
+	}
+
+	positioner->rules.anchor = anchor;
+}
+
+static void xdg_positioner_handle_set_gravity(struct wl_client *client,
+		struct wl_resource *resource, uint32_t gravity) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	uint32_t version = wl_resource_get_version(resource);
+	if (!xdg_positioner_gravity_is_valid(gravity, version)) {
+		wl_resource_post_error(resource,
+			XDG_POSITIONER_ERROR_INVALID_INPUT,
+			"invalid gravity value");
+		return;
+	}
+
+	positioner->rules.gravity = gravity;
+}
+
+static void xdg_positioner_handle_set_constraint_adjustment(
+		struct wl_client *client, struct wl_resource *resource,
+		uint32_t constraint_adjustment) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	uint32_t version = wl_resource_get_version(resource);
+	if (!xdg_positioner_constraint_adjustment_is_valid(constraint_adjustment, version)) {
+		wl_resource_post_error(resource,
+			XDG_POSITIONER_ERROR_INVALID_INPUT,
+			"invalid constraint_adjustment value");
+		return;
+	}
+
+	positioner->rules.constraint_adjustment = constraint_adjustment;
+}
+
+static void xdg_positioner_handle_set_offset(struct wl_client *client,
+		struct wl_resource *resource, int32_t x, int32_t y) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	positioner->rules.offset.x = x;
+	positioner->rules.offset.y = y;
+}
+
+static void xdg_positioner_handle_set_reactive(
+		struct wl_client *client, struct wl_resource *resource) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	positioner->rules.reactive = true;
+}
+
+static void xdg_positioner_handle_set_parent_configure(
+		struct wl_client *client, struct wl_resource *resource,
+		uint32_t serial) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	positioner->rules.has_parent_configure_serial = true;
+	positioner->rules.parent_configure_serial = serial;
+}
+
+static void xdg_positioner_handle_set_parent_size(struct wl_client *client,
+		struct wl_resource *resource,
+		int32_t parent_width, int32_t parent_height) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+
+	positioner->rules.parent_size.width = parent_width;
+	positioner->rules.parent_size.height = parent_height;
+}
+
+static void xdg_positioner_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct xdg_positioner_interface
+		xdg_positioner_implementation = {
+	.destroy = xdg_positioner_handle_destroy,
+	.set_size = xdg_positioner_handle_set_size,
+	.set_anchor_rect = xdg_positioner_handle_set_anchor_rect,
+	.set_anchor = xdg_positioner_handle_set_anchor,
+	.set_gravity = xdg_positioner_handle_set_gravity,
+	.set_constraint_adjustment =
+		xdg_positioner_handle_set_constraint_adjustment,
+	.set_offset = xdg_positioner_handle_set_offset,
+	.set_reactive = xdg_positioner_handle_set_reactive,
+	.set_parent_size = xdg_positioner_handle_set_parent_size,
+	.set_parent_configure = xdg_positioner_handle_set_parent_configure,
+};
+
+static void xdg_positioner_handle_resource_destroy(
+		struct wl_resource *resource) {
+	struct wyo_xdg_positioner *positioner =
+		wyo_xdg_positioner_from_resource(resource);
+	free(positioner);
+}
+
+void create_xdg_positioner(struct wyo_xdg_client *client, uint32_t id) {
+	struct wyo_xdg_positioner *positioner = calloc(1, sizeof(*positioner));
+	if (positioner == NULL) {
+		wl_client_post_no_memory(client->client);
+		return;
+	}
+
+	positioner->resource = wl_resource_create(client->client,
+		&xdg_positioner_interface,
+		wl_resource_get_version(client->resource),
+		id);
+	if (positioner->resource == NULL) {
+		free(positioner);
+		wl_client_post_no_memory(client->client);
+		return;
+	}
+	wl_resource_set_implementation(positioner->resource,
+		&xdg_positioner_implementation,
+		positioner, xdg_positioner_handle_resource_destroy);
+}
+
+static uint32_t xdg_positioner_anchor_to_wlr_edges(
+		enum xdg_positioner_anchor anchor) {
+	switch (anchor) {
+	case XDG_POSITIONER_ANCHOR_NONE:
+		return WLR_EDGE_NONE;
+	case XDG_POSITIONER_ANCHOR_TOP:
+		return WLR_EDGE_TOP;
+	case XDG_POSITIONER_ANCHOR_TOP_LEFT:
+		return WLR_EDGE_TOP | WLR_EDGE_LEFT;
+	case XDG_POSITIONER_ANCHOR_TOP_RIGHT:
+		return WLR_EDGE_TOP | WLR_EDGE_RIGHT;
+	case XDG_POSITIONER_ANCHOR_BOTTOM:
+		return WLR_EDGE_BOTTOM;
+	case XDG_POSITIONER_ANCHOR_BOTTOM_LEFT:
+		return WLR_EDGE_BOTTOM | WLR_EDGE_LEFT;
+	case XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT:
+		return WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT;
+	case XDG_POSITIONER_ANCHOR_LEFT:
+		return WLR_EDGE_LEFT;
+	case XDG_POSITIONER_ANCHOR_RIGHT:
+		return WLR_EDGE_RIGHT;
+	}
+
+	abort(); // Unreachable
+}
+
+static uint32_t xdg_positioner_gravity_to_wlr_edges(
+		enum xdg_positioner_gravity gravity) {
+	// Gravity and edge enums are the same
+	return xdg_positioner_anchor_to_wlr_edges((enum xdg_positioner_anchor)gravity);
+}
+
+bool wyo_xdg_positioner_is_complete(struct wyo_xdg_positioner *positioner) {
+	struct wyo_xdg_positioner_rules *rules = &positioner->rules;
+	return rules->size.width > 0 && rules->anchor_rect.width > 0;
+}
+
+void wyo_xdg_positioner_rules_get_geometry(
+		const struct wyo_xdg_positioner_rules *rules, struct wlr_box *box) {
+	box->x = rules->offset.x;
+	box->y = rules->offset.y;
+	box->width = rules->size.width;
+	box->height = rules->size.height;
+
+	uint32_t edges = xdg_positioner_anchor_to_wlr_edges(rules->anchor);
+
+	if (edges & WLR_EDGE_TOP) {
+		box->y += rules->anchor_rect.y;
+	} else if (edges & WLR_EDGE_BOTTOM) {
+		box->y += rules->anchor_rect.y + rules->anchor_rect.height;
+	} else {
+		box->y += rules->anchor_rect.y + rules->anchor_rect.height / 2;
+	}
+
+	if (edges & WLR_EDGE_LEFT) {
+		box->x += rules->anchor_rect.x;
+	} else if (edges & WLR_EDGE_RIGHT) {
+		box->x += rules->anchor_rect.x + rules->anchor_rect.width;
+	} else {
+		box->x += rules->anchor_rect.x + rules->anchor_rect.width / 2;
+	}
+
+	edges = xdg_positioner_gravity_to_wlr_edges(rules->gravity);
+
+	if (edges & WLR_EDGE_TOP) {
+		box->y -= box->height;
+	} else if (~edges & WLR_EDGE_BOTTOM) {
+		box->y -= box->height / 2;
+	}
+
+	if (edges & WLR_EDGE_LEFT) {
+		box->x -= box->width;
+	} else if (~edges & WLR_EDGE_RIGHT) {
+		box->x -= box->width / 2;
+	}
+}
+
+static enum xdg_positioner_anchor xdg_positioner_anchor_invert_x(
+		enum xdg_positioner_anchor anchor) {
+	switch (anchor) {
+	case XDG_POSITIONER_ANCHOR_LEFT:
+		return XDG_POSITIONER_ANCHOR_RIGHT;
+	case XDG_POSITIONER_ANCHOR_RIGHT:
+		return XDG_POSITIONER_ANCHOR_LEFT;
+	case XDG_POSITIONER_ANCHOR_TOP_LEFT:
+		return XDG_POSITIONER_ANCHOR_TOP_RIGHT;
+	case XDG_POSITIONER_ANCHOR_TOP_RIGHT:
+		return XDG_POSITIONER_ANCHOR_TOP_LEFT;
+	case XDG_POSITIONER_ANCHOR_BOTTOM_LEFT:
+		return XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT;
+	case XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT:
+		return XDG_POSITIONER_ANCHOR_BOTTOM_LEFT;
+	default:
+		return anchor;
+	}
+}
+
+static enum xdg_positioner_gravity xdg_positioner_gravity_invert_x(
+		enum xdg_positioner_gravity gravity) {
+	// gravity and edge enums are the same
+	return (enum xdg_positioner_gravity)xdg_positioner_anchor_invert_x(
+		(enum xdg_positioner_anchor)gravity);
+}
+
+static enum xdg_positioner_anchor xdg_positioner_anchor_invert_y(
+		enum xdg_positioner_anchor anchor) {
+	switch (anchor) {
+	case XDG_POSITIONER_ANCHOR_TOP:
+		return XDG_POSITIONER_ANCHOR_BOTTOM;
+	case XDG_POSITIONER_ANCHOR_BOTTOM:
+		return XDG_POSITIONER_ANCHOR_TOP;
+	case XDG_POSITIONER_ANCHOR_TOP_LEFT:
+		return XDG_POSITIONER_ANCHOR_BOTTOM_LEFT;
+	case XDG_POSITIONER_ANCHOR_BOTTOM_LEFT:
+		return XDG_POSITIONER_ANCHOR_TOP_LEFT;
+	case XDG_POSITIONER_ANCHOR_TOP_RIGHT:
+		return XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT;
+	case XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT:
+		return XDG_POSITIONER_ANCHOR_TOP_RIGHT;
+	default:
+		return anchor;
+	}
+}
+
+static enum xdg_positioner_gravity xdg_positioner_gravity_invert_y(
+		enum xdg_positioner_gravity gravity) {
+	// gravity and edge enums are the same
+	return (enum xdg_positioner_gravity)xdg_positioner_anchor_invert_y(
+		(enum xdg_positioner_anchor)gravity);
+}
+
+/**
+ * Distances from each edge of the box to the corresponding edge of
+ * the anchor rect. Each distance is positive if the edge is outside
+ * the anchor rect, and negative if the edge is inside it.
+ */
+struct constraint_offsets {
+	int top;
+	int bottom;
+	int left;
+	int right;
+};
+
+static bool is_unconstrained(const struct constraint_offsets *offsets) {
+	return offsets->top <= 0 && offsets->bottom <= 0 &&
+		offsets->left <= 0 && offsets->right <= 0;
+}
+
+static void get_constrained_box_offsets(const struct wlr_box *constraint,
+		const struct wlr_box *box, struct constraint_offsets *offsets) {
+	offsets->left = constraint->x - box->x;
+	offsets->right = box->x + box->width - constraint->x - constraint->width;
+	offsets->top = constraint->y - box->y;
+	offsets->bottom = box->y + box->height - constraint->y - constraint->height;
+}
+
+static bool xdg_positioner_rules_unconstrain_by_flip(
+		const struct wyo_xdg_positioner_rules *rules,
+		const struct wlr_box *constraint, struct wlr_box *box,
+		struct constraint_offsets *offsets) {
+	// If none of the edges are constrained, no need to flip.
+	// If both edges are constrained, the box is bigger than
+	// the anchor rect and flipping won't help anyway.
+	bool flip_x = ((offsets->left > 0) ^ (offsets->right > 0)) &&
+		(rules->constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X);
+	bool flip_y = ((offsets->top > 0) ^ (offsets->bottom > 0)) &&
+		(rules->constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+
+	if (!flip_x && !flip_y) {
+		return false;
+	}
+
+	struct wyo_xdg_positioner_rules flipped = *rules;
+	if (flip_x) {
+		flipped.anchor = xdg_positioner_anchor_invert_x(flipped.anchor);
+		flipped.gravity = xdg_positioner_gravity_invert_x(flipped.gravity);
+	}
+	if (flip_y) {
+		flipped.anchor = xdg_positioner_anchor_invert_y(flipped.anchor);
+		flipped.gravity = xdg_positioner_gravity_invert_y(flipped.gravity);
+	}
+
+	struct wlr_box flipped_box;
+	wyo_xdg_positioner_rules_get_geometry(&flipped, &flipped_box);
+	struct constraint_offsets flipped_offsets;
+	get_constrained_box_offsets(constraint, &flipped_box, &flipped_offsets);
+
+	// Only apply flipping if it helps
+	if (flipped_offsets.left <= 0 && flipped_offsets.right <= 0) {
+		box->x = flipped_box.x;
+		offsets->left = flipped_offsets.left;
+		offsets->right = flipped_offsets.right;
+	}
+	if (flipped_offsets.top <= 0 && flipped_offsets.bottom <= 0) {
+		box->y = flipped_box.y;
+		offsets->top = flipped_offsets.top;
+		offsets->bottom = flipped_offsets.bottom;
+	}
+
+	return is_unconstrained(offsets);
+}
+
+static bool xdg_positioner_rules_unconstrain_by_slide(
+		const struct wyo_xdg_positioner_rules *rules,
+		const struct wlr_box *constraint, struct wlr_box *box,
+		struct constraint_offsets *offsets) {
+	uint32_t gravity = xdg_positioner_gravity_to_wlr_edges(rules->gravity);
+
+	bool slide_x = (offsets->left > 0 || offsets->right > 0) &&
+		(rules->constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X);
+	bool slide_y = (offsets->top > 0 || offsets->bottom > 0) &&
+		(rules->constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+
+	if (!slide_x && !slide_y) {
+		return false;
+	}
+
+	if (slide_x) {
+		if (offsets->left > 0 && offsets->right > 0) {
+			// The protocol states: "First try to slide towards the direction of
+			// the gravity [...] Then try to slide towards the opposite direction
+			// of the gravity". The only situation where this order matters is when
+			// the box is bigger than the anchor rect and completely includes it.
+			// In this case, the second slide will fail immediately, so simply
+			// slide towards the direction of the gravity.
+			// Note that the protocol doesn't specify the behavior when there is no
+			// gravity on the axis (which is what e.g. GTK tooltips use). In this
+			// case, fall back to sliding the box to the right/bottom, which is what
+			// GTK X11 popup adjustment code does.
+			if (gravity & WLR_EDGE_LEFT) {
+				box->x -= offsets->right;
+			} else {
+				box->x += offsets->left;
+			}
+		} else {
+			// If at least one edge is already unconstrained, the order of slide
+			// attempts doesn't matter. Slide for the minimal distance needed to
+			// satisfy the requirement of constraining one edge or unconstraining
+			// another.
+			int abs_left = offsets->left > 0 ? offsets->left : -offsets->left;
+			int abs_right = offsets->right > 0 ? offsets->right : -offsets->right;
+			if (abs_left < abs_right) {
+				box->x += offsets->left;
+			} else {
+				box->x -= offsets->right;
+			}
+		}
+	}
+	if (slide_y) {
+		if (offsets->top > 0 && offsets->bottom > 0) {
+			if (gravity & WLR_EDGE_TOP) {
+				box->y -= offsets->bottom;
+			} else {
+				box->y += offsets->top;
+			}
+		} else {
+			int abs_top = offsets->top > 0 ? offsets->top : -offsets->top;
+			int abs_bottom = offsets->bottom > 0 ? offsets->bottom : -offsets->bottom;
+			if (abs_top < abs_bottom) {
+				box->y += offsets->top;
+			} else {
+				box->y -= offsets->bottom;
+			}
+		}
+	}
+
+	get_constrained_box_offsets(constraint, box, offsets);
+	return is_unconstrained(offsets);
+}
+
+static bool xdg_positioner_rules_unconstrain_by_resize(
+		const struct wyo_xdg_positioner_rules *rules,
+		const struct wlr_box *constraint, struct wlr_box *box,
+		struct constraint_offsets *offsets) {
+	bool resize_x = (offsets->left > 0 || offsets->right > 0) &&
+		(rules->constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_X);
+	bool resize_y = (offsets->top > 0 || offsets->bottom > 0) &&
+		(rules->constraint_adjustment & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_Y);
+
+	if (!resize_x && !resize_y) {
+		return false;
+	}
+
+	if (offsets->left < 0) {
+		offsets->left = 0;
+	}
+	if (offsets->right < 0) {
+		offsets->right = 0;
+	}
+	if (offsets->top < 0) {
+		offsets->top = 0;
+	}
+	if (offsets->bottom < 0) {
+		offsets->bottom = 0;
+	}
+
+	// Try to satisfy the constraints by clipping the box.
+	struct wlr_box resized_box = *box;
+	if (resize_x) {
+		resized_box.x += offsets->left;
+		resized_box.width -= offsets->left + offsets->right;
+	}
+	if (resize_y) {
+		resized_box.y += offsets->top;
+		resized_box.height -= offsets->top + offsets->bottom;
+	}
+
+	if (wlr_box_empty(&resized_box)) {
+		return false;
+	}
+
+	*box = resized_box;
+	get_constrained_box_offsets(constraint, box, offsets);
+	return is_unconstrained(offsets);
+}
+
+void wyo_xdg_positioner_rules_unconstrain_box(
+		const struct wyo_xdg_positioner_rules *rules,
+		const struct wlr_box *constraint, struct wlr_box *box) {
+	struct constraint_offsets offsets;
+	get_constrained_box_offsets(constraint, box, &offsets);
+	if (is_unconstrained(&offsets)) {
+		// Already unconstrained
+		return;
+	}
+	if (xdg_positioner_rules_unconstrain_by_flip(rules, constraint, box, &offsets)) {
+		return;
+	}
+	if (xdg_positioner_rules_unconstrain_by_slide(rules, constraint, box, &offsets)) {
+		return;
+	}
+	if (xdg_positioner_rules_unconstrain_by_resize(rules, constraint, box, &offsets)) {
+		return;
+	}
+}
+
+static bool in_range(char x, uint8_t low, uint8_t high) {
+	uint8_t v = (uint8_t)x;
+	return low <= v && v <= high;
+}
+
+bool is_utf8(const char *string) {
+	/* Returns true iff the string is 'well-formed', as defined by
+	 * Unicode Standard 15.0.0. See Chapter 3, D92 and Table 3.7.
+	 *
+	 * UTF-8 strings are sequences of code points encoded in one of the
+	 * following ways. The first byte determines the pattern.
+	 *
+	 * 00..7F
+	 * C2..DF 80..BF
+	 * E0     A0..BF 80..BF
+	 * E1..EC 80..BF 80..BF
+	 * ED     80..9F 80..BF
+	 * EE..EF 80..BF 80..BF
+	 * F0     90..BF 80..BF 80..BF
+	 * F1..F3 80..BF 80..BF 80..BF
+	 * F4     80..8F 80..BF 80..BF
+	 */
+	uint8_t range_table[9][8] = {
+		{0x00, 0x7F},
+		{0xC2, 0xDF, 0x80, 0xBF},
+		{0xE0, 0xE0, 0xA0, 0xBF, 0x80, 0xBF},
+		{0xE1, 0xEC, 0x80, 0xBF, 0x80, 0xBF},
+		{0xED, 0xED, 0x80, 0x9F, 0x80, 0xBF},
+		{0xEE, 0xEF, 0x80, 0xBF, 0x80, 0xBF},
+		{0xF0, 0xF0, 0x90, 0xBF, 0x80, 0xBF, 0x80, 0xBF},
+		{0xF1, 0xF3, 0x80, 0xBF, 0x80, 0xBF, 0x80, 0xBF},
+		{0xF4, 0xF4, 0x80, 0x8F, 0x80, 0xBF, 0x80, 0xBF},
+	};
+	int lengths[9] = {
+		1, 2, 3, 3, 3, 3, 4, 4, 4
+	};
+
+	while (string[0]) {
+		bool accept = false;
+		for (int i = 0; i < 9; i++) {
+			if (!in_range(string[0], range_table[i][0],
+					range_table[i][1])) {
+				continue;
+			}
+			for (int j = 1; j < lengths[i]; j++) {
+				if (!in_range(string[j], range_table[i][2 * j],
+						range_table[i][2 * j + 1])) {
+					// Early exit is necessary to avoid
+					// reading past the null terminator
+					return false;
+				}
+			}
+			string += lengths[i];
+			accept = true;
+			break;
+		}
+		if (!accept) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+#define DECORATION_MANAGER_VERSION 1
+
+static const struct zxdg_toplevel_decoration_v1_interface
+	toplevel_decoration_impl;
+
+static struct wyo_xdg_toplevel_decoration *toplevel_decoration_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&zxdg_toplevel_decoration_v1_interface, &toplevel_decoration_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void toplevel_decoration_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void toplevel_decoration_handle_set_mode(struct wl_client *client,
+		struct wl_resource *resource,
+		enum zxdg_toplevel_decoration_v1_mode mode) {
+	struct wyo_xdg_toplevel_decoration *decoration =
+		toplevel_decoration_from_resource(resource);
+
+	decoration->requested_mode =
+		(enum wyo_xdg_toplevel_decoration_mode)mode;
+	wl_signal_emit_mutable(&decoration->events.request_mode, decoration);
+}
+
+static void toplevel_decoration_handle_unset_mode(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wyo_xdg_toplevel_decoration *decoration =
+		toplevel_decoration_from_resource(resource);
+
+	decoration->requested_mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE;
+	wl_signal_emit_mutable(&decoration->events.request_mode, decoration);
+}
+
+static const struct zxdg_toplevel_decoration_v1_interface
+		toplevel_decoration_impl = {
+	.destroy = toplevel_decoration_handle_destroy,
+	.set_mode = toplevel_decoration_handle_set_mode,
+	.unset_mode = toplevel_decoration_handle_unset_mode,
+};
+
+uint32_t wyo_xdg_toplevel_decoration_set_mode(
+		struct wyo_xdg_toplevel_decoration *decoration,
+		enum wyo_xdg_toplevel_decoration_mode mode) {
+	assert(mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE);
+	decoration->scheduled_mode = mode;
+	return wyo_xdg_surface_schedule_configure(decoration->toplevel->base);
+}
+
+static void toplevel_decoration_handle_resource_destroy(
+		struct wl_resource *resource) {
+	struct wyo_xdg_toplevel_decoration *decoration =
+		toplevel_decoration_from_resource(resource);
+	wl_signal_emit_mutable(&decoration->events.destroy, decoration);
+
+	assert(wl_list_empty(&decoration->events.destroy.listener_list));
+	assert(wl_list_empty(&decoration->events.request_mode.listener_list));
+
+	wlr_surface_synced_finish(&decoration->synced);
+	wl_list_remove(&decoration->toplevel_destroy.link);
+	wl_list_remove(&decoration->surface_configure.link);
+	wl_list_remove(&decoration->surface_ack_configure.link);
+	struct wyo_xdg_toplevel_decoration_configure *configure, *tmp;
+	wl_list_for_each_safe(configure, tmp, &decoration->configure_list, link) {
+		free(configure);
+	}
+	wl_list_remove(&decoration->link);
+	free(decoration);
+}
+
+static void toplevel_decoration_handle_toplevel_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wyo_xdg_toplevel_decoration *decoration =
+		wl_container_of(listener, decoration, toplevel_destroy);
+
+	wl_resource_post_error(decoration->resource,
+		ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED,
+		"xdg_toplevel destroyed before xdg_toplevel_decoration");
+
+	wl_resource_destroy(decoration->resource);
+}
+
+static void toplevel_decoration_handle_surface_configure(
+		struct wl_listener *listener, void *data) {
+	struct wyo_xdg_toplevel_decoration *decoration =
+		wl_container_of(listener, decoration, surface_configure);
+	struct wyo_xdg_surface_configure *surface_configure = data;
+
+	if (decoration->pending.mode == decoration->scheduled_mode) {
+		return;
+	}
+
+	struct wyo_xdg_toplevel_decoration_configure *configure = calloc(1, sizeof(*configure));
+	if (configure == NULL) {
+		return;
+	}
+	configure->surface_configure = surface_configure;
+	configure->mode = decoration->scheduled_mode;
+	wl_list_insert(decoration->configure_list.prev, &configure->link);
+
+	zxdg_toplevel_decoration_v1_send_configure(decoration->resource,
+		configure->mode);
+}
+
+static void toplevel_decoration_handle_surface_ack_configure(
+		struct wl_listener *listener, void *data) {
+	struct wyo_xdg_toplevel_decoration *decoration =
+		wl_container_of(listener, decoration, surface_ack_configure);
+	struct wyo_xdg_surface_configure *surface_configure = data;
+
+	// First find the ack'ed configure
+	bool found = false;
+	struct wyo_xdg_toplevel_decoration_configure *configure, *tmp;
+	wl_list_for_each(configure, &decoration->configure_list, link) {
+		if (configure->surface_configure == surface_configure) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		return;
+	}
+	// Then remove old configures from the list
+	wl_list_for_each_safe(configure, tmp, &decoration->configure_list, link) {
+		if (configure->surface_configure == surface_configure) {
+			break;
+		}
+		wl_list_remove(&configure->link);
+		free(configure);
+	}
+
+	decoration->pending.mode = configure->mode;
+
+	wl_list_remove(&configure->link);
+	free(configure);
+}
+
+static const struct wlr_surface_synced_impl surface_synced_impl = {
+	.state_size = sizeof(struct wyo_xdg_toplevel_decoration_state),
+};
+
+static const struct zxdg_decoration_manager_v1_interface decoration_manager_impl;
+
+static struct wyo_xdg_decoration_manager *
+		decoration_manager_from_resource(struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&zxdg_decoration_manager_v1_interface,
+		&decoration_manager_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void decoration_manager_handle_destroy(
+		struct wl_client *client, struct wl_resource *manager_resource) {
+	wl_resource_destroy(manager_resource);
+}
+
+static void decoration_manager_handle_get_toplevel_decoration(
+		struct wl_client *client, struct wl_resource *manager_resource,
+		uint32_t id, struct wl_resource *toplevel_resource) {
+	struct wyo_xdg_decoration_manager *manager =
+		decoration_manager_from_resource(manager_resource);
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(toplevel_resource);
+
+	if (wlr_surface_has_buffer(toplevel->base->surface)) {
+		wl_resource_post_error(manager_resource,
+			ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER,
+			"xdg_toplevel_decoration must not have a buffer at creation");
+		return;
+	}
+
+	struct wyo_xdg_toplevel_decoration *existing;
+	wl_list_for_each(existing, &manager->decorations, link) {
+		if (existing->toplevel == toplevel) {
+			wl_resource_post_error(manager_resource,
+				ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED,
+				"xdg_toplevel already has a decoration object");
+			return;
+		}
+	}
+
+	struct wyo_xdg_toplevel_decoration *decoration = calloc(1, sizeof(*decoration));
+	if (decoration == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	decoration->manager = manager;
+	decoration->toplevel = toplevel;
+
+	if (!wlr_surface_synced_init(&decoration->synced, toplevel->base->surface,
+			&surface_synced_impl, &decoration->pending, &decoration->current)) {
+		free(decoration);
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	uint32_t version = wl_resource_get_version(manager_resource);
+	decoration->resource = wl_resource_create(client,
+		&zxdg_toplevel_decoration_v1_interface, version, id);
+	if (decoration->resource == NULL) {
+		wlr_surface_synced_finish(&decoration->synced);
+		free(decoration);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(decoration->resource,
+		&toplevel_decoration_impl, decoration,
+		toplevel_decoration_handle_resource_destroy);
+
+	fprintf(stderr, "new xdg_toplevel_decoration %p (res %p)", decoration,
+		decoration->resource);
+
+	wl_list_init(&decoration->configure_list);
+
+	wl_signal_init(&decoration->events.destroy);
+	wl_signal_init(&decoration->events.request_mode);
+
+	wl_signal_add(&toplevel->events.destroy, &decoration->toplevel_destroy);
+	decoration->toplevel_destroy.notify = toplevel_decoration_handle_toplevel_destroy;
+	wl_signal_add(&toplevel->base->events.configure, &decoration->surface_configure);
+	decoration->surface_configure.notify = toplevel_decoration_handle_surface_configure;
+	wl_signal_add(&toplevel->base->events.ack_configure, &decoration->surface_ack_configure);
+	decoration->surface_ack_configure.notify = toplevel_decoration_handle_surface_ack_configure;
+
+	wl_list_insert(&manager->decorations, &decoration->link);
+
+	wl_signal_emit_mutable(&manager->events.new_toplevel_decoration, decoration);
+}
+
+static const struct zxdg_decoration_manager_v1_interface
+		decoration_manager_impl = {
+	.destroy = decoration_manager_handle_destroy,
+	.get_toplevel_decoration = decoration_manager_handle_get_toplevel_decoration,
+};
+
+static void decoration_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wyo_xdg_decoration_manager *manager = data;
+
+	struct wl_resource *resource = wl_resource_create(client,
+		&zxdg_decoration_manager_v1_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &decoration_manager_impl,
+		manager, NULL);
+}
+
+static void deco_handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xdg_decoration_manager *manager =
+		wl_container_of(listener, manager, display_destroy);
+	wl_signal_emit_mutable(&manager->events.destroy, manager);
+
+	assert(wl_list_empty(&manager->events.new_toplevel_decoration.listener_list));
+	assert(wl_list_empty(&manager->events.destroy.listener_list));
+
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wyo_xdg_decoration_manager *
+		wyo_xdg_decoration_manager_create(struct wl_display *display) {
+	struct wyo_xdg_decoration_manager *manager = calloc(1, sizeof(*manager));
+	if (manager == NULL) {
+		return NULL;
+	}
+	manager->global = wl_global_create(display,
+		&zxdg_decoration_manager_v1_interface, DECORATION_MANAGER_VERSION,
+		manager, decoration_manager_bind);
+	if (manager->global == NULL) {
+		free(manager);
+		return NULL;
+	}
+	wl_list_init(&manager->decorations);
+
+	wl_signal_init(&manager->events.new_toplevel_decoration);
+	wl_signal_init(&manager->events.destroy);
+
+	manager->display_destroy.notify = deco_handle_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
 }
 
 #pragma GCC diagnostic pop

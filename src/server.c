@@ -22,7 +22,6 @@
 #else
 #include <sys/signalfd.h>
 #endif
-#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
@@ -343,7 +342,7 @@ static void handle_decoration_request_mode(struct wl_listener *listener, void *d
     (void)data;
     if (!view || !view->decoration) return;
     if (!view->xdg.xdg_surface || !view->xdg.xdg_surface->initialized) return;
-    wlr_xdg_toplevel_decoration_v1_set_mode(view->decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    wyo_xdg_toplevel_decoration_set_mode(view->decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     view->decoration_mode_set = true;
 }
 
@@ -375,15 +374,15 @@ static void handle_request_set_selection(struct wl_listener *listener, void *dat
 
 static void handle_new_xdg_decoration(struct wl_listener *listener, void *data) {
     (void)listener;
-    struct wlr_xdg_toplevel_decoration_v1 *decoration = data;
+    struct wyo_xdg_toplevel_decoration *decoration = data;
     if (!decoration->toplevel || !decoration->toplevel->base) {
         return;
     }
-    struct wlr_xdg_surface *xdg_surface = decoration->toplevel->base;
+    struct wyo_xdg_surface *xdg_surface = decoration->toplevel->base;
     View *view = xdg_surface->data;
     if (!view) {
         if (xdg_surface->initialized) {
-            wlr_xdg_toplevel_decoration_v1_set_mode(decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+            wyo_xdg_toplevel_decoration_set_mode(decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         }
         return;
     }
@@ -393,7 +392,7 @@ static void handle_new_xdg_decoration(struct wl_listener *listener, void *data) 
     view->decoration_destroy.notify = handle_decoration_destroy;
     wl_signal_add(&decoration->events.destroy, &view->decoration_destroy);
     if (xdg_surface->initialized) {
-        wlr_xdg_toplevel_decoration_v1_set_mode(decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        wyo_xdg_toplevel_decoration_set_mode(decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         view->decoration_mode_set = true;
     }
     listener_remove(&view->decoration_request_mode);
@@ -482,8 +481,8 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
 
 static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, new_toplevel);
-    struct wlr_xdg_toplevel *toplevel = data;
-    struct wlr_xdg_surface *xdg_surface = toplevel->base;
+    struct wyo_xdg_toplevel *toplevel = data;
+    struct wyo_xdg_surface *xdg_surface = toplevel->base;
     view_create_xdg(server, xdg_surface, toplevel);
 }
 
@@ -647,7 +646,7 @@ void server_view_mapped(Server *server, View *view) {
         view->xdg.xdg_surface->initialized &&
         view->width > 0 &&
         view->height > 0) {
-        wlr_xdg_toplevel_set_size(view->xdg.toplevel, view->width, view->height);
+        wyo_xdg_toplevel_set_size(view->xdg.toplevel, view->width, view->height);
     }
 
     ipc_notify_workspaces(server);
@@ -1147,7 +1146,7 @@ bool server_init(Server *server) {
     server->data_device_manager = wlr_data_device_manager_create(server->display);
     if (!server->data_device_manager) return false;
 
-    server->xdg_decoration_manager = wlr_xdg_decoration_manager_v1_create(server->display);
+    server->xdg_decoration_manager = wyo_xdg_decoration_manager_create(server->display);
     if (server->xdg_decoration_manager) {
         server->new_xdg_decoration.notify = handle_new_xdg_decoration;
         wl_signal_add(&server->xdg_decoration_manager->events.new_toplevel_decoration, &server->new_xdg_decoration);
@@ -1257,7 +1256,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
         wyo_scene_node_set_enabled(&server->background->node, false);
     }
 
-    server->xdg_shell = wlr_xdg_shell_create(server->display, 6);
+    server->xdg_shell = wyo_xdg_shell_create(server->display, 6);
     if (!server->xdg_shell) return false;
 
     server->seat = wlr_seat_create(server->display, "seat0");
