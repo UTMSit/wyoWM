@@ -4857,3 +4857,2182 @@ struct wyo_idle_inhibit_manager_v1 *wlr_idle_inhibit_v1_create(struct wl_display
 }
 
 #pragma GCC diagnostic pop
+
+/* Seat, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+
+extern const struct wlr_pointer_grab_interface default_pointer_grab_impl;
+extern const struct wlr_keyboard_grab_interface default_keyboard_grab_impl;
+extern const struct wlr_touch_grab_interface default_touch_grab_impl;
+
+void seat_client_create_pointer(struct wyo_seat_client *seat_client,
+	uint32_t version, uint32_t id);
+void seat_client_create_inert_pointer(struct wl_client *client,
+		uint32_t version, uint32_t id);
+void seat_client_destroy_pointer(struct wl_resource *resource);
+void seat_client_send_pointer_leave_raw(struct wyo_seat_client *seat_client,
+	struct wlr_surface *surface);
+
+void seat_client_create_keyboard(struct wyo_seat_client *seat_client,
+	uint32_t version, uint32_t id);
+void seat_client_create_inert_keyboard(struct wl_client *client,
+		uint32_t version, uint32_t id);
+void seat_client_destroy_keyboard(struct wl_resource *resource);
+void seat_client_send_keyboard_leave_raw(struct wyo_seat_client *seat_client,
+	struct wlr_surface *surface);
+
+void seat_client_create_touch(struct wyo_seat_client *seat_client,
+	uint32_t version, uint32_t id);
+void seat_client_create_inert_touch(struct wl_client *client,
+		uint32_t version, uint32_t id);
+void seat_client_destroy_touch(struct wl_resource *resource);
+
+struct destroy_global_data {
+	struct wl_global *global;
+	struct wl_event_source *event_source;
+	struct wl_listener display_destroy;
+};
+
+static void destroy_global(struct destroy_global_data *data) {
+	wl_list_remove(&data->display_destroy.link);
+	wl_global_destroy(data->global);
+	wl_event_source_remove(data->event_source);
+	free(data);
+}
+
+static int handle_timer_event(void *data) {
+	destroy_global(data);
+	return 0;
+}
+
+static void handle_display_destroy(struct wl_listener *listener, void *_data) {
+	struct destroy_global_data *data =
+		wl_container_of(listener, data, display_destroy);
+	destroy_global(data);
+}
+
+void wyo_global_destroy_safe(struct wl_global *global) {
+	// Don't destroy the global immediately. If the global has been created
+	// recently, clients might try to bind to it after we've destroyed it.
+	// Instead, remove the global so that clients stop seeing it and wait an
+	// arbitrary amount of time before destroying the global as a workaround.
+	// See: https://gitlab.freedesktop.org/wayland/wayland/issues/10
+
+	wl_global_remove(global);
+	wl_global_set_user_data(global, NULL); // safety net
+
+	struct wl_display *display = wl_global_get_display(global);
+	struct wl_event_loop *event_loop = wl_display_get_event_loop(display);
+	struct destroy_global_data *data = calloc(1, sizeof(*data));
+	if (data == NULL) {
+		wl_global_destroy(global);
+		return;
+	}
+	data->global = global;
+	data->event_source =
+		wl_event_loop_add_timer(event_loop, handle_timer_event, data);
+	if (data->event_source == NULL) {
+		free(data);
+		wl_global_destroy(global);
+		return;
+	}
+	wl_event_source_timer_update(data->event_source, 5000);
+
+	data->display_destroy.notify = handle_display_destroy;
+	wl_display_add_destroy_listener(display, &data->display_destroy);
+}
+
+#define SEAT_VERSION 9
+
+static void seat_handle_get_pointer(struct wl_client *client,
+		struct wl_resource *seat_resource, uint32_t id) {
+	uint32_t version = wl_resource_get_version(seat_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+	if (!seat_client) {
+		// The client still needs a resource, so here's a dummy:
+		seat_client_create_inert_pointer(client, version, id);
+		return;
+	}
+	if (!(seat_client->seat->accumulated_capabilities & WL_SEAT_CAPABILITY_POINTER)) {
+		wl_resource_post_error(seat_resource, WL_SEAT_ERROR_MISSING_CAPABILITY,
+				"wl_seat.get_pointer called when no pointer capability has existed");
+		return;
+	}
+
+	seat_client_create_pointer(seat_client, version, id);
+}
+
+static void seat_handle_get_keyboard(struct wl_client *client,
+		struct wl_resource *seat_resource, uint32_t id) {
+	uint32_t version = wl_resource_get_version(seat_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+	if (!seat_client) {
+		seat_client_create_inert_keyboard(client, version, id);
+		return;
+	}
+	if (!(seat_client->seat->accumulated_capabilities & WL_SEAT_CAPABILITY_KEYBOARD)) {
+		wl_resource_post_error(seat_resource, WL_SEAT_ERROR_MISSING_CAPABILITY,
+				"wl_seat.get_keyboard called when no keyboard capability has existed");
+		return;
+	}
+
+	seat_client_create_keyboard(seat_client, version, id);
+}
+
+static void seat_handle_get_touch(struct wl_client *client,
+		struct wl_resource *seat_resource, uint32_t id) {
+	uint32_t version = wl_resource_get_version(seat_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+	if (!seat_client) {
+		seat_client_create_inert_touch(client, version, id);
+		return;
+	}
+	if (!(seat_client->seat->accumulated_capabilities & WL_SEAT_CAPABILITY_TOUCH)) {
+		wl_resource_post_error(seat_resource, WL_SEAT_ERROR_MISSING_CAPABILITY,
+				"wl_seat.get_touch called when no touch capability has existed");
+		return;
+	}
+
+	seat_client_create_touch(seat_client, version, id);
+}
+
+static void seat_client_destroy(struct wyo_seat_client *client) {
+	wl_signal_emit_mutable(&client->events.destroy, client);
+
+	assert(wl_list_empty(&client->events.destroy.listener_list));
+
+	if (client == client->seat->pointer_state.focused_client) {
+		client->seat->pointer_state.focused_client = NULL;
+	}
+	if (client == client->seat->keyboard_state.focused_client) {
+		client->seat->keyboard_state.focused_client = NULL;
+	}
+
+	if (client->seat->drag && client == client->seat->drag->seat_client) {
+		client->seat->drag->seat_client = NULL;
+	}
+
+	struct wl_resource *resource, *tmp;
+	wl_resource_for_each_safe(resource, tmp, &client->pointers) {
+		seat_client_destroy_pointer(resource);
+	}
+	wl_resource_for_each_safe(resource, tmp, &client->keyboards) {
+		seat_client_destroy_keyboard(resource);
+	}
+	wl_resource_for_each_safe(resource, tmp, &client->touches) {
+		seat_client_destroy_touch(resource);
+	}
+	wl_resource_for_each_safe(resource, tmp, &client->data_devices) {
+		// Make the data device inert
+		wl_list_remove(wl_resource_get_link(resource));
+		wl_list_init(wl_resource_get_link(resource));
+		wl_resource_set_user_data(resource, NULL);
+	}
+	wl_resource_for_each_safe(resource, tmp, &client->resources) {
+		// Make the seat resource inert
+		wl_list_remove(wl_resource_get_link(resource));
+		wl_list_init(wl_resource_get_link(resource));
+		wl_resource_set_user_data(resource, NULL);
+	}
+
+	wl_list_remove(&client->link);
+	free(client);
+}
+
+static void seat_client_handle_resource_destroy(
+		struct wl_resource *seat_resource) {
+	struct wyo_seat_client *client =
+		wyo_seat_client_from_resource(seat_resource);
+	if (!client) {
+		return;
+	}
+
+	wl_list_remove(wl_resource_get_link(seat_resource));
+	if (!wl_list_empty(&client->resources)) {
+		return;
+	}
+
+	seat_client_destroy(client);
+}
+
+static void seat_handle_release(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct wl_seat_interface seat_impl = {
+	.get_pointer = seat_handle_get_pointer,
+	.get_keyboard = seat_handle_get_keyboard,
+	.get_touch = seat_handle_get_touch,
+	.release = seat_handle_release,
+};
+
+static struct wyo_seat_client *seat_client_create(struct wyo_seat *wyo_seat,
+		struct wl_client *client, struct wl_resource *wl_resource) {
+	struct wyo_seat_client *seat_client = calloc(1, sizeof(*seat_client));
+	if (!seat_client) {
+		return NULL;
+	}
+
+	seat_client->client = client;
+	seat_client->seat = wyo_seat;
+	wl_list_init(&seat_client->resources);
+	wl_list_init(&seat_client->pointers);
+	wl_list_init(&seat_client->keyboards);
+	wl_list_init(&seat_client->touches);
+	wl_list_init(&seat_client->data_devices);
+
+	wl_signal_init(&seat_client->events.destroy);
+
+	wl_list_insert(&wyo_seat->clients, &seat_client->link);
+
+	struct wlr_surface *pointer_focus =
+		wyo_seat->pointer_state.focused_surface;
+	if (pointer_focus != NULL &&
+			wl_resource_get_client(pointer_focus->resource) == client) {
+		wyo_seat->pointer_state.focused_client = seat_client;
+	}
+
+	struct wlr_surface *keyboard_focus =
+		wyo_seat->keyboard_state.focused_surface;
+	if (keyboard_focus != NULL &&
+			wl_resource_get_client(keyboard_focus->resource) == client) {
+		wyo_seat->keyboard_state.focused_client = seat_client;
+	}
+
+	return seat_client;
+}
+
+static void seat_handle_bind(struct wl_client *client, void *_wlr_seat,
+		uint32_t version, uint32_t id) {
+	// `wyo_seat` can be NULL if the seat global is being destroyed
+	struct wyo_seat *wyo_seat = _wlr_seat;
+
+	struct wl_resource *wl_resource =
+		wl_resource_create(client, &wl_seat_interface, version, id);
+	if (wl_resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(wl_resource, &seat_impl, NULL,
+		seat_client_handle_resource_destroy);
+	wl_list_init(wl_resource_get_link(wl_resource));
+	if (wyo_seat == NULL) {
+		return;
+	}
+
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_for_wl_client(wyo_seat, client);
+	if (!seat_client) {
+		seat_client = seat_client_create(wyo_seat, client, wl_resource);
+	}
+
+	if (seat_client == NULL) {
+		wl_resource_destroy(wl_resource);
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	wl_resource_set_user_data(wl_resource, seat_client);
+	wl_list_insert(&seat_client->resources, wl_resource_get_link(wl_resource));
+	if (version >= WL_SEAT_NAME_SINCE_VERSION) {
+		wl_seat_send_name(wl_resource, wyo_seat->name);
+	}
+	wl_seat_send_capabilities(wl_resource, wyo_seat->capabilities);
+}
+
+void wyo_seat_destroy(struct wyo_seat *seat) {
+	if (!seat) {
+		return;
+	}
+
+	wyo_seat_pointer_clear_focus(seat);
+	wyo_seat_keyboard_clear_focus(seat);
+
+	wyo_seat_set_keyboard(seat, NULL);
+
+	struct wlr_touch_point *point;
+	wl_list_for_each(point, &seat->touch_state.touch_points, link) {
+		wyo_seat_touch_point_clear_focus(seat, 0, point->touch_id);
+	}
+
+	wl_signal_emit_mutable(&seat->events.destroy, seat);
+
+	assert(wl_list_empty(&seat->pointer_state.events.focus_change.listener_list));
+
+	assert(wl_list_empty(&seat->keyboard_state.events.focus_change.listener_list));
+
+	assert(wl_list_empty(&seat->events.request_start_drag.listener_list));
+	assert(wl_list_empty(&seat->events.start_drag.listener_list));
+
+	assert(wl_list_empty(&seat->events.request_set_cursor.listener_list));
+
+	assert(wl_list_empty(&seat->events.request_set_selection.listener_list));
+	assert(wl_list_empty(&seat->events.set_selection.listener_list));
+	assert(wl_list_empty(&seat->events.request_set_primary_selection.listener_list));
+	assert(wl_list_empty(&seat->events.set_primary_selection.listener_list));
+
+	assert(wl_list_empty(&seat->events.pointer_grab_begin.listener_list));
+	assert(wl_list_empty(&seat->events.pointer_grab_end.listener_list));
+
+	assert(wl_list_empty(&seat->events.keyboard_grab_begin.listener_list));
+	assert(wl_list_empty(&seat->events.keyboard_grab_end.listener_list));
+
+	assert(wl_list_empty(&seat->events.touch_grab_begin.listener_list));
+	assert(wl_list_empty(&seat->events.touch_grab_end.listener_list));
+
+	assert(wl_list_empty(&seat->events.destroy.listener_list));
+
+	wl_list_remove(&seat->display_destroy.link);
+
+	wlr_data_source_destroy(seat->selection_source);
+	wlr_primary_selection_source_destroy(seat->primary_selection_source);
+
+	struct wyo_seat_client *client, *tmp;
+	wl_list_for_each_safe(client, tmp, &seat->clients, link) {
+		seat_client_destroy(client);
+	}
+
+	wyo_global_destroy_safe(seat->global);
+	free(seat->pointer_state.default_grab);
+	free(seat->keyboard_state.default_grab);
+	free(seat->touch_state.default_grab);
+	free(seat->name);
+	free(seat);
+}
+
+static void handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_seat *seat =
+		wl_container_of(listener, seat, display_destroy);
+	wyo_seat_destroy(seat);
+}
+
+struct wyo_seat *wyo_seat_create(struct wl_display *display, const char *name) {
+	struct wyo_seat *seat = calloc(1, sizeof(*seat));
+	if (!seat) {
+		return NULL;
+	}
+
+	// pointer state
+	seat->pointer_state.seat = seat;
+	wl_list_init(&seat->pointer_state.surface_destroy.link);
+
+	struct wyo_seat_pointer_grab *pointer_grab = calloc(1, sizeof(*pointer_grab));
+	if (!pointer_grab) {
+		free(seat);
+		return NULL;
+	}
+	pointer_grab->interface = &default_pointer_grab_impl;
+	pointer_grab->seat = seat;
+	seat->pointer_state.default_grab = pointer_grab;
+	seat->pointer_state.grab = pointer_grab;
+
+	wl_signal_init(&seat->pointer_state.events.focus_change);
+
+	// keyboard state
+	struct wyo_seat_keyboard_grab *keyboard_grab = calloc(1, sizeof(*keyboard_grab));
+	if (!keyboard_grab) {
+		free(pointer_grab);
+		free(seat);
+		return NULL;
+	}
+	keyboard_grab->interface = &default_keyboard_grab_impl;
+	keyboard_grab->seat = seat;
+	seat->keyboard_state.default_grab = keyboard_grab;
+	seat->keyboard_state.grab = keyboard_grab;
+
+	seat->keyboard_state.seat = seat;
+	wl_list_init(&seat->keyboard_state.surface_destroy.link);
+
+	wl_signal_init(&seat->keyboard_state.events.focus_change);
+
+	// touch state
+	struct wyo_seat_touch_grab *touch_grab = calloc(1, sizeof(*touch_grab));
+	if (!touch_grab) {
+		free(pointer_grab);
+		free(keyboard_grab);
+		free(seat);
+		return NULL;
+	}
+	touch_grab->interface = &default_touch_grab_impl;
+	touch_grab->seat = seat;
+	seat->touch_state.default_grab = touch_grab;
+	seat->touch_state.grab = touch_grab;
+
+	seat->touch_state.seat = seat;
+	wl_list_init(&seat->touch_state.touch_points);
+
+	seat->global = wl_global_create(display, &wl_seat_interface,
+		SEAT_VERSION, seat, seat_handle_bind);
+	if (seat->global == NULL) {
+		free(touch_grab);
+		free(pointer_grab);
+		free(keyboard_grab);
+		free(seat);
+		return NULL;
+	}
+	seat->display = display;
+	seat->name = strdup(name);
+	wl_list_init(&seat->clients);
+	wl_list_init(&seat->selection_offers);
+	wl_list_init(&seat->drag_offers);
+
+	wl_signal_init(&seat->events.request_start_drag);
+	wl_signal_init(&seat->events.start_drag);
+
+	wl_signal_init(&seat->events.request_set_cursor);
+
+	wl_signal_init(&seat->events.request_set_selection);
+	wl_signal_init(&seat->events.set_selection);
+	wl_signal_init(&seat->events.request_set_primary_selection);
+	wl_signal_init(&seat->events.set_primary_selection);
+
+	wl_signal_init(&seat->events.pointer_grab_begin);
+	wl_signal_init(&seat->events.pointer_grab_end);
+
+	wl_signal_init(&seat->events.keyboard_grab_begin);
+	wl_signal_init(&seat->events.keyboard_grab_end);
+
+	wl_signal_init(&seat->events.touch_grab_begin);
+	wl_signal_init(&seat->events.touch_grab_end);
+
+	wl_signal_init(&seat->events.destroy);
+
+	seat->display_destroy.notify = handle_display_destroy;
+	wl_display_add_destroy_listener(display, &seat->display_destroy);
+
+	return seat;
+}
+
+struct wyo_seat_client *wyo_seat_client_for_wl_client(struct wyo_seat *wyo_seat,
+		struct wl_client *wl_client) {
+	struct wyo_seat_client *seat_client;
+	wl_list_for_each(seat_client, &wyo_seat->clients, link) {
+		if (seat_client->client == wl_client) {
+			return seat_client;
+		}
+	}
+	return NULL;
+}
+
+void wyo_seat_set_capabilities(struct wyo_seat *wyo_seat,
+		uint32_t capabilities) {
+	// if the capabilities haven't changed (i.e a redundant mouse was removed),
+	// we don't actually have to do anything
+	if (capabilities == wyo_seat->capabilities) {
+		return;
+	}
+	wyo_seat->capabilities = capabilities;
+	wyo_seat->accumulated_capabilities |= capabilities;
+
+	struct wyo_seat_client *client;
+	wl_list_for_each(client, &wyo_seat->clients, link) {
+		// Make resources inert if necessary
+		if ((capabilities & WL_SEAT_CAPABILITY_POINTER) == 0) {
+			struct wyo_seat_client *focused_client =
+				wyo_seat->pointer_state.focused_client;
+			struct wlr_surface *focused_surface =
+				wyo_seat->pointer_state.focused_surface;
+
+			if (focused_client != NULL && focused_surface != NULL) {
+				seat_client_send_pointer_leave_raw(focused_client, focused_surface);
+			}
+
+			// Note: we don't set focused client/surface to NULL since we need
+			// them to send the enter event if the pointer is recreated
+
+			struct wl_resource *resource, *tmp;
+			wl_resource_for_each_safe(resource, tmp, &client->pointers) {
+				seat_client_destroy_pointer(resource);
+			}
+		}
+		if ((capabilities & WL_SEAT_CAPABILITY_KEYBOARD) == 0) {
+			struct wyo_seat_client *focused_client =
+				wyo_seat->keyboard_state.focused_client;
+			struct wlr_surface *focused_surface =
+				wyo_seat->keyboard_state.focused_surface;
+
+			if (focused_client != NULL && focused_surface != NULL) {
+				seat_client_send_keyboard_leave_raw(focused_client,
+						focused_surface);
+			}
+
+			// Note: we don't set focused client/surface to NULL since we need
+			// them to send the enter event if the keyboard is recreated
+
+			struct wl_resource *resource, *tmp;
+			wl_resource_for_each_safe(resource, tmp, &client->keyboards) {
+				seat_client_destroy_keyboard(resource);
+			}
+		}
+		if ((capabilities & WL_SEAT_CAPABILITY_TOUCH) == 0) {
+			struct wl_resource *resource, *tmp;
+			wl_resource_for_each_safe(resource, tmp, &client->touches) {
+				seat_client_destroy_touch(resource);
+			}
+		}
+
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &client->resources) {
+			wl_seat_send_capabilities(resource, capabilities);
+		}
+	}
+}
+
+void wyo_seat_set_name(struct wyo_seat *wyo_seat, const char *name) {
+	free(wyo_seat->name);
+	wyo_seat->name = strdup(name);
+	struct wyo_seat_client *client;
+	wl_list_for_each(client, &wyo_seat->clients, link) {
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &client->resources) {
+			wl_seat_send_name(resource, name);
+		}
+	}
+}
+
+struct wyo_seat_client *wyo_seat_client_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_seat_interface,
+		&seat_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+uint32_t wyo_seat_client_next_serial(struct wyo_seat_client *client) {
+	struct wl_display *display = wl_client_get_display(client->client);
+	uint32_t serial = wl_display_next_serial(display);
+	if (serial == 0) {
+		serial = wl_display_next_serial(display);
+	}
+
+	struct wlr_serial_ringset *set = &client->serials;
+	if (set->count == 0) {
+		set->data[0].min_incl = serial;
+		set->data[0].max_incl = serial;
+		set->count = 1;
+		set->end = 0;
+	} else if (set->data[set->end].max_incl + 1 != serial) {
+		if (set->count < WLR_SERIAL_RINGSET_SIZE) {
+			set->count++;
+		}
+		set->end = (set->end + 1) % WLR_SERIAL_RINGSET_SIZE;
+		set->data[set->end].min_incl = serial;
+		set->data[set->end].max_incl = serial;
+	} else {
+		set->data[set->end].max_incl = serial;
+	}
+
+	return serial;
+}
+
+bool wyo_seat_client_validate_event_serial(struct wyo_seat_client *client, uint32_t serial) {
+	uint32_t cur = wl_display_get_serial(wl_client_get_display(client->client));
+	struct wlr_serial_ringset *set = &client->serials;
+	uint32_t rev_dist = cur - serial;
+
+	if (rev_dist >= UINT32_MAX / 2) {
+		// serial is closer to being 'newer' instead of 'older' than
+		// the current serial, so it's either invalid or incredibly old
+		return false;
+	}
+
+	for (int i = 0; i < set->count; i++) {
+		int j = (set->end - i + WLR_SERIAL_RINGSET_SIZE) % WLR_SERIAL_RINGSET_SIZE;
+		if (rev_dist < cur - set->data[j].max_incl) {
+			return false;
+		}
+		if (rev_dist <= cur - set->data[j].min_incl) {
+			return true;
+		}
+	}
+
+	// Iff the set is full, then `rev_dist` is large enough that serial
+	// could already have been recycled out of the set.
+	return set->count == WLR_SERIAL_RINGSET_SIZE;
+}
+
+static void default_keyboard_enter(struct wyo_seat_keyboard_grab *grab,
+		struct wlr_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	wyo_seat_keyboard_enter(grab->seat, surface, keycodes, num_keycodes, modifiers);
+}
+
+static void default_keyboard_clear_focus(struct wyo_seat_keyboard_grab *grab) {
+	wyo_seat_keyboard_clear_focus(grab->seat);
+}
+
+static void default_keyboard_key(struct wyo_seat_keyboard_grab *grab,
+		uint32_t time, uint32_t key, uint32_t state) {
+	wyo_seat_keyboard_send_key(grab->seat, time, key, state);
+}
+
+static void default_keyboard_modifiers(struct wyo_seat_keyboard_grab *grab,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	wyo_seat_keyboard_send_modifiers(grab->seat, modifiers);
+}
+
+static void default_keyboard_cancel(struct wyo_seat_keyboard_grab *grab) {
+	// cannot be cancelled
+}
+
+const struct wlr_keyboard_grab_interface default_keyboard_grab_impl = {
+	.enter = default_keyboard_enter,
+	.clear_focus = default_keyboard_clear_focus,
+	.key = default_keyboard_key,
+	.modifiers = default_keyboard_modifiers,
+	.cancel = default_keyboard_cancel,
+};
+
+
+static void keyboard_release(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct wl_keyboard_interface keyboard_impl = {
+	.release = keyboard_release,
+};
+
+static struct wyo_seat_client *seat_client_from_keyboard_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_keyboard_interface,
+		&keyboard_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void keyboard_handle_resource_destroy(struct wl_resource *resource) {
+	seat_client_destroy_keyboard(resource);
+}
+
+
+void wyo_seat_keyboard_send_key(struct wyo_seat *wyo_seat, uint32_t time,
+		uint32_t key, uint32_t state) {
+	struct wyo_seat_client *client = wyo_seat->keyboard_state.focused_client;
+	if (!client) {
+		return;
+	}
+
+	uint32_t serial = wyo_seat_client_next_serial(client);
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &client->keyboards) {
+		if (seat_client_from_keyboard_resource(resource) == NULL) {
+			continue;
+		}
+
+		wl_keyboard_send_key(resource, serial, time, key, state);
+	}
+}
+
+static void seat_client_send_keymap(struct wyo_seat_client *client,
+	struct wlr_keyboard *keyboard);
+
+static void handle_keyboard_keymap(struct wl_listener *listener, void *data) {
+	struct wyo_seat_keyboard_state *state =
+		wl_container_of(listener, state, keyboard_keymap);
+	struct wyo_seat_client *client;
+	wl_list_for_each(client, &state->seat->clients, link) {
+		seat_client_send_keymap(client, state->keyboard);
+	}
+}
+
+static void seat_client_send_repeat_info(struct wyo_seat_client *client,
+	struct wlr_keyboard *keyboard);
+
+static void handle_keyboard_repeat_info(struct wl_listener *listener,
+		void *data) {
+	struct wyo_seat_keyboard_state *state =
+		wl_container_of(listener, state, keyboard_repeat_info);
+	struct wyo_seat_client *client;
+	wl_list_for_each(client, &state->seat->clients, link) {
+		seat_client_send_repeat_info(client, state->keyboard);
+	}
+}
+
+static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_seat_keyboard_state *state =
+		wl_container_of(listener, state, keyboard_destroy);
+	wyo_seat_set_keyboard(state->seat, NULL);
+}
+
+void wyo_seat_set_keyboard(struct wyo_seat *seat,
+		struct wlr_keyboard *keyboard) {
+	// TODO call this on device key event before the event reaches the
+	// compositor and set a pending keyboard and then send the new keyboard
+	// state on the next keyboard notify event.
+	if (seat->keyboard_state.keyboard == keyboard) {
+		return;
+	}
+
+	// send the keymap only if it has changed
+	bool needs_keymap_update =
+		!seat->keyboard_state.keyboard || !keyboard ||
+		seat->keyboard_state.keyboard->keymap != keyboard->keymap;
+
+	if (seat->keyboard_state.keyboard) {
+		wl_list_remove(&seat->keyboard_state.keyboard_destroy.link);
+		wl_list_remove(&seat->keyboard_state.keyboard_keymap.link);
+		wl_list_remove(&seat->keyboard_state.keyboard_repeat_info.link);
+		seat->keyboard_state.keyboard = NULL;
+	}
+
+	if (keyboard) {
+		seat->keyboard_state.keyboard = keyboard;
+
+		wl_signal_add(&keyboard->base.events.destroy,
+			&seat->keyboard_state.keyboard_destroy);
+		seat->keyboard_state.keyboard_destroy.notify = handle_keyboard_destroy;
+		wl_signal_add(&keyboard->events.keymap,
+			&seat->keyboard_state.keyboard_keymap);
+		seat->keyboard_state.keyboard_keymap.notify = handle_keyboard_keymap;
+		wl_signal_add(&keyboard->events.repeat_info,
+			&seat->keyboard_state.keyboard_repeat_info);
+		seat->keyboard_state.keyboard_repeat_info.notify =
+			handle_keyboard_repeat_info;
+
+		struct wyo_seat_client *client;
+		wl_list_for_each(client, &seat->clients, link) {
+			if (needs_keymap_update) {
+				seat_client_send_keymap(client, keyboard);
+			}
+			seat_client_send_repeat_info(client, keyboard);
+		}
+
+		wyo_seat_keyboard_send_modifiers(seat, &keyboard->modifiers);
+	} else {
+		seat->keyboard_state.keyboard = NULL;
+	}
+}
+
+struct wlr_keyboard *wyo_seat_get_keyboard(struct wyo_seat *seat) {
+	return seat->keyboard_state.keyboard;
+}
+
+void wyo_seat_keyboard_start_grab(struct wyo_seat *wyo_seat,
+		struct wyo_seat_keyboard_grab *grab) {
+	grab->seat = wyo_seat;
+	wyo_seat->keyboard_state.grab = grab;
+
+	wl_signal_emit_mutable(&wyo_seat->events.keyboard_grab_begin, grab);
+}
+
+void wyo_seat_keyboard_end_grab(struct wyo_seat *wyo_seat) {
+	struct wyo_seat_keyboard_grab *grab = wyo_seat->keyboard_state.grab;
+
+	if (grab != wyo_seat->keyboard_state.default_grab) {
+		wyo_seat->keyboard_state.grab = wyo_seat->keyboard_state.default_grab;
+		wl_signal_emit_mutable(&wyo_seat->events.keyboard_grab_end, grab);
+		if (grab->interface->cancel) {
+			grab->interface->cancel(grab);
+		}
+	}
+}
+
+static void seat_keyboard_handle_surface_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_seat_keyboard_state *state = wl_container_of(
+			listener, state, surface_destroy);
+	wl_list_remove(&state->surface_destroy.link);
+	wl_list_init(&state->surface_destroy.link);
+	wyo_seat_keyboard_clear_focus(state->seat);
+}
+
+void wyo_seat_keyboard_send_modifiers(struct wyo_seat *seat,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	struct wyo_seat_client *client = seat->keyboard_state.focused_client;
+	if (client == NULL) {
+		return;
+	}
+
+	uint32_t serial = wyo_seat_client_next_serial(client);
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &client->keyboards) {
+		if (seat_client_from_keyboard_resource(resource) == NULL) {
+			continue;
+		}
+
+		if (modifiers == NULL) {
+			wl_keyboard_send_modifiers(resource, serial, 0, 0, 0, 0);
+		} else {
+			wl_keyboard_send_modifiers(resource, serial,
+				modifiers->depressed, modifiers->latched,
+				modifiers->locked, modifiers->group);
+		}
+	}
+}
+
+void seat_client_send_keyboard_leave_raw(struct wyo_seat_client *seat_client,
+		struct wlr_surface *surface) {
+	uint32_t serial = wyo_seat_client_next_serial(seat_client);
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &seat_client->keyboards) {
+		if (seat_client_from_keyboard_resource(resource) == NULL) {
+			continue;
+		}
+		wl_keyboard_send_leave(resource, serial, surface->resource);
+	}
+}
+
+void wyo_seat_keyboard_enter(struct wyo_seat *seat,
+		struct wlr_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	if (seat->keyboard_state.focused_surface == surface) {
+		// this surface already got an enter notify
+		return;
+	}
+
+	struct wyo_seat_client *client = NULL;
+
+	if (surface) {
+		struct wl_client *wl_client = wl_resource_get_client(surface->resource);
+		client = wyo_seat_client_for_wl_client(seat, wl_client);
+	}
+
+	struct wyo_seat_client *focused_client =
+		seat->keyboard_state.focused_client;
+	struct wlr_surface *focused_surface =
+		seat->keyboard_state.focused_surface;
+
+	// leave the previously entered surface
+	if (focused_client != NULL && focused_surface != NULL) {
+		seat_client_send_keyboard_leave_raw(focused_client, focused_surface);
+	}
+
+	// enter the current surface
+	if (client != NULL) {
+		struct wl_array keys = {
+			.data = (void *)keycodes,
+			.size = num_keycodes * sizeof(keycodes[0]),
+		};
+		uint32_t serial = wyo_seat_client_next_serial(client);
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &client->keyboards) {
+			if (seat_client_from_keyboard_resource(resource) == NULL) {
+				continue;
+			}
+			wl_keyboard_send_enter(resource, serial, surface->resource, &keys);
+		}
+	}
+
+	// reinitialize the focus destroy events
+	wl_list_remove(&seat->keyboard_state.surface_destroy.link);
+	wl_list_init(&seat->keyboard_state.surface_destroy.link);
+	if (surface) {
+		wl_signal_add(&surface->events.destroy,
+			&seat->keyboard_state.surface_destroy);
+		seat->keyboard_state.surface_destroy.notify =
+			seat_keyboard_handle_surface_destroy;
+	}
+
+	seat->keyboard_state.focused_client = client;
+	seat->keyboard_state.focused_surface = surface;
+
+	if (client != NULL) {
+		// tell new client about any modifier change last,
+		// as it targets seat->keyboard_state.focused_client
+		wyo_seat_keyboard_send_modifiers(seat, modifiers);
+
+		seat_client_send_selection(client);
+	}
+
+	struct wyo_seat_keyboard_focus_change_event event = {
+		.seat = seat,
+		.old_surface = focused_surface,
+		.new_surface = surface,
+	};
+	wl_signal_emit_mutable(&seat->keyboard_state.events.focus_change, &event);
+}
+
+void wyo_seat_keyboard_notify_enter(struct wyo_seat *seat,
+		struct wlr_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	// NULL surfaces are prohibited in the grab-compatible API. Use
+	// wyo_seat_keyboard_notify_clear_focus() instead.
+	assert(surface);
+	struct wyo_seat_keyboard_grab *grab = seat->keyboard_state.grab;
+	grab->interface->enter(grab, surface, keycodes, num_keycodes, modifiers);
+}
+
+void wyo_seat_keyboard_clear_focus(struct wyo_seat *seat) {
+	wyo_seat_keyboard_enter(seat, NULL, NULL, 0, NULL);
+}
+
+void wyo_seat_keyboard_notify_clear_focus(struct wyo_seat *seat) {
+	struct wyo_seat_keyboard_grab *grab = seat->keyboard_state.grab;
+	grab->interface->clear_focus(grab);
+}
+
+bool wyo_seat_keyboard_has_grab(struct wyo_seat *seat) {
+	return seat->keyboard_state.grab->interface != &default_keyboard_grab_impl;
+}
+
+void wyo_seat_keyboard_notify_modifiers(struct wyo_seat *seat,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	struct wyo_seat_keyboard_grab *grab = seat->keyboard_state.grab;
+	grab->interface->modifiers(grab, modifiers);
+}
+
+void wyo_seat_keyboard_notify_key(struct wyo_seat *seat, uint32_t time,
+		uint32_t key, uint32_t state) {
+	struct wyo_seat_keyboard_grab *grab = seat->keyboard_state.grab;
+	grab->interface->key(grab, time, key, state);
+}
+
+static void seat_client_send_keymap(struct wyo_seat_client *client,
+		struct wlr_keyboard *keyboard) {
+	if (!keyboard) {
+		return;
+	}
+
+	enum wl_keyboard_keymap_format format;
+	int fd, devnull = -1;
+	uint32_t size;
+	if (keyboard->keymap != NULL) {
+		format = WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1;
+		fd = keyboard->keymap_fd;
+		size = keyboard->keymap_size;
+	} else {
+		format = WL_KEYBOARD_KEYMAP_FORMAT_NO_KEYMAP;
+		devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
+		if (devnull < 0) {
+			wlr_log_errno(WLR_ERROR, "Failed to open /dev/null");
+			return;
+		}
+		fd = devnull;
+		size = 0;
+	}
+
+	// TODO: We should probably lift all of the keys set by the other
+	// keyboard
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &client->keyboards) {
+		if (seat_client_from_keyboard_resource(resource) == NULL) {
+			continue;
+		}
+
+		wl_keyboard_send_keymap(resource, format, fd, size);
+	}
+
+	if (devnull >= 0) {
+		close(devnull);
+	}
+}
+
+static void seat_client_send_repeat_info(struct wyo_seat_client *client,
+		struct wlr_keyboard *keyboard) {
+	if (!keyboard) {
+		return;
+	}
+
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &client->keyboards) {
+		if (seat_client_from_keyboard_resource(resource) == NULL) {
+			continue;
+		}
+
+		if (wl_resource_get_version(resource) >=
+				WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) {
+			wl_keyboard_send_repeat_info(resource,
+				keyboard->repeat_info.rate, keyboard->repeat_info.delay);
+		}
+	}
+}
+
+void seat_client_create_keyboard(struct wyo_seat_client *seat_client,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(seat_client->client,
+		&wl_keyboard_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(seat_client->client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &keyboard_impl, seat_client,
+		keyboard_handle_resource_destroy);
+	wl_list_insert(&seat_client->keyboards, wl_resource_get_link(resource));
+
+	if ((seat_client->seat->capabilities & WL_SEAT_CAPABILITY_KEYBOARD) == 0) {
+		wl_resource_set_user_data(resource, NULL);
+		return;
+	}
+
+	struct wlr_keyboard *keyboard = seat_client->seat->keyboard_state.keyboard;
+	if (keyboard == NULL) {
+		return;
+	}
+	seat_client_send_keymap(seat_client, keyboard);
+	seat_client_send_repeat_info(seat_client, keyboard);
+
+	struct wyo_seat_client *focused_client =
+		seat_client->seat->keyboard_state.focused_client;
+	struct wlr_surface *focused_surface =
+		seat_client->seat->keyboard_state.focused_surface;
+
+	// Send an enter event if there is a focused client/surface stored
+	if (focused_client == seat_client && focused_surface != NULL) {
+		uint32_t *keycodes = keyboard->keycodes;
+		size_t num_keycodes = keyboard->num_keycodes;
+
+		struct wl_array keys;
+		wl_array_init(&keys);
+		for (size_t i = 0; i < num_keycodes; ++i) {
+			uint32_t *p = wl_array_add(&keys, sizeof(uint32_t));
+			if (!p) {
+				fprintf(stderr, "Cannot allocate memory, skipping keycode: %" PRIu32 "\n",
+					keycodes[i]);
+				continue;
+			}
+			*p = keycodes[i];
+		}
+
+		uint32_t serial = wyo_seat_client_next_serial(focused_client);
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &focused_client->keyboards) {
+			if (wl_resource_get_id(resource) == id) {
+				if (seat_client_from_keyboard_resource(resource) == NULL) {
+					continue;
+				}
+				wl_keyboard_send_enter(resource, serial,
+						focused_surface->resource, &keys);
+			}
+		}
+
+		wl_array_release(&keys);
+
+		wyo_seat_keyboard_send_modifiers(seat_client->seat,
+			&keyboard->modifiers);
+	}
+}
+
+void seat_client_create_inert_keyboard(struct wl_client *client,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource =
+		wl_resource_create(client, &wl_keyboard_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &keyboard_impl, NULL, NULL);
+}
+
+void seat_client_destroy_keyboard(struct wl_resource *resource) {
+	wl_list_remove(wl_resource_get_link(resource));
+	wl_list_init(wl_resource_get_link(resource));
+	wl_resource_set_user_data(resource, NULL);
+}
+
+static void default_pointer_enter(struct wyo_seat_pointer_grab *grab,
+		struct wlr_surface *surface, double sx, double sy) {
+	wyo_seat_pointer_enter(grab->seat, surface, sx, sy);
+}
+
+static void default_pointer_clear_focus(struct wyo_seat_pointer_grab *grab) {
+	wyo_seat_pointer_clear_focus(grab->seat);
+}
+
+static void default_pointer_motion(struct wyo_seat_pointer_grab *grab,
+		uint32_t time, double sx, double sy) {
+	wyo_seat_pointer_send_motion(grab->seat, time, sx, sy);
+}
+
+static uint32_t default_pointer_button(struct wyo_seat_pointer_grab *grab,
+		uint32_t time, uint32_t button, enum wl_pointer_button_state state) {
+	return wyo_seat_pointer_send_button(grab->seat, time, button, state);
+}
+
+static void default_pointer_axis(struct wyo_seat_pointer_grab *grab,
+		uint32_t time, enum wl_pointer_axis orientation, double value,
+		int32_t value_discrete, enum wl_pointer_axis_source source,
+		enum wl_pointer_axis_relative_direction relative_direction) {
+	wyo_seat_pointer_send_axis(grab->seat, time, orientation, value,
+		value_discrete, source, relative_direction);
+}
+
+static void default_pointer_frame(struct wyo_seat_pointer_grab *grab) {
+	wyo_seat_pointer_send_frame(grab->seat);
+}
+
+static void default_pointer_cancel(struct wyo_seat_pointer_grab *grab) {
+	// cannot be cancelled
+}
+
+const struct wlr_pointer_grab_interface default_pointer_grab_impl = {
+	.enter = default_pointer_enter,
+	.clear_focus = default_pointer_clear_focus,
+	.motion = default_pointer_motion,
+	.button = default_pointer_button,
+	.axis = default_pointer_axis,
+	.frame = default_pointer_frame,
+	.cancel = default_pointer_cancel,
+};
+
+
+static void pointer_send_frame(struct wl_resource *resource) {
+	if (wl_resource_get_version(resource) >=
+			WL_POINTER_FRAME_SINCE_VERSION) {
+		wl_pointer_send_frame(resource);
+	}
+}
+
+static const struct wl_pointer_interface pointer_impl;
+
+struct wyo_seat_client *wyo_seat_client_from_pointer_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_pointer_interface,
+		&pointer_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void pointer_cursor_surface_handle_commit(struct wlr_surface *surface) {
+	pixman_region32_clear(&surface->input_region);
+	if (wlr_surface_has_buffer(surface)) {
+		wlr_surface_map(surface);
+	}
+}
+
+static const struct wlr_surface_role pointer_cursor_surface_role = {
+	.name = "wl_pointer-cursor",
+	.no_object = true,
+	.commit = pointer_cursor_surface_handle_commit,
+};
+
+static void pointer_set_cursor(struct wl_client *client,
+		struct wl_resource *pointer_resource, uint32_t serial,
+		struct wl_resource *surface_resource,
+		int32_t hotspot_x, int32_t hotspot_y) {
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_pointer_resource(pointer_resource);
+	if (seat_client == NULL) {
+		return;
+	}
+
+	struct wlr_surface *surface = NULL;
+	if (surface_resource != NULL) {
+		surface = wlr_surface_from_resource(surface_resource);
+		if (!wlr_surface_set_role(surface, &pointer_cursor_surface_role,
+				surface_resource, WL_POINTER_ERROR_ROLE)) {
+			return;
+		}
+
+		pointer_cursor_surface_handle_commit(surface);
+	}
+
+	struct wyo_seat_pointer_request_set_cursor_event event = {
+		.seat_client = seat_client,
+		.surface = surface,
+		.serial = serial,
+		.hotspot_x = hotspot_x,
+		.hotspot_y = hotspot_y,
+	};
+	wl_signal_emit_mutable(&seat_client->seat->events.request_set_cursor, &event);
+}
+
+static void pointer_release(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct wl_pointer_interface pointer_impl = {
+	.set_cursor = pointer_set_cursor,
+	.release = pointer_release,
+};
+
+static void pointer_handle_resource_destroy(struct wl_resource *resource) {
+	seat_client_destroy_pointer(resource);
+}
+
+
+bool wyo_seat_pointer_surface_has_focus(struct wyo_seat *wyo_seat,
+		struct wlr_surface *surface) {
+	return surface == wyo_seat->pointer_state.focused_surface;
+}
+
+static void seat_pointer_handle_surface_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_seat_pointer_state *state =
+		wl_container_of(listener, state, surface_destroy);
+	wl_list_remove(&state->surface_destroy.link);
+	wl_list_init(&state->surface_destroy.link);
+	wyo_seat_pointer_clear_focus(state->seat);
+}
+
+void seat_client_send_pointer_leave_raw(struct wyo_seat_client *seat_client,
+		struct wlr_surface *surface) {
+	uint32_t serial = wyo_seat_client_next_serial(seat_client);
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &seat_client->pointers) {
+		if (wyo_seat_client_from_pointer_resource(resource) == NULL) {
+			continue;
+		}
+
+		wl_pointer_send_leave(resource, serial, surface->resource);
+		pointer_send_frame(resource);
+	}
+}
+
+void wyo_seat_pointer_enter(struct wyo_seat *wyo_seat,
+		struct wlr_surface *surface, double sx, double sy) {
+	if (wyo_seat->pointer_state.focused_surface == surface) {
+		// this surface already got an enter notify
+		return;
+	}
+
+	struct wyo_seat_client *client = NULL;
+	if (surface) {
+		struct wl_client *wl_client = wl_resource_get_client(surface->resource);
+		client = wyo_seat_client_for_wl_client(wyo_seat, wl_client);
+	}
+
+	struct wyo_seat_client *focused_client =
+		wyo_seat->pointer_state.focused_client;
+	struct wlr_surface *focused_surface =
+		wyo_seat->pointer_state.focused_surface;
+
+	// leave the previously entered surface
+	if (focused_client != NULL && focused_surface != NULL) {
+		seat_client_send_pointer_leave_raw(focused_client, focused_surface);
+	}
+
+	// enter the current surface
+	if (client != NULL && surface != NULL) {
+		uint32_t serial = wyo_seat_client_next_serial(client);
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &client->pointers) {
+			if (wyo_seat_client_from_pointer_resource(resource) == NULL) {
+				continue;
+			}
+
+			wl_pointer_send_enter(resource, serial, surface->resource,
+				wl_fixed_from_double(sx), wl_fixed_from_double(sy));
+			pointer_send_frame(resource);
+		}
+	}
+
+	// reinitialize the focus destroy events
+	wl_list_remove(&wyo_seat->pointer_state.surface_destroy.link);
+	wl_list_init(&wyo_seat->pointer_state.surface_destroy.link);
+	if (surface != NULL) {
+		wl_signal_add(&surface->events.destroy,
+			&wyo_seat->pointer_state.surface_destroy);
+		wyo_seat->pointer_state.surface_destroy.notify =
+			seat_pointer_handle_surface_destroy;
+	}
+
+	wyo_seat->pointer_state.focused_client = client;
+	wyo_seat->pointer_state.focused_surface = surface;
+	if (surface != NULL) {
+		wyo_seat_pointer_warp(wyo_seat, sx, sy);
+	} else {
+		wyo_seat_pointer_warp(wyo_seat, NAN, NAN);
+	}
+
+	struct wyo_seat_pointer_focus_change_event event = {
+		.seat = wyo_seat,
+		.new_surface = surface,
+		.old_surface = focused_surface,
+		.sx = sx,
+		.sy = sy,
+	};
+	wl_signal_emit_mutable(&wyo_seat->pointer_state.events.focus_change, &event);
+}
+
+void wyo_seat_pointer_clear_focus(struct wyo_seat *wyo_seat) {
+	wyo_seat_pointer_enter(wyo_seat, NULL, 0, 0);
+}
+
+void wyo_seat_pointer_warp(struct wyo_seat *wyo_seat, double sx, double sy) {
+	wyo_seat->pointer_state.sx = sx;
+	wyo_seat->pointer_state.sy = sy;
+}
+
+void wyo_seat_pointer_send_motion(struct wyo_seat *wyo_seat, uint32_t time,
+		double sx, double sy) {
+	struct wyo_seat_client *client = wyo_seat->pointer_state.focused_client;
+	if (client == NULL) {
+		return;
+	}
+
+	// Ensure we don't send duplicate motion events. Instead of comparing with an
+	// epsilon, chop off some precision by converting to a `wl_fixed_t` first,
+	// since that is what a client receives.
+	wl_fixed_t sx_fixed = wl_fixed_from_double(sx);
+	wl_fixed_t sy_fixed = wl_fixed_from_double(sy);
+	if (wl_fixed_from_double(wyo_seat->pointer_state.sx) != sx_fixed ||
+			wl_fixed_from_double(wyo_seat->pointer_state.sy) != sy_fixed) {
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &client->pointers) {
+			if (wyo_seat_client_from_pointer_resource(resource) == NULL) {
+				continue;
+			}
+
+			wl_pointer_send_motion(resource, time, sx_fixed, sy_fixed);
+		}
+	}
+
+	wyo_seat_pointer_warp(wyo_seat, sx, sy);
+}
+
+uint32_t wyo_seat_pointer_send_button(struct wyo_seat *wyo_seat, uint32_t time,
+		uint32_t button, enum wl_pointer_button_state state) {
+	struct wyo_seat_client *client = wyo_seat->pointer_state.focused_client;
+	if (client == NULL) {
+		return 0;
+	}
+
+	uint32_t serial = wyo_seat_client_next_serial(client);
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &client->pointers) {
+		if (wyo_seat_client_from_pointer_resource(resource) == NULL) {
+			continue;
+		}
+
+		wl_pointer_send_button(resource, serial, time, button, state);
+	}
+	return serial;
+}
+
+static bool should_reset_value120_accumulators(int32_t current, int32_t last) {
+	if (last == 0) {
+		return true;
+	}
+
+	return (current < 0 && last > 0) || (current > 0 && last < 0);
+}
+
+static void update_value120_accumulators(struct wyo_seat_client *client,
+		enum wl_pointer_axis orientation,
+		double value, int32_t value_discrete,
+		double *low_res_value, int32_t *low_res_value_discrete) {
+	if (value_discrete == 0) {
+		// Continuous scrolling has no effect on accumulators
+		return;
+	}
+
+	int32_t *acc_discrete = &client->value120.acc_discrete[orientation];
+	int32_t *last_discrete = &client->value120.last_discrete[orientation];
+	double *acc_axis = &client->value120.acc_axis[orientation];
+
+	if (should_reset_value120_accumulators(value_discrete, *last_discrete)) {
+		*acc_discrete = 0;
+		*acc_axis = 0;
+	}
+	*acc_discrete += value_discrete;
+	*last_discrete = value_discrete;
+	*acc_axis += value;
+
+	// Compute low resolution event values for older clients and reset
+	// the accumulators if needed
+	*low_res_value_discrete = *acc_discrete / WLR_POINTER_AXIS_DISCRETE_STEP;
+	if (*low_res_value_discrete == 0) {
+		*low_res_value = 0;
+	} else {
+		*acc_discrete -= *low_res_value_discrete * WLR_POINTER_AXIS_DISCRETE_STEP;
+		*low_res_value = *acc_axis;
+		*acc_axis = 0;
+	}
+}
+
+void wyo_seat_pointer_send_axis(struct wyo_seat *wyo_seat, uint32_t time,
+		enum wl_pointer_axis orientation, double value,
+		int32_t value_discrete, enum wl_pointer_axis_source source,
+		enum wl_pointer_axis_relative_direction relative_direction) {
+	struct wyo_seat_client *client = wyo_seat->pointer_state.focused_client;
+	if (client == NULL) {
+		return;
+	}
+
+	bool send_source = false;
+	if (wyo_seat->pointer_state.sent_axis_source) {
+		assert(wyo_seat->pointer_state.cached_axis_source == source);
+	} else {
+		wyo_seat->pointer_state.sent_axis_source = true;
+		wyo_seat->pointer_state.cached_axis_source = source;
+		send_source = true;
+	}
+
+	double low_res_value = 0.0;
+	int32_t low_res_value_discrete = 0;
+	update_value120_accumulators(client, orientation, value, value_discrete,
+		&low_res_value, &low_res_value_discrete);
+
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &client->pointers) {
+		if (wyo_seat_client_from_pointer_resource(resource) == NULL) {
+			continue;
+		}
+
+		uint32_t version = wl_resource_get_version(resource);
+
+		if (version < WL_POINTER_AXIS_VALUE120_SINCE_VERSION &&
+				value_discrete != 0 && low_res_value_discrete == 0) {
+			// The client doesn't support high resolution discrete scrolling
+			// and we haven't accumulated enough wheel clicks for a single
+			// low resolution event. Don't send anything.
+			continue;
+		}
+
+		if (send_source && version >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION) {
+			wl_pointer_send_axis_source(resource, source);
+		}
+		if (value) {
+			if (version >= WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION) {
+				wl_pointer_send_axis_relative_direction(resource,
+					orientation, relative_direction);
+			}
+			if (value_discrete) {
+				if (version >= WL_POINTER_AXIS_VALUE120_SINCE_VERSION) {
+					// High resolution discrete scrolling
+					wl_pointer_send_axis_value120(resource, orientation,
+						value_discrete);
+					wl_pointer_send_axis(resource, time, orientation,
+						wl_fixed_from_double(value));
+				} else {
+					// Low resolution discrete scrolling
+					if (version >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION) {
+						wl_pointer_send_axis_discrete(resource, orientation,
+							low_res_value_discrete);
+					}
+					wl_pointer_send_axis(resource, time, orientation,
+						wl_fixed_from_double(low_res_value));
+				}
+			} else {
+				// Continuous scrolling
+				wl_pointer_send_axis(resource, time, orientation,
+					wl_fixed_from_double(value));
+			}
+		} else if (version >= WL_POINTER_AXIS_STOP_SINCE_VERSION) {
+			wl_pointer_send_axis_stop(resource, time, orientation);
+		}
+	}
+}
+
+void wyo_seat_pointer_send_frame(struct wyo_seat *wyo_seat) {
+	struct wyo_seat_client *client = wyo_seat->pointer_state.focused_client;
+	if (client == NULL) {
+		return;
+	}
+
+	wyo_seat->pointer_state.sent_axis_source = false;
+
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &client->pointers) {
+		if (wyo_seat_client_from_pointer_resource(resource) == NULL) {
+			continue;
+		}
+
+		pointer_send_frame(resource);
+	}
+}
+
+void wyo_seat_pointer_start_grab(struct wyo_seat *wyo_seat,
+		struct wyo_seat_pointer_grab *grab) {
+	assert(wyo_seat);
+	grab->seat = wyo_seat;
+	wyo_seat->pointer_state.grab = grab;
+
+	wl_signal_emit_mutable(&wyo_seat->events.pointer_grab_begin, grab);
+}
+
+void wyo_seat_pointer_end_grab(struct wyo_seat *wyo_seat) {
+	struct wyo_seat_pointer_grab *grab = wyo_seat->pointer_state.grab;
+	if (grab != wyo_seat->pointer_state.default_grab) {
+		wyo_seat->pointer_state.grab = wyo_seat->pointer_state.default_grab;
+		wl_signal_emit_mutable(&wyo_seat->events.pointer_grab_end, grab);
+		if (grab->interface->cancel) {
+			grab->interface->cancel(grab);
+		}
+	}
+}
+
+// Switching focus means the new surface doesn't know about the currently
+// pressed buttons. This function allows to reset them.
+static void reset_buttons(struct wyo_seat *wyo_seat) {
+	wyo_seat->pointer_state.button_count = 0;
+}
+
+void wyo_seat_pointer_notify_enter(struct wyo_seat *wyo_seat,
+		struct wlr_surface *surface, double sx, double sy) {
+	// NULL surfaces are prohibited in the grab-compatible API. Use
+	// wyo_seat_pointer_notify_clear_focus() instead.
+	assert(surface);
+	struct wyo_seat_pointer_grab *grab = wyo_seat->pointer_state.grab;
+	struct wlr_surface *focused_surface = wyo_seat->pointer_state.focused_surface;
+
+	grab->interface->enter(grab, surface, sx, sy);
+
+	if (focused_surface != wyo_seat->pointer_state.focused_surface) {
+		reset_buttons(wyo_seat);
+	}
+}
+
+void wyo_seat_pointer_notify_clear_focus(struct wyo_seat *wyo_seat) {
+	struct wyo_seat_pointer_grab *grab = wyo_seat->pointer_state.grab;
+	struct wlr_surface *focused_surface = wyo_seat->pointer_state.focused_surface;
+
+	grab->interface->clear_focus(grab);
+
+	if (focused_surface != wyo_seat->pointer_state.focused_surface) {
+		reset_buttons(wyo_seat);
+	}
+}
+
+void wyo_seat_pointer_notify_motion(struct wyo_seat *wyo_seat, uint32_t time,
+		double sx, double sy) {
+	struct wyo_seat_pointer_grab *grab = wyo_seat->pointer_state.grab;
+	grab->interface->motion(grab, time, sx, sy);
+}
+
+uint32_t wyo_seat_pointer_notify_button(struct wyo_seat *wyo_seat,
+		uint32_t time, uint32_t button, enum wl_pointer_button_state state) {
+	struct wyo_seat_pointer_state* pointer_state = &wyo_seat->pointer_state;
+
+	if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		if (pointer_state->button_count == 0) {
+			pointer_state->grab_button = button;
+			pointer_state->grab_time = time;
+		}
+		for (size_t i = 0; i < pointer_state->button_count; i++) {
+			struct wyo_seat_pointer_button *pointer_button = &pointer_state->buttons[i];
+			if (pointer_button->button == button) {
+				++pointer_button->n_pressed;
+				return 0;
+			}
+		}
+		if (pointer_state->button_count == WLR_POINTER_BUTTONS_CAP) {
+			return 0;
+		}
+		pointer_state->buttons[pointer_state->button_count++] = (struct wyo_seat_pointer_button){
+			.button = button,
+			.n_pressed = 1,
+		};
+	} else {
+		bool found = false;
+		for (size_t i = 0; i < pointer_state->button_count; i++) {
+			struct wyo_seat_pointer_button *pointer_button = &pointer_state->buttons[i];
+			if (pointer_button->button == button) {
+				if (--pointer_button->n_pressed > 0) {
+					return 0;
+				}
+				*pointer_button = pointer_state->buttons[--pointer_state->button_count];
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			return 0;
+		}
+	}
+
+	struct wyo_seat_pointer_grab *grab = pointer_state->grab;
+	uint32_t serial = grab->interface->button(grab, time, button, state);
+
+	if (serial && pointer_state->button_count == 1 &&
+			state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		pointer_state->grab_serial = serial;
+	}
+
+	return serial;
+}
+
+void wyo_seat_pointer_notify_axis(struct wyo_seat *wyo_seat, uint32_t time,
+		enum wl_pointer_axis orientation, double value,
+		int32_t value_discrete, enum wl_pointer_axis_source source,
+		enum wl_pointer_axis_relative_direction relative_direction) {
+	struct wyo_seat_pointer_grab *grab = wyo_seat->pointer_state.grab;
+	grab->interface->axis(grab, time, orientation, value, value_discrete,
+		source, relative_direction);
+}
+
+void wyo_seat_pointer_notify_frame(struct wyo_seat *wyo_seat) {
+	struct wyo_seat_pointer_grab *grab = wyo_seat->pointer_state.grab;
+	if (grab->interface->frame) {
+		grab->interface->frame(grab);
+	}
+}
+
+bool wyo_seat_pointer_has_grab(struct wyo_seat *seat) {
+	return seat->pointer_state.grab->interface != &default_pointer_grab_impl;
+}
+
+void seat_client_create_pointer(struct wyo_seat_client *seat_client,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(seat_client->client,
+		&wl_pointer_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(seat_client->client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &pointer_impl, seat_client,
+		&pointer_handle_resource_destroy);
+	wl_list_insert(&seat_client->pointers, wl_resource_get_link(resource));
+
+	if ((seat_client->seat->capabilities & WL_SEAT_CAPABILITY_POINTER) == 0) {
+		wl_resource_set_user_data(resource, NULL);
+		return;
+	}
+
+	struct wyo_seat_client *focused_client =
+		seat_client->seat->pointer_state.focused_client;
+	struct wlr_surface *focused_surface =
+		seat_client->seat->pointer_state.focused_surface;
+
+	// Send an enter event if there is a focused client/surface stored
+	if (focused_client == seat_client && focused_surface != NULL) {
+		double sx = seat_client->seat->pointer_state.sx;
+		double sy = seat_client->seat->pointer_state.sy;
+
+		uint32_t serial = wyo_seat_client_next_serial(focused_client);
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &focused_client->pointers) {
+			if (wl_resource_get_id(resource) == id) {
+				if (wyo_seat_client_from_pointer_resource(resource) == NULL) {
+					continue;
+				}
+
+				wl_pointer_send_enter(resource, serial, focused_surface->resource,
+					wl_fixed_from_double(sx), wl_fixed_from_double(sy));
+				pointer_send_frame(resource);
+			}
+		}
+	}
+}
+
+void seat_client_create_inert_pointer(struct wl_client *client,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource =
+		wl_resource_create(client, &wl_pointer_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &pointer_impl, NULL, NULL);
+}
+
+void seat_client_destroy_pointer(struct wl_resource *resource) {
+	wl_list_remove(wl_resource_get_link(resource));
+	wl_list_init(wl_resource_get_link(resource));
+	wl_resource_set_user_data(resource, NULL);
+}
+
+bool wyo_seat_validate_pointer_grab_serial(struct wyo_seat *seat,
+		struct wlr_surface *origin, uint32_t serial) {
+	if (seat->pointer_state.button_count != 1 ||
+			seat->pointer_state.grab_serial != serial) {
+		fprintf(stderr, "Pointer grab serial validation failed: "
+			"button_count=%zu grab_serial=%"PRIu32" (got %"PRIu32")",
+			seat->pointer_state.button_count,
+			seat->pointer_state.grab_serial, serial);
+		return false;
+	}
+
+	if (origin != NULL && seat->pointer_state.focused_surface != origin) {
+		fprintf(stderr, "Pointer grab serial validation failed: "
+			"invalid origin surface");
+		return false;
+	}
+
+	return true;
+}
+
+static uint32_t default_touch_down(struct wyo_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	return wyo_seat_touch_send_down(grab->seat, point->surface, time,
+			point->touch_id, point->sx, point->sy);
+}
+
+static uint32_t default_touch_up(struct wyo_seat_touch_grab *grab, uint32_t time,
+		struct wlr_touch_point *point) {
+	return wyo_seat_touch_send_up(grab->seat, time, point->touch_id);
+}
+
+static void default_touch_motion(struct wyo_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	if (!point->focus_surface || point->focus_surface == point->surface) {
+		wyo_seat_touch_send_motion(grab->seat, time, point->touch_id, point->sx,
+			point->sy);
+	}
+}
+
+static void default_touch_enter(struct wyo_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	// not handled by default
+}
+
+static void default_touch_frame(struct wyo_seat_touch_grab *grab) {
+	wyo_seat_touch_send_frame(grab->seat);
+}
+
+static void default_touch_cancel(struct wyo_seat_touch_grab *grab) {
+	// cannot be cancelled
+}
+
+static void default_touch_wl_cancel(struct wyo_seat_touch_grab *grab,
+		struct wyo_seat_client *seat_client) {
+	wyo_seat_touch_send_cancel(grab->seat, seat_client);
+}
+
+static void default_touch_clear_focus(struct wyo_seat_touch_grab *grab, uint32_t time_msec,
+		struct wlr_touch_point *point) {
+	wyo_seat_touch_point_clear_focus(grab->seat, time_msec, point->touch_id);
+}
+
+
+const struct wlr_touch_grab_interface default_touch_grab_impl = {
+	.down = default_touch_down,
+	.up = default_touch_up,
+	.motion = default_touch_motion,
+	.enter = default_touch_enter,
+	.frame = default_touch_frame,
+	.cancel = default_touch_cancel,
+	.wl_cancel = default_touch_wl_cancel,
+	.clear_focus = default_touch_clear_focus,
+};
+
+
+static void touch_release(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct wl_touch_interface touch_impl = {
+	.release = touch_release,
+};
+
+static void touch_handle_resource_destroy(struct wl_resource *resource) {
+	seat_client_destroy_touch(resource);
+}
+
+static struct wyo_seat_client *seat_client_from_touch_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_touch_interface,
+		&touch_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+
+void wyo_seat_touch_start_grab(struct wyo_seat *wyo_seat,
+		struct wyo_seat_touch_grab *grab) {
+	grab->seat = wyo_seat;
+	wyo_seat->touch_state.grab = grab;
+
+	wl_signal_emit_mutable(&wyo_seat->events.touch_grab_begin, grab);
+}
+
+void wyo_seat_touch_end_grab(struct wyo_seat *wyo_seat) {
+	struct wyo_seat_touch_grab *grab = wyo_seat->touch_state.grab;
+
+	if (grab != wyo_seat->touch_state.default_grab) {
+		wyo_seat->touch_state.grab = wyo_seat->touch_state.default_grab;
+		wl_signal_emit_mutable(&wyo_seat->events.touch_grab_end, grab);
+		if (grab->interface->cancel) {
+			grab->interface->cancel(grab);
+		}
+	}
+}
+
+static void touch_point_clear_focus(struct wlr_touch_point *point) {
+	if (point->focus_surface) {
+		wl_list_remove(&point->focus_surface_destroy.link);
+		point->focus_client = NULL;
+		point->focus_surface = NULL;
+	}
+}
+
+static void touch_point_destroy(struct wlr_touch_point *point) {
+	wl_signal_emit_mutable(&point->events.destroy, point);
+
+	assert(wl_list_empty(&point->events.destroy.listener_list));
+
+	touch_point_clear_focus(point);
+	wl_list_remove(&point->surface_destroy.link);
+	wl_list_remove(&point->client_destroy.link);
+	wl_list_remove(&point->link);
+	free(point);
+}
+
+static void touch_point_handle_surface_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_touch_point *point =
+		wl_container_of(listener, point, surface_destroy);
+	// Touch point itself is destroyed on up event
+	point->surface = NULL;
+	wl_list_remove(&point->surface_destroy.link);
+	wl_list_init(&point->surface_destroy.link);
+}
+
+static void touch_point_handle_client_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_touch_point *point =
+		wl_container_of(listener, point, client_destroy);
+	touch_point_destroy(point);
+}
+
+static struct wlr_touch_point *touch_point_create(
+		struct wyo_seat *seat, int32_t touch_id,
+		struct wlr_surface *surface, double sx, double sy) {
+	struct wl_client *wl_client = wl_resource_get_client(surface->resource);
+	struct wyo_seat_client *client =
+		wyo_seat_client_for_wl_client(seat, wl_client);
+
+	if (client == NULL || wl_list_empty(&client->touches)) {
+		// touch points are not valid without a connected client with touch
+		return NULL;
+	}
+
+	struct wlr_touch_point *point = calloc(1, sizeof(*point));
+	if (!point) {
+		return NULL;
+	}
+
+	point->touch_id = touch_id;
+	point->surface = surface;
+	point->client = client;
+
+	point->sx = sx;
+	point->sy = sy;
+
+	wl_signal_init(&point->events.destroy);
+
+	wl_signal_add(&surface->events.destroy, &point->surface_destroy);
+	point->surface_destroy.notify = touch_point_handle_surface_destroy;
+	wl_signal_add(&client->events.destroy, &point->client_destroy);
+	point->client_destroy.notify = touch_point_handle_client_destroy;
+	wl_list_insert(&seat->touch_state.touch_points, &point->link);
+
+	return point;
+}
+
+struct wlr_touch_point *wyo_seat_touch_get_point(
+		struct wyo_seat *seat, int32_t touch_id) {
+	struct wlr_touch_point *point = NULL;
+	wl_list_for_each(point, &seat->touch_state.touch_points, link) {
+		if (point->touch_id == touch_id) {
+			return point;
+		}
+	}
+
+	return NULL;
+}
+
+uint32_t wyo_seat_touch_notify_down(struct wyo_seat *seat,
+		struct wlr_surface *surface, uint32_t time, int32_t touch_id, double sx,
+		double sy) {
+	struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
+	struct wlr_touch_point *point =
+		touch_point_create(seat, touch_id, surface, sx, sy);
+	if (!point) {
+		fprintf(stderr, "could not create touch point");
+		return 0;
+	}
+
+	uint32_t serial = grab->interface->down(grab, time, point);
+
+	if (!serial) {
+		touch_point_destroy(point);
+		return 0;
+	}
+
+	if (serial && wyo_seat_touch_num_points(seat) == 1) {
+		seat->touch_state.grab_serial = serial;
+		seat->touch_state.grab_id = touch_id;
+	}
+
+	return serial;
+}
+
+uint32_t wyo_seat_touch_notify_up(struct wyo_seat *seat, uint32_t time,
+		int32_t touch_id) {
+	struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
+	struct wlr_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
+	if (!point) {
+		return 0;
+	}
+
+	uint32_t serial = grab->interface->up(grab, time, point);
+
+	touch_point_destroy(point);
+	return serial;
+}
+
+void wyo_seat_touch_notify_motion(struct wyo_seat *seat, uint32_t time,
+		int32_t touch_id, double sx, double sy) {
+	struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
+	struct wlr_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
+	if (!point) {
+		return;
+	}
+
+	point->sx = sx;
+	point->sy = sy;
+
+	grab->interface->motion(grab, time, point);
+}
+
+void wyo_seat_touch_notify_frame(struct wyo_seat *seat) {
+	struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
+	if (grab->interface->frame) {
+		grab->interface->frame(grab);
+	}
+}
+
+void wyo_seat_touch_notify_cancel(struct wyo_seat *seat,
+		struct wyo_seat_client *seat_client) {
+	struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
+	if (grab->interface->wl_cancel) {
+		grab->interface->wl_cancel(grab, seat_client);
+	}
+
+	struct wlr_touch_point *point, *tmp;
+	wl_list_for_each_safe(point, tmp, &seat->touch_state.touch_points, link) {
+		if (point->client == seat_client) {
+			touch_point_destroy(point);
+		}
+	}
+}
+
+void wyo_seat_touch_notify_clear_focus(struct wyo_seat *seat,
+		uint32_t time, int32_t touch_id) {
+	struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
+	struct wlr_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
+	if (!point) {
+		return;
+	}
+
+	if (grab->interface->clear_focus) {
+		grab->interface->clear_focus(grab, time, point);
+	}
+}
+
+static void handle_point_focus_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_touch_point *point =
+		wl_container_of(listener, point, focus_surface_destroy);
+	touch_point_clear_focus(point);
+}
+
+static void touch_point_set_focus(struct wlr_touch_point *point,
+		struct wlr_surface *surface, double sx, double sy) {
+	if (point->focus_surface == surface) {
+		return;
+	}
+
+	touch_point_clear_focus(point);
+
+	if (surface && surface->resource) {
+		struct wyo_seat_client *client =
+			wyo_seat_client_for_wl_client(point->client->seat,
+				wl_resource_get_client(surface->resource));
+
+		if (client && !wl_list_empty(&client->touches)) {
+			wl_signal_add(&surface->events.destroy, &point->focus_surface_destroy);
+			point->focus_surface_destroy.notify = handle_point_focus_destroy;
+			point->focus_surface = surface;
+			point->focus_client = client;
+			point->sx = sx;
+			point->sy = sy;
+		}
+	}
+}
+
+void wyo_seat_touch_point_focus(struct wyo_seat *seat,
+		struct wlr_surface *surface, uint32_t time, int32_t touch_id, double sx,
+		double sy) {
+	assert(surface);
+	struct wlr_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
+	if (!point) {
+		fprintf(stderr, "got touch point focus for unknown touch point");
+		return;
+	}
+	struct wlr_surface *focus = point->focus_surface;
+	touch_point_set_focus(point, surface, sx, sy);
+
+	if (focus != point->focus_surface) {
+		struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
+		grab->interface->enter(grab, time, point);
+	}
+}
+
+void wyo_seat_touch_point_clear_focus(struct wyo_seat *seat, uint32_t time,
+		int32_t touch_id) {
+	struct wlr_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
+	if (!point) {
+		fprintf(stderr, "got touch point focus for unknown touch point");
+		return;
+	}
+
+	touch_point_clear_focus(point);
+}
+
+uint32_t wyo_seat_touch_send_down(struct wyo_seat *seat,
+		struct wlr_surface *surface, uint32_t time, int32_t touch_id, double sx,
+		double sy) {
+	struct wlr_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
+	if (!point) {
+		fprintf(stderr, "got touch down for unknown touch point");
+		return 0;
+	}
+
+	uint32_t serial = wyo_seat_client_next_serial(point->client);
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &point->client->touches) {
+		if (seat_client_from_touch_resource(resource) == NULL) {
+			continue;
+		}
+		wl_touch_send_down(resource, serial, time, surface->resource,
+			touch_id, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
+	}
+
+	point->client->needs_touch_frame = true;
+
+	return serial;
+}
+
+uint32_t wyo_seat_touch_send_up(struct wyo_seat *seat, uint32_t time, int32_t touch_id) {
+	struct wlr_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
+	if (!point) {
+		fprintf(stderr, "got touch up for unknown touch point");
+		return 0;
+	}
+
+	uint32_t serial = wyo_seat_client_next_serial(point->client);
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &point->client->touches) {
+		if (seat_client_from_touch_resource(resource) == NULL) {
+			continue;
+		}
+		wl_touch_send_up(resource, serial, time, touch_id);
+	}
+
+	point->client->needs_touch_frame = true;
+	return serial;
+}
+
+void wyo_seat_touch_send_motion(struct wyo_seat *seat, uint32_t time, int32_t touch_id,
+		double sx, double sy) {
+	struct wlr_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
+	if (!point) {
+		fprintf(stderr, "got touch motion for unknown touch point");
+		return;
+	}
+
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &point->client->touches) {
+		if (seat_client_from_touch_resource(resource) == NULL) {
+			continue;
+		}
+		wl_touch_send_motion(resource, time, touch_id, wl_fixed_from_double(sx),
+			wl_fixed_from_double(sy));
+	}
+
+	point->client->needs_touch_frame = true;
+}
+
+void wyo_seat_touch_send_frame(struct wyo_seat *seat) {
+	struct wyo_seat_client *seat_client;
+	wl_list_for_each(seat_client, &seat->clients, link) {
+		if (!seat_client->needs_touch_frame) {
+			continue;
+		}
+
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &seat_client->touches) {
+			wl_touch_send_frame(resource);
+		}
+		seat_client->needs_touch_frame = false;
+	}
+}
+
+void wyo_seat_touch_send_cancel(struct wyo_seat *seat,
+		struct wyo_seat_client *seat_client) {
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &seat_client->touches) {
+		if (seat_client_from_touch_resource(resource) == NULL) {
+			continue;
+		}
+		wl_touch_send_cancel(resource);
+	}
+}
+
+int wyo_seat_touch_num_points(struct wyo_seat *seat) {
+	return wl_list_length(&seat->touch_state.touch_points);
+}
+
+bool wyo_seat_touch_has_grab(struct wyo_seat *seat) {
+	return seat->touch_state.grab->interface != &default_touch_grab_impl;
+}
+
+
+void seat_client_create_touch(struct wyo_seat_client *seat_client,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(seat_client->client,
+		&wl_touch_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(seat_client->client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &touch_impl, seat_client,
+		&touch_handle_resource_destroy);
+	wl_list_insert(&seat_client->touches, wl_resource_get_link(resource));
+
+	if ((seat_client->seat->capabilities & WL_SEAT_CAPABILITY_TOUCH) == 0) {
+		wl_resource_set_user_data(resource, NULL);
+	}
+}
+
+void seat_client_create_inert_touch(struct wl_client *client, uint32_t version,
+		uint32_t id) {
+	struct wl_resource *resource =
+		wl_resource_create(client, &wl_touch_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &touch_impl, NULL, NULL);
+}
+
+void seat_client_destroy_touch(struct wl_resource *resource) {
+	wl_list_remove(wl_resource_get_link(resource));
+	wl_list_init(wl_resource_get_link(resource));
+	wl_resource_set_user_data(resource, NULL);
+}
+
+bool wyo_seat_validate_touch_grab_serial(struct wyo_seat *seat,
+		struct wlr_surface *origin, uint32_t serial,
+		struct wlr_touch_point **point_ptr) {
+	if (wyo_seat_touch_num_points(seat) != 1 ||
+			seat->touch_state.grab_serial != serial) {
+		fprintf(stderr, "Touch grab serial validation failed: "
+			"num_points=%d grab_serial=%"PRIu32" (got %"PRIu32")",
+			wyo_seat_touch_num_points(seat),
+			seat->touch_state.grab_serial, serial);
+		return false;
+	}
+
+	struct wlr_touch_point *point;
+	wl_list_for_each(point, &seat->touch_state.touch_points, link) {
+		if (origin == NULL || point->surface == origin) {
+			if (point_ptr != NULL) {
+				*point_ptr = point;
+			}
+			return true;
+		}
+	}
+
+	fprintf(stderr, "Touch grab serial validation failed: "
+		"invalid origin surface");
+	return false;
+}
+
+bool wlr_surface_accepts_touch(struct wlr_surface *surface, struct wyo_seat *wyo_seat) {
+	struct wl_client *client = wl_resource_get_client(surface->resource);
+	struct wyo_seat_client *seat_client = wyo_seat_client_for_wl_client(wyo_seat, client);
+	if (!seat_client) {
+		return false;
+	}
+	return !wl_list_empty(&seat_client->touches);
+}
+
+#pragma GCC diagnostic pop
