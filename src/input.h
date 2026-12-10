@@ -1403,4 +1403,90 @@ void wyo_seat_request_set_primary_selection(struct wyo_seat *seat,
 void wyo_seat_set_primary_selection(struct wyo_seat *seat,
 	struct wyo_primary_selection_source *source, uint32_t serial);
 
+
+struct wyo_surface;
+
+enum wyo_text_input_v3_features {
+	WYO_TEXT_INPUT_V3_FEATURE_SURROUNDING_TEXT = 1 << 0,
+	WYO_TEXT_INPUT_V3_FEATURE_CONTENT_TYPE = 1 << 1,
+	WYO_TEXT_INPUT_V3_FEATURE_CURSOR_RECTANGLE = 1 << 2,
+};
+
+struct wyo_text_input_v3_state {
+	struct {
+		char *text; // NULL is allowed and equivalent to empty string
+		uint32_t cursor;
+		uint32_t anchor;
+	} surrounding;
+
+	uint32_t text_change_cause;
+
+	struct {
+		uint32_t hint;
+		uint32_t purpose;
+	} content_type;
+
+	struct wlr_box cursor_rectangle;
+
+	// Tracks which features were used in the current commit.
+	// Useful in the enabling commit, where usage means support.
+	uint32_t features; // bitfield of enum wyo_text_input_v3_features
+};
+
+struct wyo_text_input_v3 {
+	struct wyo_seat *seat; // becomes null when seat destroyed
+	struct wl_resource *resource;
+	struct wyo_surface *focused_surface;
+	struct wyo_text_input_v3_state pending;
+	struct wyo_text_input_v3_state current;
+	uint32_t current_serial; // next in line to send
+	bool pending_enabled;
+	bool current_enabled;
+	// supported in the current text input, more granular than surface
+	uint32_t active_features; // bitfield of enum wyo_text_input_v3_features
+
+	struct wl_list link;
+
+	struct {
+		struct wl_signal enable;
+		struct wl_signal commit;
+		struct wl_signal disable;
+		struct wl_signal destroy;
+	} events;
+
+
+		struct wl_listener surface_destroy;
+		struct wl_listener seat_destroy;
+	};
+
+struct wyo_text_input_manager_v3 {
+	struct wl_global *global;
+	struct wl_list text_inputs; // wyo_text_input_v3.link
+
+	struct {
+		struct wl_signal new_text_input; // struct wyo_text_input_v3
+		struct wl_signal destroy;
+	} events;
+
+
+		struct wl_listener display_destroy;
+	};
+
+struct wyo_text_input_manager_v3 *wyo_text_input_manager_v3_create(
+	struct wl_display *wl_display);
+
+// Sends enter to the surface and saves it
+void wyo_text_input_v3_send_enter(struct wyo_text_input_v3 *text_input,
+	struct wyo_surface *wyo_surface);
+// Sends leave to the currently focused surface and clears it
+void wyo_text_input_v3_send_leave(struct wyo_text_input_v3 *text_input);
+void wyo_text_input_v3_send_preedit_string(struct wyo_text_input_v3 *text_input,
+	const char *text, int32_t cursor_begin, int32_t cursor_end);
+void wyo_text_input_v3_send_commit_string(struct wyo_text_input_v3 *text_input,
+	const char *text);
+void wyo_text_input_v3_send_delete_surrounding_text(
+	struct wyo_text_input_v3 *text_input, uint32_t before_length,
+	uint32_t after_length);
+void wyo_text_input_v3_send_done(struct wyo_text_input_v3 *text_input);
+
 #endif

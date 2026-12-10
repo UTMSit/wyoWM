@@ -74,3 +74,9 @@ wlr_seat.h/wlr_compositor.h.
 - primary-selection-v1 (and the generic primary selection source)
   merged into input.c/input.h under wyo_ names, now that the seat is
   in-tree.
+
+## Update 6
+
+- text-input-v3 merged into input.c/input.h under wyo_ names.
+- Still WIP: input-method-v2, the final type rename pass, the
+  input.h/server.h include layering fix, and the green build.
