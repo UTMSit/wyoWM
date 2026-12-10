@@ -7036,3 +7036,1416 @@ bool wlr_surface_accepts_touch(struct wlr_surface *surface, struct wyo_seat *wyo
 }
 
 #pragma GCC diagnostic pop
+
+/* Data device, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+#define DATA_DEVICE_MANAGER_VERSION 3
+
+static const struct wl_data_device_interface data_device_impl;
+
+struct wyo_seat_client *seat_client_from_data_device_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_data_device_interface,
+		&data_device_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void data_device_set_selection(struct wl_client *client,
+		struct wl_resource *device_resource,
+		struct wl_resource *source_resource, uint32_t serial) {
+	struct wyo_seat_client *seat_client =
+		seat_client_from_data_device_resource(device_resource);
+	if (seat_client == NULL) {
+		return;
+	}
+
+	struct wlr_client_data_source *source = NULL;
+	if (source_resource != NULL) {
+		source = client_data_source_from_resource(source_resource);
+	}
+
+	if (source != NULL) {
+		source->finalized = true;
+	}
+
+	struct wyo_data_source *wlr_source =
+		source != NULL ? &source->source : NULL;
+	wyo_seat_request_set_selection(seat_client->seat, seat_client, wlr_source, serial);
+}
+
+static void data_device_start_drag(struct wl_client *client,
+		struct wl_resource *device_resource,
+		struct wl_resource *source_resource,
+		struct wl_resource *origin_resource, struct wl_resource *icon_resource,
+		uint32_t serial) {
+	struct wyo_seat_client *seat_client =
+		seat_client_from_data_device_resource(device_resource);
+	if (seat_client == NULL) {
+		return;
+	}
+
+	struct wyo_surface *origin = wyo_surface_from_resource(origin_resource);
+
+	struct wlr_client_data_source *source = NULL;
+	if (source_resource != NULL) {
+		source = client_data_source_from_resource(source_resource);
+	}
+
+	struct wyo_surface *icon = NULL;
+	if (icon_resource) {
+		icon = wyo_surface_from_resource(icon_resource);
+		if (!wyo_surface_set_role(icon, &drag_icon_surface_role,
+				icon_resource, WL_DATA_DEVICE_ERROR_ROLE)) {
+			return;
+		}
+	}
+
+	struct wyo_data_source *wlr_source =
+		source != NULL ? &source->source : NULL;
+	struct wyo_drag *drag = wyo_drag_create(seat_client, wlr_source, icon);
+	if (drag == NULL) {
+		wl_resource_post_no_memory(device_resource);
+		return;
+	}
+
+	if (source != NULL) {
+		source->finalized = true;
+	}
+
+	wyo_seat_request_start_drag(seat_client->seat, drag, origin, serial);
+}
+
+static void data_device_release(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct wl_data_device_interface data_device_impl = {
+	.start_drag = data_device_start_drag,
+	.set_selection = data_device_set_selection,
+	.release = data_device_release,
+};
+
+static void data_device_handle_resource_destroy(struct wl_resource *resource) {
+	wl_list_remove(wl_resource_get_link(resource));
+	wl_list_init(wl_resource_get_link(resource));
+}
+
+static void device_resource_send_selection(struct wl_resource *device_resource) {
+	struct wyo_seat_client *seat_client =
+		seat_client_from_data_device_resource(device_resource);
+	assert(seat_client != NULL);
+
+	struct wyo_data_source *source = seat_client->seat->selection_source;
+	if (source != NULL) {
+		struct wyo_data_offer *offer = data_offer_create(device_resource,
+			source, WLR_DATA_OFFER_SELECTION);
+		if (offer == NULL) {
+			wl_client_post_no_memory(seat_client->client);
+			return;
+		}
+
+		wl_data_device_send_selection(device_resource, offer->resource);
+	} else {
+		wl_data_device_send_selection(device_resource, NULL);
+	}
+}
+
+void seat_client_send_selection(struct wyo_seat_client *seat_client) {
+	struct wyo_data_source *source = seat_client->seat->selection_source;
+	if (source != NULL) {
+		source->accepted = false;
+	}
+
+	// Make all current offers inert
+	struct wyo_data_offer *offer, *tmp;
+	wl_list_for_each_safe(offer, tmp,
+			&seat_client->seat->selection_offers, link) {
+		data_offer_destroy(offer);
+	}
+
+	struct wl_resource *device_resource;
+	wl_resource_for_each(device_resource, &seat_client->data_devices) {
+		device_resource_send_selection(device_resource);
+	}
+}
+
+void wyo_seat_request_set_selection(struct wyo_seat *seat,
+		struct wyo_seat_client *client,
+		struct wyo_data_source *source, uint32_t serial) {
+	if (client && !wyo_seat_client_validate_event_serial(client, serial)) {
+		fprintf(stderr, "Rejecting set_selection request, "
+			"serial %"PRIu32" was never given to client", serial);
+		return;
+	}
+
+	if (seat->selection_source &&
+			serial - seat->selection_serial > UINT32_MAX / 2) {
+		fprintf(stderr, "Rejecting set_selection request, serial indicates superseded "
+			"(%"PRIu32" < %"PRIu32")", serial, seat->selection_serial);
+		return;
+	}
+
+	struct wyo_seat_request_set_selection_event event = {
+		.source = source,
+		.serial = serial,
+	};
+	wl_signal_emit_mutable(&seat->events.request_set_selection, &event);
+}
+
+static void seat_handle_selection_source_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wyo_seat *seat =
+		wl_container_of(listener, seat, selection_source_destroy);
+
+	wl_list_remove(&seat->selection_source_destroy.link);
+	seat->selection_source = NULL;
+
+	struct wyo_seat_client *focused_client =
+		seat->keyboard_state.focused_client;
+	if (focused_client != NULL) {
+		seat_client_send_selection(focused_client);
+	}
+
+	wl_signal_emit_mutable(&seat->events.set_selection, seat);
+}
+
+void wyo_seat_set_selection(struct wyo_seat *seat,
+		struct wyo_data_source *source, uint32_t serial) {
+	if (seat->selection_source == source) {
+		seat->selection_serial = serial;
+		return;
+	}
+
+	if (seat->selection_source) {
+		wl_list_remove(&seat->selection_source_destroy.link);
+		wyo_data_source_destroy(seat->selection_source);
+		seat->selection_source = NULL;
+	}
+
+	seat->selection_source = source;
+	seat->selection_serial = serial;
+
+	if (source) {
+		seat->selection_source_destroy.notify =
+			seat_handle_selection_source_destroy;
+		wl_signal_add(&source->events.destroy,
+			&seat->selection_source_destroy);
+	}
+
+	struct wyo_seat_client *focused_client =
+		seat->keyboard_state.focused_client;
+	if (focused_client) {
+		seat_client_send_selection(focused_client);
+	}
+
+	wl_signal_emit_mutable(&seat->events.set_selection, seat);
+}
+
+
+static const struct wl_data_device_manager_interface data_device_manager_impl;
+
+static struct wyo_data_device_manager *data_device_manager_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_data_device_manager_interface,
+		&data_device_manager_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void data_device_manager_get_data_device(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id,
+		struct wl_resource *seat_resource) {
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+
+	uint32_t version = wl_resource_get_version(manager_resource);
+	struct wl_resource *resource = wl_resource_create(client,
+		&wl_data_device_interface, version, id);
+	if (resource == NULL) {
+		wl_resource_post_no_memory(manager_resource);
+		return;
+	}
+	wl_resource_set_implementation(resource, &data_device_impl, seat_client,
+		data_device_handle_resource_destroy);
+	if (seat_client == NULL) {
+		wl_list_init(wl_resource_get_link(resource));
+		return;
+	}
+	wl_list_insert(&seat_client->data_devices, wl_resource_get_link(resource));
+
+	struct wyo_seat_client *focused_client =
+		seat_client->seat->keyboard_state.focused_client;
+	if (focused_client == seat_client) {
+		device_resource_send_selection(resource);
+	}
+}
+
+static void data_device_manager_create_data_source(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id) {
+	struct wyo_data_device_manager *manager =
+		data_device_manager_from_resource(manager_resource);
+
+	client_data_source_create(client, wl_resource_get_version(manager_resource),
+		id, &manager->data_sources);
+}
+
+static const struct wl_data_device_manager_interface
+		data_device_manager_impl = {
+	.create_data_source = data_device_manager_create_data_source,
+	.get_data_device = data_device_manager_get_data_device,
+};
+
+static void data_device_manager_bind(struct wl_client *client,
+		void *data, uint32_t version, uint32_t id) {
+	struct wyo_data_device_manager *manager = data;
+
+	struct wl_resource *resource = wl_resource_create(client,
+		&wl_data_device_manager_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &data_device_manager_impl,
+		manager, NULL);
+}
+
+static void handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_data_device_manager *manager =
+		wl_container_of(listener, manager, display_destroy);
+	wl_signal_emit_mutable(&manager->events.destroy, manager);
+
+	assert(wl_list_empty(&manager->events.destroy.listener_list));
+
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wyo_data_device_manager *wyo_data_device_manager_create(
+		struct wl_display *display) {
+	struct wyo_data_device_manager *manager = calloc(1, sizeof(*manager));
+	if (manager == NULL) {
+		fprintf(stderr, "could not create data device manager");
+		return NULL;
+	}
+
+	wl_list_init(&manager->data_sources);
+	wl_signal_init(&manager->events.destroy);
+
+	manager->global =
+		wl_global_create(display, &wl_data_device_manager_interface,
+			DATA_DEVICE_MANAGER_VERSION, manager, data_device_manager_bind);
+	if (!manager->global) {
+		fprintf(stderr, "could not create data device manager wl_global");
+		free(manager);
+		return NULL;
+	}
+
+	manager->display_destroy.notify = handle_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
+}
+
+void wyo_data_source_init(struct wyo_data_source *source,
+		const struct wyo_data_source_impl *impl) {
+	assert(impl->send);
+
+	*source = (struct wyo_data_source){
+		.impl = impl,
+		.actions = -1,
+	};
+	wl_array_init(&source->mime_types);
+	wl_signal_init(&source->events.destroy);
+}
+
+void wyo_data_source_send(struct wyo_data_source *source, const char *mime_type,
+		int32_t fd) {
+	source->impl->send(source, mime_type, fd);
+}
+
+void wyo_data_source_accept(struct wyo_data_source *source, uint32_t serial,
+		const char *mime_type) {
+	source->accepted = (mime_type != NULL);
+	if (source->impl->accept) {
+		source->impl->accept(source, serial, mime_type);
+	}
+}
+
+void wyo_data_source_destroy(struct wyo_data_source *source) {
+	if (source == NULL) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&source->events.destroy, source);
+
+	assert(wl_list_empty(&source->events.destroy.listener_list));
+
+	char **p;
+	wl_array_for_each(p, &source->mime_types) {
+		free(*p);
+	}
+	wl_array_release(&source->mime_types);
+
+	if (source->impl->destroy) {
+		source->impl->destroy(source);
+	} else {
+		free(source);
+	}
+}
+
+void wyo_data_source_dnd_drop(struct wyo_data_source *source) {
+	if (source->impl->dnd_drop) {
+		source->impl->dnd_drop(source);
+	}
+}
+
+void wyo_data_source_dnd_finish(struct wyo_data_source *source) {
+	if (source->impl->dnd_finish) {
+		source->impl->dnd_finish(source);
+	}
+}
+
+void wyo_data_source_dnd_action(struct wyo_data_source *source,
+		enum wl_data_device_manager_dnd_action action) {
+	source->current_dnd_action = action;
+	if (source->impl->dnd_action) {
+		source->impl->dnd_action(source, action);
+	}
+}
+
+
+static const struct wl_data_source_interface data_source_impl;
+
+struct wlr_client_data_source *client_data_source_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_data_source_interface,
+		&data_source_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void client_data_source_accept(struct wyo_data_source *wlr_source,
+	uint32_t serial, const char *mime_type);
+
+static struct wlr_client_data_source *client_data_source_from_wlr_data_source(
+		struct wyo_data_source *wlr_source) {
+	assert(wlr_source->impl->accept == client_data_source_accept);
+	struct wlr_client_data_source *source = wl_container_of(wlr_source, source, source);
+	return source;
+}
+
+static void client_data_source_accept(struct wyo_data_source *wlr_source,
+		uint32_t serial, const char *mime_type) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_wlr_data_source(wlr_source);
+	wl_data_source_send_target(source->resource, mime_type);
+}
+
+static void client_data_source_send(struct wyo_data_source *wlr_source,
+		const char *mime_type, int32_t fd) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_wlr_data_source(wlr_source);
+	wl_data_source_send_send(source->resource, mime_type, fd);
+	close(fd);
+}
+
+static void client_data_source_destroy(struct wyo_data_source *wlr_source) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_wlr_data_source(wlr_source);
+	wl_data_source_send_cancelled(source->resource);
+	wl_resource_set_user_data(source->resource, NULL);
+	free(source);
+}
+
+static void client_data_source_dnd_drop(struct wyo_data_source *wlr_source) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_wlr_data_source(wlr_source);
+	assert(wl_resource_get_version(source->resource) >=
+		WL_DATA_SOURCE_DND_DROP_PERFORMED_SINCE_VERSION);
+	wl_data_source_send_dnd_drop_performed(source->resource);
+}
+
+static void client_data_source_dnd_finish(struct wyo_data_source *wlr_source) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_wlr_data_source(wlr_source);
+	assert(wl_resource_get_version(source->resource) >=
+		WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION);
+	wl_data_source_send_dnd_finished(source->resource);
+}
+
+static void client_data_source_dnd_action(struct wyo_data_source *wlr_source,
+		enum wl_data_device_manager_dnd_action action) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_wlr_data_source(wlr_source);
+	assert(wl_resource_get_version(source->resource) >=
+		WL_DATA_SOURCE_ACTION_SINCE_VERSION);
+	wl_data_source_send_action(source->resource, action);
+}
+
+static void data_source_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void data_source_set_actions(struct wl_client *client,
+		struct wl_resource *resource, uint32_t dnd_actions) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_resource(resource);
+	if (source == NULL) {
+		return;
+	}
+
+	if (source->source.actions >= 0) {
+		wl_resource_post_error(source->resource,
+			WL_DATA_SOURCE_ERROR_INVALID_ACTION_MASK,
+			"cannot set actions more than once");
+		return;
+	}
+
+	if (dnd_actions & ~DATA_DEVICE_ALL_ACTIONS) {
+		wl_resource_post_error(source->resource,
+			WL_DATA_SOURCE_ERROR_INVALID_ACTION_MASK,
+			"invalid action mask %x", dnd_actions);
+		return;
+	}
+
+	if (source->finalized) {
+		wl_resource_post_error(source->resource,
+			WL_DATA_SOURCE_ERROR_INVALID_ACTION_MASK,
+			"invalid action change after wl_data_device.start_drag");
+		return;
+	}
+
+	source->source.actions = dnd_actions;
+}
+
+static void data_source_offer(struct wl_client *client,
+		struct wl_resource *resource, const char *mime_type) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_resource(resource);
+	if (source == NULL) {
+		return;
+	}
+	if (source->finalized) {
+		fprintf(stderr, "Offering additional MIME type after "
+			"wl_data_device.set_selection");
+	}
+
+	const char **mime_type_ptr;
+	wl_array_for_each(mime_type_ptr, &source->source.mime_types) {
+		if (strcmp(*mime_type_ptr, mime_type) == 0) {
+			fprintf(stderr, "Ignoring duplicate MIME type offer %s",
+				mime_type);
+			return;
+		}
+	}
+
+	char *dup_mime_type = strdup(mime_type);
+	if (dup_mime_type == NULL) {
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+
+	char **p = wl_array_add(&source->source.mime_types, sizeof(*p));
+	if (p == NULL) {
+		free(dup_mime_type);
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+
+	*p = dup_mime_type;
+}
+
+static const struct wl_data_source_interface data_source_impl = {
+	.destroy = data_source_destroy,
+	.offer = data_source_offer,
+	.set_actions = data_source_set_actions,
+};
+
+static void data_source_handle_resource_destroy(struct wl_resource *resource) {
+	struct wlr_client_data_source *source =
+		client_data_source_from_resource(resource);
+	if (source != NULL) {
+		wyo_data_source_destroy(&source->source);
+	}
+	wl_list_remove(wl_resource_get_link(resource));
+}
+
+struct wlr_client_data_source *client_data_source_create(
+		struct wl_client *client, uint32_t version, uint32_t id,
+		struct wl_list *resource_list) {
+	struct wlr_client_data_source *source = calloc(1, sizeof(*source));
+	if (source == NULL) {
+		return NULL;
+	}
+
+	source->resource = wl_resource_create(client, &wl_data_source_interface,
+		version, id);
+	if (source->resource == NULL) {
+		wl_resource_post_no_memory(source->resource);
+		free(source);
+		return NULL;
+	}
+	wl_resource_set_implementation(source->resource, &data_source_impl,
+		source, data_source_handle_resource_destroy);
+	wl_list_insert(resource_list, wl_resource_get_link(source->resource));
+
+	source->impl.accept = client_data_source_accept;
+	source->impl.send = client_data_source_send;
+	source->impl.destroy = client_data_source_destroy;
+
+	if (wl_resource_get_version(source->resource) >=
+			WL_DATA_SOURCE_DND_DROP_PERFORMED_SINCE_VERSION) {
+		source->impl.dnd_drop = client_data_source_dnd_drop;
+	}
+	if (wl_resource_get_version(source->resource) >=
+			WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION) {
+		source->impl.dnd_finish = client_data_source_dnd_finish;
+	}
+	if (wl_resource_get_version(source->resource) >=
+			WL_DATA_SOURCE_ACTION_SINCE_VERSION) {
+		source->impl.dnd_action = client_data_source_dnd_action;
+	}
+
+	wyo_data_source_init(&source->source, &source->impl);
+	return source;
+}
+
+#undef _POSIX_C_SOURCE
+#define _XOPEN_SOURCE 700 // for ffs()
+#include <assert.h>
+#include <stdlib.h>
+#include <strings.h>
+#include <unistd.h>
+#include <wayland-server-core.h>
+#include <wlr/types/wyo_data_device.h>
+#include <wlr/types/wyo_seat.h>
+#include <wlr/util/log.h>
+#include "types/wyo_data_device.h"
+
+static const struct wl_data_offer_interface data_offer_impl;
+
+static struct wyo_data_offer *data_offer_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_data_offer_interface,
+		&data_offer_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static uint32_t data_offer_choose_action(struct wyo_data_offer *offer) {
+	uint32_t offer_actions, preferred_action = 0;
+	if (wl_resource_get_version(offer->resource) >=
+			WL_DATA_OFFER_ACTION_SINCE_VERSION) {
+		offer_actions = offer->actions;
+		preferred_action = offer->preferred_action;
+	} else {
+		offer_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	}
+
+	uint32_t source_actions;
+	if (offer->source->actions >= 0) {
+		source_actions = offer->source->actions;
+	} else {
+		source_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	}
+
+	uint32_t available_actions = offer_actions & source_actions;
+	if (!available_actions) {
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+	}
+
+	if (offer->source->compositor_action & available_actions) {
+		return offer->source->compositor_action;
+	}
+
+	// If the dest side has a preferred DnD action, use it
+	if ((preferred_action & available_actions) != 0) {
+		return preferred_action;
+	}
+
+	// Use the first found action, in bit order
+	return 1 << (ffs(available_actions) - 1);
+}
+
+void data_offer_update_action(struct wyo_data_offer *offer) {
+	assert(offer->type == WLR_DATA_OFFER_DRAG);
+
+	uint32_t action = data_offer_choose_action(offer);
+	if (offer->source->current_dnd_action == action) {
+		return;
+	}
+	offer->source->current_dnd_action = action;
+
+	if (offer->in_ask) {
+		return;
+	}
+
+	wyo_data_source_dnd_action(offer->source, action);
+
+	if (wl_resource_get_version(offer->resource) >=
+			WL_DATA_OFFER_ACTION_SINCE_VERSION) {
+		wl_data_offer_send_action(offer->resource, action);
+	}
+}
+
+static void data_offer_handle_accept(struct wl_client *client,
+		struct wl_resource *resource, uint32_t serial, const char *mime_type) {
+	struct wyo_data_offer *offer = data_offer_from_resource(resource);
+	if (offer == NULL) {
+		return;
+	}
+
+	if (offer->type != WLR_DATA_OFFER_DRAG) {
+		fprintf(stderr, "Ignoring wl_data_offer.accept request on a "
+			"non-drag-and-drop offer");
+		return;
+	}
+
+	wyo_data_source_accept(offer->source, serial, mime_type);
+}
+
+static void data_offer_handle_receive(struct wl_client *client,
+		struct wl_resource *resource, const char *mime_type, int32_t fd) {
+	struct wyo_data_offer *offer = data_offer_from_resource(resource);
+	if (offer == NULL) {
+		close(fd);
+		return;
+	}
+
+	wyo_data_source_send(offer->source, mime_type, fd);
+}
+
+static void data_offer_source_dnd_finish(struct wyo_data_offer *offer) {
+	struct wyo_data_source *source = offer->source;
+	if (source->actions < 0) {
+		return;
+	}
+
+	if (offer->in_ask) {
+		wyo_data_source_dnd_action(source, source->current_dnd_action);
+	}
+
+	wyo_data_source_dnd_finish(source);
+}
+
+static void data_offer_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void data_offer_handle_finish(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wyo_data_offer *offer = data_offer_from_resource(resource);
+	if (offer == NULL) {
+		return;
+	}
+
+	// TODO: also fail while we have a drag-and-drop grab
+	if (offer->type != WLR_DATA_OFFER_DRAG) {
+		wl_resource_post_error(offer->resource,
+			WL_DATA_OFFER_ERROR_INVALID_FINISH, "Offer is not drag-and-drop");
+		return;
+	}
+	if (!offer->source->accepted) {
+		wl_resource_post_error(offer->resource,
+			WL_DATA_OFFER_ERROR_INVALID_FINISH, "Premature finish request");
+		return;
+	}
+	enum wl_data_device_manager_dnd_action action =
+		offer->source->current_dnd_action;
+	if (action == WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE ||
+			action == WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK) {
+		wl_resource_post_error(offer->resource,
+			WL_DATA_OFFER_ERROR_INVALID_FINISH,
+			"Offer finished with an invalid action");
+		return;
+	}
+
+	data_offer_source_dnd_finish(offer);
+	data_offer_destroy(offer);
+}
+
+static void data_offer_handle_set_actions(struct wl_client *client,
+		struct wl_resource *resource, uint32_t actions,
+		uint32_t preferred_action) {
+	struct wyo_data_offer *offer = data_offer_from_resource(resource);
+	if (offer == NULL) {
+		return;
+	}
+
+	if (actions & ~DATA_DEVICE_ALL_ACTIONS) {
+		wl_resource_post_error(offer->resource,
+			WL_DATA_OFFER_ERROR_INVALID_ACTION_MASK,
+			"invalid action mask %x", actions);
+		return;
+	}
+
+	if (preferred_action && (!(preferred_action & actions) ||
+			__builtin_popcount(preferred_action) > 1)) {
+		wl_resource_post_error(offer->resource,
+			WL_DATA_OFFER_ERROR_INVALID_ACTION,
+			"invalid action %x", preferred_action);
+		return;
+	}
+
+	if (offer->type != WLR_DATA_OFFER_DRAG) {
+		wl_resource_post_error(offer->resource,
+			WL_DATA_OFFER_ERROR_INVALID_OFFER,
+			"set_action can only be sent to drag-and-drop offers");
+		return;
+	}
+
+	offer->actions = actions;
+	offer->preferred_action = preferred_action;
+
+	data_offer_update_action(offer);
+}
+
+void data_offer_destroy(struct wyo_data_offer *offer) {
+	if (offer == NULL) {
+		return;
+	}
+
+	wl_list_remove(&offer->source_destroy.link);
+	wl_list_remove(&offer->link);
+
+	if (offer->type == WLR_DATA_OFFER_DRAG && offer->source) {
+		// If the drag destination has version < 3, wl_data_offer.finish
+		// won't be called, so do this here as a safety net, because
+		// we still want the version >= 3 drag source to be happy.
+		if (wl_resource_get_version(offer->resource) <
+				WL_DATA_OFFER_ACTION_SINCE_VERSION) {
+			data_offer_source_dnd_finish(offer);
+		} else if (offer->source->impl->dnd_finish) {
+			wyo_data_source_destroy(offer->source);
+		}
+	}
+
+	// Make the resource inert
+	wl_resource_set_user_data(offer->resource, NULL);
+
+	free(offer);
+}
+
+static const struct wl_data_offer_interface data_offer_impl = {
+	.accept = data_offer_handle_accept,
+	.receive = data_offer_handle_receive,
+	.destroy = data_offer_handle_destroy,
+	.finish = data_offer_handle_finish,
+	.set_actions = data_offer_handle_set_actions,
+};
+
+static void data_offer_handle_resource_destroy(struct wl_resource *resource) {
+	struct wyo_data_offer *offer = data_offer_from_resource(resource);
+	data_offer_destroy(offer);
+}
+
+static void data_offer_handle_source_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_data_offer *offer =
+		wl_container_of(listener, offer, source_destroy);
+	// Prevent data_offer_destroy from destroying the source again
+	offer->source = NULL;
+	data_offer_destroy(offer);
+}
+
+struct wyo_data_offer *data_offer_create(struct wl_resource *device_resource,
+		struct wyo_data_source *source, enum wyo_data_offer_type type) {
+	struct wyo_seat_client *seat_client =
+		seat_client_from_data_device_resource(device_resource);
+	assert(seat_client != NULL);
+	assert(source != NULL); // a NULL source means no selection
+
+	struct wyo_data_offer *offer = calloc(1, sizeof(*offer));
+	if (offer == NULL) {
+		return NULL;
+	}
+	offer->source = source;
+	offer->type = type;
+
+	struct wl_client *client = wl_resource_get_client(device_resource);
+	uint32_t version = wl_resource_get_version(device_resource);
+	offer->resource =
+		wl_resource_create(client, &wl_data_offer_interface, version, 0);
+	if (offer->resource == NULL) {
+		free(offer);
+		return NULL;
+	}
+	wl_resource_set_implementation(offer->resource, &data_offer_impl, offer,
+		data_offer_handle_resource_destroy);
+
+	switch (type) {
+	case WLR_DATA_OFFER_SELECTION:
+		wl_list_insert(&seat_client->seat->selection_offers, &offer->link);
+		break;
+	case WLR_DATA_OFFER_DRAG:
+		wl_list_insert(&seat_client->seat->drag_offers, &offer->link);
+		break;
+	}
+
+	offer->source_destroy.notify = data_offer_handle_source_destroy;
+	wl_signal_add(&source->events.destroy, &offer->source_destroy);
+
+	wl_data_device_send_data_offer(device_resource, offer->resource);
+
+	char **p;
+	wl_array_for_each(p, &source->mime_types) {
+		wl_data_offer_send_offer(offer->resource, *p);
+	}
+
+	return offer;
+}
+
+static void drag_handle_seat_client_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_drag *drag =
+		wl_container_of(listener, drag, seat_client_destroy);
+
+	drag->focus_client = NULL;
+	wl_list_remove(&drag->seat_client_destroy.link);
+}
+
+static void drag_set_focus(struct wyo_drag *drag,
+	struct wyo_surface *surface, double sx, double sy);
+
+static void drag_handle_focus_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_drag *drag = wl_container_of(listener, drag, focus_destroy);
+	drag_set_focus(drag, NULL, 0, 0);
+}
+
+static void drag_set_focus(struct wyo_drag *drag,
+		struct wyo_surface *surface, double sx, double sy) {
+	if (drag->focus == surface) {
+		return;
+	}
+
+	if (drag->focus_client) {
+		wl_list_remove(&drag->seat_client_destroy.link);
+
+		// If we're switching focus to another client, we want to destroy all
+		// offers without destroying the source. If the drag operation ends, we
+		// want to keep the offer around for the data transfer.
+		struct wyo_data_offer *offer, *tmp;
+		wl_list_for_each_safe(offer, tmp,
+				&drag->focus_client->seat->drag_offers, link) {
+			struct wl_client *client = wl_resource_get_client(offer->resource);
+			if (!drag->dropped && offer->source == drag->source &&
+					client == drag->focus_client->client) {
+				offer->source = NULL;
+				data_offer_destroy(offer);
+			}
+		}
+
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &drag->focus_client->data_devices) {
+			wl_data_device_send_leave(resource);
+		}
+
+		drag->focus_client = NULL;
+	}
+
+	wl_list_remove(&drag->focus_destroy.link);
+	wl_list_init(&drag->focus_destroy.link);
+	drag->focus = NULL;
+
+	if (!surface) {
+		goto out;
+	}
+
+	if (!drag->source && drag->seat_client &&
+			wl_resource_get_client(surface->resource) !=
+			drag->seat_client->client) {
+		goto out;
+	}
+
+	struct wyo_seat_client *focus_client = wyo_seat_client_for_wl_client(
+		drag->seat, wl_resource_get_client(surface->resource));
+	if (!focus_client) {
+		goto out;
+	}
+
+	if (drag->source != NULL) {
+		drag->source->accepted = false;
+
+		uint32_t serial =
+			wl_display_next_serial(drag->seat->display);
+
+		struct wl_resource *device_resource;
+		wl_resource_for_each(device_resource, &focus_client->data_devices) {
+			struct wyo_data_offer *offer = data_offer_create(device_resource,
+				drag->source, WLR_DATA_OFFER_DRAG);
+			if (offer == NULL) {
+				wl_resource_post_no_memory(device_resource);
+				return;
+			}
+
+			data_offer_update_action(offer);
+
+			if (wl_resource_get_version(offer->resource) >=
+					WL_DATA_OFFER_SOURCE_ACTIONS_SINCE_VERSION) {
+				wl_data_offer_send_source_actions(offer->resource,
+					drag->source->actions);
+			}
+
+			wl_data_device_send_enter(device_resource, serial,
+				surface->resource,
+				wl_fixed_from_double(sx), wl_fixed_from_double(sy),
+				offer->resource);
+		}
+	}
+
+	drag->focus = surface;
+	drag->focus_client = focus_client;
+	drag->focus_destroy.notify = drag_handle_focus_destroy;
+	wl_signal_add(&surface->events.destroy, &drag->focus_destroy);
+	drag->seat_client_destroy.notify = drag_handle_seat_client_destroy;
+	wl_signal_add(&focus_client->events.destroy, &drag->seat_client_destroy);
+
+out:
+	wl_signal_emit_mutable(&drag->events.focus, drag);
+}
+
+static void drag_icon_destroy(struct wyo_drag_icon *icon) {
+	icon->drag->icon = NULL;
+	wl_list_remove(&icon->surface_destroy.link);
+	wl_signal_emit_mutable(&icon->events.destroy, icon);
+
+	assert(wl_list_empty(&icon->events.destroy.listener_list));
+
+	free(icon);
+}
+
+static void drag_destroy(struct wyo_drag *drag) {
+	if (drag->cancelling) {
+		return;
+	}
+	drag->cancelling = true;
+
+	if (drag->started) {
+		wyo_seat_keyboard_end_grab(drag->seat);
+		switch (drag->grab_type) {
+		case WYO_DRAG_GRAB_KEYBOARD:
+			break;
+		case WYO_DRAG_GRAB_KEYBOARD_POINTER:
+			wyo_seat_pointer_end_grab(drag->seat);
+			break;
+		case WYO_DRAG_GRAB_KEYBOARD_TOUCH:
+			wyo_seat_touch_end_grab(drag->seat);
+			break;
+		}
+	}
+
+	if (drag->started) {
+		drag_set_focus(drag, NULL, 0, 0);
+
+		assert(drag->seat->drag == drag);
+		drag->seat->drag = NULL;
+	}
+
+	// We issue destroy after ending the grab to allow focus changes.
+	// Furthermore, we wait until after clearing the drag focus in order
+	// to ensure that the wl_data_device.leave is sent before emitting the
+	// signal. This allows e.g. wl_pointer.enter to be sent in the destroy
+	// signal handler.
+	wl_signal_emit_mutable(&drag->events.destroy, drag);
+
+	assert(wl_list_empty(&drag->events.focus.listener_list));
+	assert(wl_list_empty(&drag->events.motion.listener_list));
+	assert(wl_list_empty(&drag->events.drop.listener_list));
+	assert(wl_list_empty(&drag->events.destroy.listener_list));
+
+	if (drag->source) {
+		wl_list_remove(&drag->source_destroy.link);
+	}
+	wl_list_remove(&drag->focus_destroy.link);
+
+	if (drag->icon != NULL) {
+		drag_icon_destroy(drag->icon);
+	}
+	free(drag);
+}
+
+static void drag_handle_pointer_enter(struct wyo_seat_pointer_grab *grab,
+		struct wyo_surface *surface, double sx, double sy) {
+	struct wyo_drag *drag = grab->data;
+	drag_set_focus(drag, surface, sx, sy);
+}
+
+static void drag_handle_pointer_clear_focus(struct wyo_seat_pointer_grab *grab) {
+	struct wyo_drag *drag = grab->data;
+	drag_set_focus(drag, NULL, 0, 0);
+}
+
+static void drag_handle_pointer_motion(struct wyo_seat_pointer_grab *grab,
+		uint32_t time, double sx, double sy) {
+	struct wyo_drag *drag = grab->data;
+	if (drag->focus != NULL && drag->focus_client != NULL) {
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &drag->focus_client->data_devices) {
+			wl_data_device_send_motion(resource, time, wl_fixed_from_double(sx),
+				wl_fixed_from_double(sy));
+		}
+
+		struct wyo_drag_motion_event event = {
+			.drag = drag,
+			.time = time,
+			.sx = sx,
+			.sy = sy,
+		};
+		wl_signal_emit_mutable(&drag->events.motion, &event);
+	}
+}
+
+static void drag_drop(struct wyo_drag *drag, uint32_t time) {
+	assert(drag->focus_client);
+
+	drag->dropped = true;
+
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &drag->focus_client->data_devices) {
+		wl_data_device_send_drop(resource);
+	}
+	if (drag->source) {
+		wyo_data_source_dnd_drop(drag->source);
+	}
+
+	struct wyo_drag_drop_event event = {
+		.drag = drag,
+		.time = time,
+	};
+	wl_signal_emit_mutable(&drag->events.drop, &event);
+}
+
+static uint32_t drag_handle_pointer_button(struct wyo_seat_pointer_grab *grab,
+		uint32_t time, uint32_t button, uint32_t state) {
+	struct wyo_drag *drag = grab->data;
+
+	if (drag->source &&
+			grab->seat->pointer_state.grab_button == button &&
+			state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		if (drag->focus_client && drag->source->current_dnd_action &&
+				drag->source->accepted) {
+			drag_drop(drag, time);
+		} else if (drag->source->impl->dnd_finish) {
+			// This will end the grab and free `drag`
+			wyo_data_source_destroy(drag->source);
+			return 0;
+		}
+	}
+
+	if (grab->seat->pointer_state.button_count == 0 &&
+			state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		drag_destroy(drag);
+	}
+
+	return 0;
+}
+
+static void drag_handle_pointer_axis(struct wyo_seat_pointer_grab *grab,
+		uint32_t time, enum wl_pointer_axis orientation, double value,
+		int32_t value_discrete, enum wl_pointer_axis_source source,
+		enum wl_pointer_axis_relative_direction relative_direction) {
+	// This space is intentionally left blank
+}
+
+static void drag_handle_pointer_cancel(struct wyo_seat_pointer_grab *grab) {
+	struct wyo_drag *drag = grab->data;
+	drag_destroy(drag);
+}
+
+static const struct wlr_pointer_grab_interface
+		data_device_pointer_drag_interface = {
+	.enter = drag_handle_pointer_enter,
+	.clear_focus = drag_handle_pointer_clear_focus,
+	.motion = drag_handle_pointer_motion,
+	.button = drag_handle_pointer_button,
+	.axis = drag_handle_pointer_axis,
+	.cancel = drag_handle_pointer_cancel,
+};
+
+static uint32_t drag_handle_touch_down(struct wyo_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	// eat the event
+	return 0;
+}
+
+static uint32_t drag_handle_touch_up(struct wyo_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	struct wyo_drag *drag = grab->data;
+	if (drag->grab_touch_id != point->touch_id) {
+		return 0;
+	}
+
+	if (drag->focus_client && drag->source->current_dnd_action &&
+			drag->source->accepted) {
+		drag_drop(drag, time);
+	} else if (drag->source->impl->dnd_finish) {
+		// This will end the grab and free `drag`
+		wyo_data_source_destroy(drag->source);
+		return 0;
+	}
+
+	drag_destroy(drag);
+	return 0;
+}
+
+static void drag_handle_touch_motion(struct wyo_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	struct wyo_drag *drag = grab->data;
+	if (drag->focus && drag->focus_client) {
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &drag->focus_client->data_devices) {
+			wl_data_device_send_motion(resource, time,
+				wl_fixed_from_double(point->sx),
+				wl_fixed_from_double(point->sy));
+		}
+
+		struct wyo_drag_motion_event event = {
+			.drag = drag,
+			.time = time,
+			.sx = point->sx,
+			.sy = point->sy,
+		};
+		wl_signal_emit_mutable(&drag->events.motion, &event);
+	}
+}
+
+static void drag_handle_touch_enter(struct wyo_seat_touch_grab *grab,
+		uint32_t time, struct wlr_touch_point *point) {
+	struct wyo_drag *drag = grab->data;
+	drag_set_focus(drag, point->focus_surface, point->sx, point->sy);
+}
+
+static void drag_handle_touch_cancel(struct wyo_seat_touch_grab *grab) {
+	struct wyo_drag *drag = grab->data;
+	drag_destroy(drag);
+}
+
+static void drag_handle_clear_focus(struct wyo_seat_touch_grab *grab, uint32_t time_msec,
+		struct wlr_touch_point *point) {
+	struct wyo_drag *drag = grab->data;
+	drag_set_focus(drag, NULL, 0, 0);
+}
+
+static const struct wlr_touch_grab_interface
+		data_device_touch_drag_interface = {
+	.down = drag_handle_touch_down,
+	.up = drag_handle_touch_up,
+	.motion = drag_handle_touch_motion,
+	.enter = drag_handle_touch_enter,
+	.cancel = drag_handle_touch_cancel,
+	.clear_focus = drag_handle_clear_focus,
+};
+
+static void drag_handle_keyboard_enter(struct wyo_seat_keyboard_grab *grab,
+		struct wyo_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	// nothing has keyboard focus during drags
+}
+
+static void drag_handle_keyboard_clear_focus(struct wyo_seat_keyboard_grab *grab) {
+	// nothing has keyboard focus during drags
+}
+
+static void drag_handle_keyboard_key(struct wyo_seat_keyboard_grab *grab,
+		uint32_t time, uint32_t key, uint32_t state) {
+	// no keyboard input during drags
+}
+
+static void drag_handle_keyboard_modifiers(struct wyo_seat_keyboard_grab *grab,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	//struct wlr_keyboard *keyboard = grab->seat->keyboard_state.keyboard;
+	// TODO change the dnd action based on what modifier is pressed on the
+	// keyboard
+}
+
+static void drag_handle_keyboard_cancel(struct wyo_seat_keyboard_grab *grab) {
+	struct wyo_drag *drag = grab->data;
+	drag_destroy(drag);
+}
+
+static const struct wlr_keyboard_grab_interface
+		data_device_keyboard_drag_interface = {
+	.enter = drag_handle_keyboard_enter,
+	.clear_focus = drag_handle_keyboard_clear_focus,
+	.key = drag_handle_keyboard_key,
+	.modifiers = drag_handle_keyboard_modifiers,
+	.cancel = drag_handle_keyboard_cancel,
+};
+
+static void drag_handle_icon_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_drag *drag = wl_container_of(listener, drag, icon_destroy);
+	drag->icon = NULL;
+	wl_list_remove(&drag->icon_destroy.link);
+}
+
+static void drag_handle_drag_source_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_drag *drag = wl_container_of(listener, drag, source_destroy);
+	drag_destroy(drag);
+}
+
+static void drag_icon_surface_role_commit(struct wyo_surface *surface) {
+	assert(surface->role == &drag_icon_surface_role);
+
+	pixman_region32_clear(&surface->input_region);
+	if (wyo_surface_has_buffer(surface)) {
+		wyo_surface_map(surface);
+	}
+}
+
+const struct wyo_surface_role drag_icon_surface_role = {
+	.name = "wl_data_device-icon",
+	.no_object = true,
+	.commit = drag_icon_surface_role_commit,
+};
+
+static void drag_icon_handle_surface_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_drag_icon *icon =
+		wl_container_of(listener, icon, surface_destroy);
+	drag_icon_destroy(icon);
+}
+
+static struct wyo_drag_icon *drag_icon_create(struct wyo_drag *drag,
+		struct wyo_surface *surface) {
+	struct wyo_drag_icon *icon = calloc(1, sizeof(*icon));
+	if (!icon) {
+		return NULL;
+	}
+
+	icon->drag = drag;
+	icon->surface = surface;
+
+	wl_signal_init(&icon->events.destroy);
+
+	icon->surface_destroy.notify = drag_icon_handle_surface_destroy;
+	wl_signal_add(&surface->events.destroy, &icon->surface_destroy);
+
+	drag_icon_surface_role_commit(surface);
+
+	return icon;
+}
+
+struct wyo_drag *wyo_drag_create(struct wyo_seat_client *seat_client,
+		struct wyo_data_source *source, struct wyo_surface *icon_surface) {
+	struct wyo_drag *drag = calloc(1, sizeof(*drag));
+	if (drag == NULL) {
+		return NULL;
+	}
+
+	wl_signal_init(&drag->events.focus);
+	wl_signal_init(&drag->events.motion);
+	wl_signal_init(&drag->events.drop);
+	wl_signal_init(&drag->events.destroy);
+
+	wl_list_init(&drag->focus_destroy.link);
+
+	drag->seat = seat_client->seat;
+	drag->seat_client = seat_client;
+
+	if (icon_surface) {
+		struct wyo_drag_icon *icon = drag_icon_create(drag, icon_surface);
+		if (icon == NULL) {
+			free(drag);
+			return NULL;
+		}
+
+		drag->icon = icon;
+
+		drag->icon_destroy.notify = drag_handle_icon_destroy;
+		wl_signal_add(&icon->events.destroy, &drag->icon_destroy);
+	}
+
+	drag->source = source;
+	if (source != NULL) {
+		drag->source_destroy.notify = drag_handle_drag_source_destroy;
+		wl_signal_add(&source->events.destroy, &drag->source_destroy);
+	}
+
+	drag->pointer_grab.data = drag;
+	drag->pointer_grab.interface = &data_device_pointer_drag_interface;
+
+	drag->touch_grab.data = drag;
+	drag->touch_grab.interface = &data_device_touch_drag_interface;
+
+	drag->keyboard_grab.data = drag;
+	drag->keyboard_grab.interface = &data_device_keyboard_drag_interface;
+
+	return drag;
+}
+
+void wyo_seat_request_start_drag(struct wyo_seat *seat, struct wyo_drag *drag,
+		struct wyo_surface *origin, uint32_t serial) {
+	assert(drag->seat == seat);
+
+	if (seat->drag != NULL) {
+		fprintf(stderr, "Rejecting start_drag request, "
+			"another drag-and-drop operation is already in progress");
+		return;
+	}
+
+	struct wyo_seat_request_start_drag_event event = {
+		.drag = drag,
+		.origin = origin,
+		.serial = serial,
+	};
+	wl_signal_emit_mutable(&seat->events.request_start_drag, &event);
+}
+
+static void seat_handle_drag_source_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_seat *seat =
+		wl_container_of(listener, seat, drag_source_destroy);
+	wl_list_remove(&seat->drag_source_destroy.link);
+	seat->drag_source = NULL;
+}
+
+void wyo_seat_start_drag(struct wyo_seat *seat, struct wyo_drag *drag,
+		uint32_t serial) {
+	assert(drag->seat == seat);
+	assert(!drag->started);
+	drag->started = true;
+
+	wyo_seat_keyboard_start_grab(seat, &drag->keyboard_grab);
+
+	seat->drag = drag;
+	seat->drag_serial = serial;
+
+	// We need to destroy the previous source, because listeners only expect one
+	// active drag source at a time.
+	wyo_data_source_destroy(seat->drag_source);
+	seat->drag_source = drag->source;
+	if (drag->source != NULL) {
+		seat->drag_source_destroy.notify = seat_handle_drag_source_destroy;
+		wl_signal_add(&drag->source->events.destroy, &seat->drag_source_destroy);
+	}
+
+	wl_signal_emit_mutable(&seat->events.start_drag, drag);
+}
+
+void wyo_seat_start_pointer_drag(struct wyo_seat *seat, struct wyo_drag *drag,
+		uint32_t serial) {
+	drag->grab_type = WYO_DRAG_GRAB_KEYBOARD_POINTER;
+
+	wyo_seat_pointer_clear_focus(seat);
+	wyo_seat_pointer_start_grab(seat, &drag->pointer_grab);
+
+	wyo_seat_start_drag(seat, drag, serial);
+}
+
+void wyo_seat_start_touch_drag(struct wyo_seat *seat, struct wyo_drag *drag,
+		uint32_t serial, struct wlr_touch_point *point) {
+	drag->grab_type = WYO_DRAG_GRAB_KEYBOARD_TOUCH;
+	drag->grab_touch_id = seat->touch_state.grab_id;
+	drag->touch_id = point->touch_id;
+
+	wyo_seat_touch_start_grab(seat, &drag->touch_grab);
+	drag_set_focus(drag, point->surface, point->sx, point->sy);
+
+	wyo_seat_start_drag(seat, drag, serial);
+}
+
+#pragma GCC diagnostic pop

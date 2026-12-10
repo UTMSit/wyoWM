@@ -36,3 +36,12 @@ prefixed type (touch_point, grab interfaces, ...) to wyo_*.
   compositor headers from every WM header at once and renaming all
   remaining types; input.h must then include server.h for the surface
   types used by the seat.
+
+## Update 2
+
+- Data-device sources (device, source, offer, drag) merged into input.c
+  under wyo_data_device_*/wyo_data_source_*/wyo_drag_* names, with
+  their types in input.h.
+- Still not building: the final flip (remove the wlroots core headers
+  from all WM headers, rename every remaining non-prefixed type, fix
+  the include layering) has not been done.

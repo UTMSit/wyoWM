@@ -1066,4 +1066,250 @@ struct wyo_seat_client *wyo_seat_client_from_pointer_resource(
  */
 bool wlr_surface_accepts_touch(struct wlr_surface *surface, struct wyo_seat *wyo_seat);
 
+
+struct wyo_data_device_manager {
+	struct wl_global *global;
+	struct wl_list data_sources;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+
+		struct wl_listener display_destroy;
+	};
+
+enum wyo_data_offer_type {
+	WLR_DATA_OFFER_SELECTION,
+	WLR_DATA_OFFER_DRAG,
+};
+
+struct wyo_data_offer {
+	struct wl_resource *resource;
+	struct wyo_data_source *source;
+	enum wyo_data_offer_type type;
+	struct wl_list link; // wyo_seat.{selection_offers,drag_offers}
+
+	uint32_t actions;
+	enum wl_data_device_manager_dnd_action preferred_action;
+	bool in_ask;
+
+
+		struct wl_listener source_destroy;
+	};
+
+/**
+ * A data source implementation. Only the `send` function is mandatory. Refer to
+ * the matching `wyo_data_source_*` functions documentation to know what they do.
+ */
+struct wyo_data_source_impl {
+	void (*send)(struct wyo_data_source *source, const char *mime_type,
+		int32_t fd);
+	void (*accept)(struct wyo_data_source *source, uint32_t serial,
+		const char *mime_type);
+	void (*destroy)(struct wyo_data_source *source);
+
+	void (*dnd_drop)(struct wyo_data_source *source);
+	void (*dnd_finish)(struct wyo_data_source *source);
+	void (*dnd_action)(struct wyo_data_source *source,
+		enum wl_data_device_manager_dnd_action action);
+};
+
+struct wyo_data_source {
+	const struct wyo_data_source_impl *impl;
+
+	// source metadata
+	struct wl_array mime_types;
+	int32_t actions;
+
+	// source status
+	bool accepted;
+
+	// drag'n'drop status
+	enum wl_data_device_manager_dnd_action current_dnd_action;
+	uint32_t compositor_action;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+};
+
+struct wyo_drag;
+
+struct wyo_drag_icon {
+	struct wyo_drag *drag;
+	struct wyo_surface *surface;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+
+		struct wl_listener surface_destroy;
+	};
+
+enum wyo_drag_grab_type {
+	WYO_DRAG_GRAB_KEYBOARD,
+	WYO_DRAG_GRAB_KEYBOARD_POINTER,
+	WYO_DRAG_GRAB_KEYBOARD_TOUCH,
+};
+
+struct wyo_drag {
+	enum wyo_drag_grab_type grab_type;
+	struct wyo_seat_keyboard_grab keyboard_grab;
+	struct wyo_seat_pointer_grab pointer_grab;
+	struct wyo_seat_touch_grab touch_grab;
+
+	struct wyo_seat *seat;
+	struct wyo_seat_client *seat_client;
+	struct wyo_seat_client *focus_client;
+
+	struct wyo_drag_icon *icon; // can be NULL
+	struct wyo_surface *focus; // can be NULL
+	struct wyo_data_source *source; // can be NULL
+
+	bool started, dropped, cancelling;
+	int32_t grab_touch_id, touch_id; // if WYO_DRAG_GRAB_TOUCH
+
+	struct {
+		struct wl_signal focus;
+		struct wl_signal motion; // struct wyo_drag_motion_event
+		struct wl_signal drop; // struct wyo_drag_drop_event
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+
+		struct wl_listener source_destroy;
+		struct wl_listener seat_client_destroy;
+		struct wl_listener focus_destroy;
+		struct wl_listener icon_destroy;
+	};
+
+struct wyo_drag_motion_event {
+	struct wyo_drag *drag;
+	uint32_t time;
+	double sx, sy;
+};
+
+struct wyo_drag_drop_event {
+	struct wyo_drag *drag;
+	uint32_t time;
+};
+
+/**
+ * Create a wl_data_device_manager global for this display.
+ */
+struct wyo_data_device_manager *wyo_data_device_manager_create(
+	struct wl_display *display);
+
+/**
+ * Requests a selection to be set for the seat. If the request comes from
+ * a client, then set `client` to be the matching seat client so that this
+ * function can verify that the serial provided was once sent to the client
+ * on this seat.
+ */
+void wyo_seat_request_set_selection(struct wyo_seat *seat,
+	struct wyo_seat_client *client, struct wyo_data_source *source,
+	uint32_t serial);
+
+/**
+ * Sets the current selection for the seat. NULL can be provided to clear it.
+ * This removes the previous one if there was any. In case the selection doesn't
+ * come from a client, wl_display_next_serial() can be used to generate a
+ * serial.
+ */
+void wyo_seat_set_selection(struct wyo_seat *seat,
+	struct wyo_data_source *source, uint32_t serial);
+
+/**
+ * Creates a new drag. To request to start the drag, call
+ * wyo_seat_request_start_drag().
+ */
+struct wyo_drag *wyo_drag_create(struct wyo_seat_client *seat_client,
+	struct wyo_data_source *source, struct wyo_surface *icon_surface);
+
+/**
+ * Requests a drag to be started on the seat.
+ */
+void wyo_seat_request_start_drag(struct wyo_seat *seat, struct wyo_drag *drag,
+	struct wyo_surface *origin, uint32_t serial);
+
+/**
+ * Starts a drag on the seat. This starts an implicit keyboard grab, but doesn't
+ * start a pointer or a touch grab.
+ */
+void wyo_seat_start_drag(struct wyo_seat *seat, struct wyo_drag *drag,
+	uint32_t serial);
+
+/**
+ * Starts a pointer drag on the seat. This starts implicit keyboard and pointer
+ * grabs.
+ */
+void wyo_seat_start_pointer_drag(struct wyo_seat *seat, struct wyo_drag *drag,
+	uint32_t serial);
+
+/**
+ * Starts a touch drag on the seat. This starts implicit keyboard and touch
+ * grabs.
+ */
+void wyo_seat_start_touch_drag(struct wyo_seat *seat, struct wyo_drag *drag,
+	uint32_t serial, struct wlr_touch_point *point);
+
+/**
+ * Initializes the data source with the provided implementation.
+ */
+void wyo_data_source_init(struct wyo_data_source *source,
+	const struct wyo_data_source_impl *impl);
+
+/**
+ * Sends the data as the specified MIME type over the passed file descriptor,
+ * then close it.
+ */
+void wyo_data_source_send(struct wyo_data_source *source, const char *mime_type,
+	int32_t fd);
+
+/**
+ * Notifies the data source that a target accepts one of the offered MIME types.
+ * If a target doesn't accept any of the offered types, `mime_type` is NULL.
+ */
+void wyo_data_source_accept(struct wyo_data_source *source, uint32_t serial,
+	const char *mime_type);
+
+/**
+ * Notifies the data source it is no longer valid and should be destroyed. That
+ * destroys immediately the data source.
+ */
+void wyo_data_source_destroy(struct wyo_data_source *source);
+
+/**
+ * Notifies the data source that the drop operation was performed. This does not
+ * indicate acceptance.
+ *
+ * The data source may still be used in the future and should not be destroyed
+ * here.
+ */
+void wyo_data_source_dnd_drop(struct wyo_data_source *source);
+
+/**
+ * Notifies the data source that the drag-and-drop operation concluded. That
+ * potentially destroys immediately the data source.
+ */
+void wyo_data_source_dnd_finish(struct wyo_data_source *source);
+
+/**
+ * Notifies the data source that a target accepts the drag with the specified
+ * action.
+ *
+ * This shouldn't be called after wyo_data_source_dnd_drop() unless the
+ * drag-and-drop operation ended in an "ask" action.
+ */
+void wyo_data_source_dnd_action(struct wyo_data_source *source,
+	enum wl_data_device_manager_dnd_action action);
+
 #endif
