@@ -9735,13 +9735,13 @@ static void keyboard_grab_send_repeat_info(
 		keyboard->repeat_info.delay);
 }
 
-static void handle_keyboard_keymap(struct wl_listener *listener, void *data) {
+static void im_handle_keyboard_keymap(struct wl_listener *listener, void *data) {
 	struct wyo_input_method_keyboard_grab_v2 *keyboard_grab =
 		wl_container_of(listener, keyboard_grab, keyboard_keymap);
 	keyboard_grab_send_keymap(keyboard_grab, data);
 }
 
-static void handle_keyboard_repeat_info(struct wl_listener *listener,
+static void im_handle_keyboard_repeat_info(struct wl_listener *listener,
 		void *data) {
 	struct wyo_input_method_keyboard_grab_v2 *keyboard_grab =
 		wl_container_of(listener, keyboard_grab, keyboard_repeat_info);
@@ -9778,11 +9778,11 @@ void wyo_input_method_keyboard_grab_v2_set_keyboard(
 			keyboard_grab_send_keymap(keyboard_grab, keyboard);
 		}
 		keyboard_grab_send_repeat_info(keyboard_grab, keyboard);
-		keyboard_grab->keyboard_keymap.notify = handle_keyboard_keymap;
+		keyboard_grab->keyboard_keymap.notify = im_handle_keyboard_keymap;
 		wl_signal_add(&keyboard->events.keymap,
 			&keyboard_grab->keyboard_keymap);
 		keyboard_grab->keyboard_repeat_info.notify =
-			handle_keyboard_repeat_info;
+			im_handle_keyboard_repeat_info;
 		wl_signal_add(&keyboard->events.repeat_info,
 			&keyboard_grab->keyboard_repeat_info);
 		keyboard_grab->keyboard_destroy.notify =
