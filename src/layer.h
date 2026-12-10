@@ -3,16 +3,16 @@
 
 #include <stdbool.h>
 #include <wayland-server-core.h>
-#include <wlr/types/wlr_scene.h>
+#include "render.h"
 
 struct Server;
 struct wlr_layer_surface_v1;
-struct wlr_scene_layer_surface_v1;
+struct wyo_scene_layer_surface_v1;
 
 typedef struct LayerSurface {
 struct Server *server;
 struct wlr_layer_surface_v1 *layer_surface;
-struct wlr_scene_layer_surface_v1 *scene;
+struct wyo_scene_layer_surface_v1 *scene;
 struct wl_listener map;
 struct wl_listener unmap;
 struct wl_listener destroy;

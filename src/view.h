@@ -5,7 +5,7 @@
 #include <wayland-server.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
-#include <wlr/types/wlr_scene.h>
+#include "render.h"
 #if __has_include(<wlr/types/wlr_foreign_toplevel_management_v1.h>)
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #define WYO_HAS_FOREIGN_TOPLEVEL 1
@@ -32,9 +32,9 @@ typedef struct View {
     struct Output *output;
     struct Workspace *workspace;
     ViewType type;
-    struct wlr_scene_tree *root_tree;
-    struct wlr_scene_tree *scene_tree;
-    struct wlr_scene_rect *border[4];
+    struct wyo_scene_tree *root_tree;
+    struct wyo_scene_tree *scene_tree;
+    struct wyo_scene_rect *border[4];
     struct wl_listener scene_node_destroy;
     struct wl_list link;
 
@@ -71,7 +71,7 @@ typedef struct View {
     bool degenerate_hidden;
     struct Output *closing_output;
     struct wlr_buffer *close_buffer;
-    struct wlr_scene_buffer *closing_scene;
+    struct wyo_scene_buffer *closing_scene;
 
     AnimatedValue opacity;
     AnimatedValue anim_x;

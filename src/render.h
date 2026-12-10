@@ -12,4 +12,302 @@ bool output_try_direct_scanout(struct Output *output);
 void render_output_cleanup(struct Output *output);
 void render_cleanup(struct Server *server);
 
+
+#include <pixman.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <time.h>
+#include <wayland-server-core.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/render/wlr_texture.h>
+#include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_damage_ring.h>
+#include <wlr/types/wlr_linux_dmabuf_v1.h>
+#include <wlr/types/wlr_linux_drm_syncobj_v1.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_presentation_time.h>
+#include <wlr/types/wlr_color_management_v1.h>
+#include <wlr/types/wlr_color_representation_v1.h>
+#include <wlr/types/wlr_alpha_modifier_v1.h>
+#include <wlr/util/addon.h>
+#include <wlr/util/box.h>
+
+struct wlr_output_layout;
+struct wlr_output_layout_output;
+struct wlr_xdg_surface;
+struct wlr_layer_surface_v1;
+struct wlr_drag_icon;
+struct wlr_swapchain;
+
+struct wyo_scene;
+struct wyo_scene_node;
+struct wyo_scene_tree;
+struct wyo_scene_buffer;
+struct wyo_scene_rect;
+struct wyo_scene_surface;
+struct wyo_scene_output;
+struct wyo_scene_output_layout;
+
+typedef bool (*wyo_scene_buffer_point_accepts_input_func_t)(
+	struct wyo_scene_buffer *buffer, double *sx, double *sy);
+
+typedef void (*wyo_scene_buffer_iterator_func_t)(
+	struct wyo_scene_buffer *buffer, int sx, int sy, void *user_data);
+
+enum wyo_scene_node_type {
+	WYO_SCENE_NODE_TREE,
+	WYO_SCENE_NODE_RECT,
+	WYO_SCENE_NODE_BUFFER,
+};
+
+struct wyo_scene_node {
+	enum wyo_scene_node_type type;
+	struct wyo_scene_tree *parent;
+
+	struct wl_list link;
+
+	bool enabled;
+	int x, y;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+	struct wlr_addon_set addons;
+
+	pixman_region32_t visible;
+};
+
+enum wyo_scene_debug_damage_option {
+	WYO_SCENE_DEBUG_DAMAGE_NONE,
+	WYO_SCENE_DEBUG_DAMAGE_RERENDER,
+	WYO_SCENE_DEBUG_DAMAGE_HIGHLIGHT
+};
+
+struct wyo_scene_tree {
+	struct wyo_scene_node node;
+	struct wl_list children;
+};
+
+struct wyo_scene {
+	struct wyo_scene_tree tree;
+	struct wl_list outputs;
+
+	struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1;
+
+	bool restack_xwayland_surfaces;
+
+	struct wl_listener linux_dmabuf_v1_destroy;
+
+	enum wyo_scene_debug_damage_option debug_damage_option;
+	bool direct_scanout;
+	bool calculate_visibility;
+	bool highlight_transparent_region;
+};
+
+struct wyo_scene_surface {
+	struct wyo_scene_buffer *buffer;
+	struct wlr_surface *surface;
+
+	struct wlr_box clip;
+
+	struct wlr_addon addon;
+
+	struct wl_listener outputs_update;
+	struct wl_listener output_sample;
+	struct wl_listener frame_done;
+	struct wl_listener surface_destroy;
+	struct wl_listener surface_commit;
+};
+
+struct wyo_scene_rect {
+	struct wyo_scene_node node;
+	int width, height;
+	float color[4];
+};
+
+struct wyo_scene_outputs_update_event {
+	struct wyo_scene_output **active;
+	size_t size;
+};
+
+struct wyo_scene_output_sample_event {
+	struct wyo_scene_output *output;
+	bool direct_scanout;
+	struct wlr_drm_syncobj_timeline *release_timeline;
+	uint64_t release_point;
+};
+
+struct wyo_scene_frame_done_event {
+	struct wyo_scene_output *output;
+	struct timespec when;
+};
+
+struct wyo_scene_buffer {
+	struct wyo_scene_node node;
+
+	struct wlr_buffer *buffer;
+
+	struct {
+		struct wl_signal outputs_update;
+		struct wl_signal output_enter;
+		struct wl_signal output_leave;
+		struct wl_signal output_sample;
+		struct wl_signal frame_done;
+	} events;
+
+	wyo_scene_buffer_point_accepts_input_func_t point_accepts_input;
+
+	struct wyo_scene_output *primary_output;
+
+	float opacity;
+	enum wlr_scale_filter_mode filter_mode;
+	struct wlr_fbox src_box;
+	int dst_width, dst_height;
+	enum wl_output_transform transform;
+	pixman_region32_t opaque_region;
+	enum wlr_color_transfer_function transfer_function;
+	enum wlr_color_named_primaries primaries;
+	enum wlr_color_encoding color_encoding;
+	enum wlr_color_range color_range;
+
+	uint64_t active_outputs;
+	struct wlr_texture *texture;
+	struct wlr_linux_dmabuf_feedback_v1_init_options prev_feedback_options;
+
+	bool own_buffer;
+	int buffer_width, buffer_height;
+	bool buffer_is_opaque;
+
+	struct wlr_drm_syncobj_timeline *wait_timeline;
+	uint64_t wait_point;
+
+	struct wl_listener buffer_release;
+	struct wl_listener renderer_destroy;
+
+	bool is_single_pixel_buffer;
+	uint32_t single_pixel_buffer_color[4];
+};
+
+struct wyo_scene_output {
+	struct wlr_output *output;
+	struct wl_list link;
+	struct wyo_scene *scene;
+	struct wlr_addon addon;
+
+	struct wlr_damage_ring damage_ring;
+
+	int x, y;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+	pixman_region32_t pending_commit_damage;
+
+	uint8_t index;
+
+	uint8_t dmabuf_feedback_debounce;
+	bool prev_scanout;
+
+	struct wl_listener output_commit;
+	struct wl_listener output_damage;
+	struct wl_listener output_needs_frame;
+
+	struct wl_list damage_highlight_regions;
+
+	struct wl_array render_list;
+
+	struct wlr_drm_syncobj_timeline *in_timeline;
+	uint64_t in_point;
+	struct wlr_drm_syncobj_timeline *out_timeline;
+	uint64_t out_point;
+
+	struct wlr_swapchain *swapchain;
+};
+
+struct wyo_scene_timer {
+	int64_t pre_render_duration;
+	struct wlr_render_timer *render_timer;
+};
+
+struct wyo_scene_layer_surface_v1 {
+	struct wyo_scene_tree *tree;
+	struct wlr_layer_surface_v1 *layer_surface;
+
+	struct wl_listener tree_destroy;
+	struct wl_listener layer_surface_destroy;
+	struct wl_listener layer_surface_map;
+	struct wl_listener layer_surface_unmap;
+};
+
+struct wyo_scene_output_state_options {
+	struct wyo_scene_timer *timer;
+	struct wlr_swapchain *swapchain;
+};
+
+void wyo_scene_node_destroy(struct wyo_scene_node *node);
+void wyo_scene_node_set_enabled(struct wyo_scene_node *node, bool enabled);
+void wyo_scene_node_set_position(struct wyo_scene_node *node, int x, int y);
+void wyo_scene_node_place_above(struct wyo_scene_node *node, struct wyo_scene_node *sibling);
+void wyo_scene_node_place_below(struct wyo_scene_node *node, struct wyo_scene_node *sibling);
+void wyo_scene_node_raise_to_top(struct wyo_scene_node *node);
+void wyo_scene_node_lower_to_bottom(struct wyo_scene_node *node);
+void wyo_scene_node_reparent(struct wyo_scene_node *node, struct wyo_scene_tree *new_parent);
+bool wyo_scene_node_coords(struct wyo_scene_node *node, int *lx, int *ly);
+void wyo_scene_node_for_each_buffer(struct wyo_scene_node *node,
+	wyo_scene_buffer_iterator_func_t iterator, void *user_data);
+struct wyo_scene_node *wyo_scene_node_at(struct wyo_scene_node *node,
+	double lx, double ly, double *nx, double *ny);
+struct wyo_scene *wyo_scene_create(void);
+void wyo_scene_set_linux_dmabuf_v1(struct wyo_scene *scene, struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1);
+struct wyo_scene_tree *wyo_scene_tree_create(struct wyo_scene_tree *parent);
+struct wyo_scene_surface *wyo_scene_surface_create(struct wyo_scene_tree *parent, struct wlr_surface *surface);
+struct wyo_scene_buffer *wyo_scene_buffer_from_node(struct wyo_scene_node *node);
+struct wyo_scene_tree *wyo_scene_tree_from_node(struct wyo_scene_node *node);
+struct wyo_scene_rect *wyo_scene_rect_from_node(struct wyo_scene_node *node);
+struct wyo_scene_surface *wyo_scene_surface_try_from_buffer(struct wyo_scene_buffer *scene_buffer);
+void wyo_scene_surface_send_frame_done(struct wyo_scene_surface *scene_surface, const struct timespec *when);
+struct wyo_scene_rect *wyo_scene_rect_create(struct wyo_scene_tree *parent, int width, int height, const float color[static 4]);
+void wyo_scene_rect_set_size(struct wyo_scene_rect *rect, int width, int height);
+void wyo_scene_rect_set_color(struct wyo_scene_rect *rect, const float color[static 4]);
+struct wyo_scene_buffer *wyo_scene_buffer_create(struct wyo_scene_tree *parent, struct wlr_buffer *buffer);
+void wyo_scene_buffer_set_buffer(struct wyo_scene_buffer *scene_buffer, struct wlr_buffer *buffer);
+void wyo_scene_buffer_set_buffer_with_damage(struct wyo_scene_buffer *scene_buffer, struct wlr_buffer *buffer, const pixman_region32_t *region);
+struct wyo_scene_buffer_set_buffer_options {
+	const pixman_region32_t *damage;
+	struct wlr_drm_syncobj_timeline *wait_timeline;
+	uint64_t wait_point;
+};
+void wyo_scene_buffer_set_buffer_with_options(struct wyo_scene_buffer *scene_buffer, struct wlr_buffer *buffer, const struct wyo_scene_buffer_set_buffer_options *options);
+void wyo_scene_buffer_set_opaque_region(struct wyo_scene_buffer *scene_buffer, const pixman_region32_t *region);
+void wyo_scene_buffer_set_source_box(struct wyo_scene_buffer *scene_buffer, const struct wlr_fbox *box);
+void wyo_scene_buffer_set_dest_size(struct wyo_scene_buffer *scene_buffer, int width, int height);
+void wyo_scene_buffer_set_transform(struct wyo_scene_buffer *scene_buffer, enum wl_output_transform transform);
+void wyo_scene_buffer_set_opacity(struct wyo_scene_buffer *scene_buffer, float opacity);
+void wyo_scene_buffer_set_filter_mode(struct wyo_scene_buffer *scene_buffer, enum wlr_scale_filter_mode filter_mode);
+void wyo_scene_buffer_send_frame_done(struct wyo_scene_buffer *scene_buffer, struct wyo_scene_frame_done_event *event);
+struct wyo_scene_output *wyo_scene_output_create(struct wyo_scene *scene, struct wlr_output *output);
+void wyo_scene_output_destroy(struct wyo_scene_output *scene_output);
+void wyo_scene_output_set_position(struct wyo_scene_output *scene_output, int lx, int ly);
+bool wyo_scene_output_needs_frame(struct wyo_scene_output *scene_output);
+bool wyo_scene_output_commit(struct wyo_scene_output *scene_output, const struct wyo_scene_output_state_options *options);
+bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output, struct wlr_output_state *state, const struct wyo_scene_output_state_options *options);
+int64_t wyo_scene_timer_get_duration_ns(struct wyo_scene_timer *timer);
+void wyo_scene_timer_finish(struct wyo_scene_timer *timer);
+void wyo_scene_output_send_frame_done(struct wyo_scene_output *scene_output, struct timespec *now);
+void wyo_scene_output_for_each_buffer(struct wyo_scene_output *scene_output, wyo_scene_buffer_iterator_func_t iterator, void *user_data);
+struct wyo_scene_output *wyo_scene_get_scene_output(struct wyo_scene *scene, struct wlr_output *output);
+struct wyo_scene_output_layout *wyo_scene_attach_output_layout(struct wyo_scene *scene, struct wlr_output_layout *output_layout);
+void wyo_scene_output_layout_add_output(struct wyo_scene_output_layout *sol, struct wlr_output_layout_output *lo, struct wyo_scene_output *so);
+struct wyo_scene_tree *wyo_scene_subsurface_tree_create(struct wyo_scene_tree *parent, struct wlr_surface *surface);
+void wyo_scene_subsurface_tree_set_clip(struct wyo_scene_node *node, const struct wlr_box *clip);
+struct wyo_scene_tree *wyo_scene_xdg_surface_create(struct wyo_scene_tree *parent, struct wlr_xdg_surface *xdg_surface);
+struct wyo_scene_layer_surface_v1 *wyo_scene_layer_surface_v1_create(struct wyo_scene_tree *parent, struct wlr_layer_surface_v1 *layer_surface);
+void wyo_scene_layer_surface_v1_configure(struct wyo_scene_layer_surface_v1 *scene_layer_surface, const struct wlr_box *full_area, struct wlr_box *usable_area);
+
+
 #endif

@@ -11,7 +11,7 @@
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/render/pass.h>
-#include <wlr/types/wlr_scene.h>
+#include "render.h"
 #include <wlr/types/wlr_buffer.h>
 
 bool wallpaper_load_file(
@@ -133,22 +133,22 @@ void wallpaper_configure_output(Output *output) {
 	Server *server = output->server;
 	if (!server->wallpaper_buffer || server->wallpaper_width <= 0 || server->wallpaper_height <= 0) {
 		if (output->wallpaper) {
-			wlr_scene_node_destroy(&output->wallpaper->node);
+			wyo_scene_node_destroy(&output->wallpaper->node);
 			output->wallpaper = NULL;
 			output->wallpaper_buffer = NULL;
 		}
 		return;
 	}
 	if (output->wallpaper && output->wallpaper_buffer != server->wallpaper_buffer) {
-		wlr_scene_node_destroy(&output->wallpaper->node);
+		wyo_scene_node_destroy(&output->wallpaper->node);
 		output->wallpaper = NULL;
 		output->wallpaper_buffer = NULL;
 	}
 	if (!output->wallpaper) {
-		output->wallpaper = wlr_scene_buffer_create(server->scene_tree, server->wallpaper_buffer);
+		output->wallpaper = wyo_scene_buffer_create(server->scene_tree, server->wallpaper_buffer);
 		if (!output->wallpaper) return;
 		output->wallpaper_buffer = server->wallpaper_buffer;
-		wlr_scene_node_lower_to_bottom(&output->wallpaper->node);
+		wyo_scene_node_lower_to_bottom(&output->wallpaper->node);
 	}
 	int tex_w = server->wallpaper_width;
 	int tex_h = server->wallpaper_height;
@@ -158,9 +158,9 @@ void wallpaper_configure_output(Output *output) {
 	WallpaperMode mode = server->config.wallpaper_mode;
 	if (mode == WALLPAPER_MODE_TILE) mode = WALLPAPER_MODE_FILL;
 	if (mode == WALLPAPER_MODE_STRETCH) {
-		wlr_scene_node_set_position(&output->wallpaper->node, output->x, output->y);
-		wlr_scene_buffer_set_source_box(output->wallpaper, NULL);
-		wlr_scene_buffer_set_dest_size(output->wallpaper, out_w, out_h);
+		wyo_scene_node_set_position(&output->wallpaper->node, output->x, output->y);
+		wyo_scene_buffer_set_source_box(output->wallpaper, NULL);
+		wyo_scene_buffer_set_dest_size(output->wallpaper, out_w, out_h);
 		return;
 	}
 	if (mode == WALLPAPER_MODE_FILL) {
@@ -172,9 +172,9 @@ void wallpaper_configure_output(Output *output) {
 		double src_x = ((double)tex_w - src_w) / 2.0;
 		double src_y = ((double)tex_h - src_h) / 2.0;
 		struct wlr_fbox box = { .x = src_x, .y = src_y, .width = src_w, .height = src_h };
-		wlr_scene_node_set_position(&output->wallpaper->node, output->x, output->y);
-		wlr_scene_buffer_set_source_box(output->wallpaper, &box);
-		wlr_scene_buffer_set_dest_size(output->wallpaper, out_w, out_h);
+		wyo_scene_node_set_position(&output->wallpaper->node, output->x, output->y);
+		wyo_scene_buffer_set_source_box(output->wallpaper, &box);
+		wyo_scene_buffer_set_dest_size(output->wallpaper, out_w, out_h);
 		return;
 	}
 	if (mode == WALLPAPER_MODE_FIT) {
@@ -185,14 +185,14 @@ void wallpaper_configure_output(Output *output) {
 		int dest_h = (int)((double)tex_h * scale);
 		int x = output->x + (out_w - dest_w) / 2;
 		int y = output->y + (out_h - dest_h) / 2;
-		wlr_scene_node_set_position(&output->wallpaper->node, x, y);
-		wlr_scene_buffer_set_source_box(output->wallpaper, NULL);
-		wlr_scene_buffer_set_dest_size(output->wallpaper, dest_w, dest_h);
+		wyo_scene_node_set_position(&output->wallpaper->node, x, y);
+		wyo_scene_buffer_set_source_box(output->wallpaper, NULL);
+		wyo_scene_buffer_set_dest_size(output->wallpaper, dest_w, dest_h);
 		return;
 	}
 	int x = output->x + (out_w - tex_w) / 2;
 	int y = output->y + (out_h - tex_h) / 2;
-	wlr_scene_node_set_position(&output->wallpaper->node, x, y);
-	wlr_scene_buffer_set_source_box(output->wallpaper, NULL);
-	wlr_scene_buffer_set_dest_size(output->wallpaper, tex_w, tex_h);
+	wyo_scene_node_set_position(&output->wallpaper->node, x, y);
+	wyo_scene_buffer_set_source_box(output->wallpaper, NULL);
+	wyo_scene_buffer_set_dest_size(output->wallpaper, tex_w, tex_h);
 }

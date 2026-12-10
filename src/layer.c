@@ -4,7 +4,7 @@
 #include "listener.h"
 #include <stdlib.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
-#include <wlr/types/wlr_scene.h>
+#include "render.h"
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
 
@@ -15,7 +15,7 @@ static void handle_layer_map(struct wl_listener *listener, void *data) {
 	(void)data;
 	layer->mapped = true;
 	if (layer->scene) {
-		wlr_scene_node_set_enabled(&layer->scene->tree->node, true);
+		wyo_scene_node_set_enabled(&layer->scene->tree->node, true);
 	}
 	if (layer->server && !layer->server->shutting_down && layer->layer_surface && layer->layer_surface->current.keyboard_interactive) {
 		server_focus_surface(layer->server, layer->layer_surface->surface);
@@ -29,7 +29,7 @@ LayerSurface *layer = wl_container_of(listener, layer, unmap);
 layer->mapped = false;
 layer->configured_once = false;
 if (layer->scene) {
-wlr_scene_node_set_enabled(&layer->scene->tree->node, false);
+wyo_scene_node_set_enabled(&layer->scene->tree->node, false);
 }
 if (layer->server && layer->layer_surface &&
     layer->server->focused_surface == layer->layer_surface->surface) {
@@ -91,8 +91,8 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
 LayerSurface *layer = wl_container_of(listener, layer, new_popup);
 struct wlr_xdg_popup *popup = data;
 if (!popup || !popup->base || popup->base->data) return;
-struct wlr_scene_tree *parent = layer->scene ? layer->scene->tree : layer->server->scene_tree;
-struct wlr_scene_tree *popup_tree = wlr_scene_xdg_surface_create(parent, popup->base);
+struct wyo_scene_tree *parent = layer->scene ? layer->scene->tree : layer->server->scene_tree;
+struct wyo_scene_tree *popup_tree = wyo_scene_xdg_surface_create(parent, popup->base);
 if (popup_tree) {
 popup->base->data = popup_tree;
 }
@@ -113,15 +113,15 @@ static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
         layer_surface->output = server->active_output->wlr_output;
     }
 
-    struct wlr_scene_tree *parent = server->layer_tree ? server->layer_tree : server->scene_tree;
+    struct wyo_scene_tree *parent = server->layer_tree ? server->layer_tree : server->scene_tree;
 
-    layer->scene = wlr_scene_layer_surface_v1_create(parent, layer_surface);
+    layer->scene = wyo_scene_layer_surface_v1_create(parent, layer_surface);
     if (!layer->scene) {
         free(layer);
         return;
     }
 
-    wlr_scene_node_set_enabled(&layer->scene->tree->node, false);
+    wyo_scene_node_set_enabled(&layer->scene->tree->node, false);
 
     layer_surface->data = layer;
 
@@ -269,7 +269,7 @@ bool layer_shell_arrange(Server *server) {
                         ls->last_layer == state->layer;
 
                     if (!unchanged) {
-                        wlr_scene_layer_surface_v1_configure(ls->scene, &full_area, &usable_area);
+                        wyo_scene_layer_surface_v1_configure(ls->scene, &full_area, &usable_area);
 
                         ls->configured_once = true;
                         ls->last_full_x = full_area.x;
@@ -290,10 +290,10 @@ bool layer_shell_arrange(Server *server) {
                         ls->last_margin_left = state->margin.left;
                         ls->last_layer = state->layer;
                     }
-                    wlr_scene_node_raise_to_top(&ls->scene->tree->node);
+                    wyo_scene_node_raise_to_top(&ls->scene->tree->node);
                 } else {
                     struct wlr_box dummy = usable_area;
-                    wlr_scene_layer_surface_v1_configure(ls->scene, &full_area, &dummy);
+                    wyo_scene_layer_surface_v1_configure(ls->scene, &full_area, &dummy);
                 }
             }
         }

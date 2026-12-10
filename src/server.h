@@ -14,7 +14,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
-#include <wlr/types/wlr_scene.h>
+#include "render.h"
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
@@ -99,15 +99,15 @@ typedef struct Server {
     struct wlr_subcompositor *subcompositor;
     struct wlr_data_device_manager *data_device_manager;
     struct wlr_output_layout *output_layout;
-    struct wlr_scene *scene;
-    struct wlr_scene_tree *scene_tree;
-    struct wlr_scene_tree *view_tree;
-    struct wlr_scene_tree *tiled_tree;
-    struct wlr_scene_tree *floating_tree;
-    struct wlr_scene_tree *layer_tree;
-    struct wlr_scene_tree *fullscreen_tree;
-    struct wlr_scene_output_layout *scene_layout;
-    struct wlr_scene_rect *background;
+    struct wyo_scene *scene;
+    struct wyo_scene_tree *scene_tree;
+    struct wyo_scene_tree *view_tree;
+    struct wyo_scene_tree *tiled_tree;
+    struct wyo_scene_tree *floating_tree;
+    struct wyo_scene_tree *layer_tree;
+    struct wyo_scene_tree *fullscreen_tree;
+    struct wyo_scene_output_layout *scene_layout;
+    struct wyo_scene_rect *background;
     struct wlr_xdg_shell *xdg_shell;
     struct wlr_seat *seat;
     struct wlr_cursor *cursor;
@@ -167,7 +167,7 @@ typedef struct Server {
     struct wl_listener drag_motion;
     struct wl_listener drag_drop;
     struct wl_listener drag_destroy;
-    struct wlr_scene_tree *drag_icon_tree;
+    struct wyo_scene_tree *drag_icon_tree;
     bool dnd_active;
     bool cursor_hidden;
     bool cursor_restore_pending;

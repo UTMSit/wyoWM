@@ -108,7 +108,7 @@ void workspace_add_view(Workspace *ws, View *view) {
     dwindle_add_view(&ws->layout, view);
 
     if (!ws->output && view->root_tree) {
-        wlr_scene_node_set_enabled(&view->root_tree->node, false);
+        wyo_scene_node_set_enabled(&view->root_tree->node, false);
     }
 }
 
@@ -285,7 +285,7 @@ void workspace_hide(Workspace *ws) {
 	wl_list_for_each(view, &server->views, link) {
 		if (view->workspace == ws && view->output == out && view->mapped && !view->sticky) {
 			if (view->root_tree) {
-				wlr_scene_node_set_enabled(&view->root_tree->node, false);
+				wyo_scene_node_set_enabled(&view->root_tree->node, false);
 			}
 			view->output = NULL;
 		}
@@ -308,7 +308,7 @@ void workspace_show(Workspace *ws, Output *out) {
 		if (view->workspace == ws && view->mapped && !view->sticky) {
 			view->output = out;
 			if (view->root_tree) {
-				wlr_scene_node_set_enabled(&view->root_tree->node, true);
+				wyo_scene_node_set_enabled(&view->root_tree->node, true);
 			}
 			if (view->fullscreen) {
 				view_set_geometry(view, 0, 0, out->width, out->height);

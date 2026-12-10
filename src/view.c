@@ -45,8 +45,8 @@ static void handle_scene_node_destroy(struct wl_listener *listener, void *data);
 static void check_sticky(View *view);
 static void handle_surface_destroy(struct wl_listener *listener, void *data);
 
-typedef void (*scene_node_corner_radius_fn)(struct wlr_scene_node *node, float radius);
-typedef void (*scene_buffer_corner_radius_fn)(struct wlr_scene_buffer *buffer, float radius);
+typedef void (*scene_node_corner_radius_fn)(struct wyo_scene_node *node, float radius);
+typedef void (*scene_buffer_corner_radius_fn)(struct wyo_scene_buffer *buffer, float radius);
 
 static scene_node_corner_radius_fn resolve_node_corner_radius(void) {
     static scene_node_corner_radius_fn fn = NULL;
@@ -76,7 +76,7 @@ static bool corner_radius_supported(void) {
     return resolve_node_corner_radius() != NULL || resolve_buffer_corner_radius() != NULL;
 }
 
-static void apply_corner_radius_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+static void apply_corner_radius_buffer(struct wyo_scene_buffer *buffer, int x, int y, void *data) {
     (void)x;
     (void)y;
 
@@ -103,7 +103,7 @@ static void view_apply_corner_radius(View *view, double radius) {
 
         if (buffer_fn) {
             float r = (float)radius;
-            wlr_scene_node_for_each_buffer(&view->scene_tree->node, apply_corner_radius_buffer, &r);
+            wyo_scene_node_for_each_buffer(&view->scene_tree->node, apply_corner_radius_buffer, &r);
         }
     }
 }
@@ -389,8 +389,8 @@ static void popup_constrain_commit(struct wl_listener *listener, void *data) {
     wlr_xdg_popup_unconstrain_from_box(popup, &box);
 
     if (popup->base->data) {
-        struct wlr_scene_tree *tree = popup->base->data;
-        wlr_scene_node_raise_to_top(&tree->node);
+        struct wyo_scene_tree *tree = popup->base->data;
+        wyo_scene_node_raise_to_top(&tree->node);
     }
 
     popup_constrain_finish(pc);
@@ -419,7 +419,7 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
 
     if (!view || !popup || !popup->base || popup->base->data) return;
 
-    struct wlr_scene_tree *parent = view->scene_tree ? view->scene_tree : view->root_tree;
+    struct wyo_scene_tree *parent = view->scene_tree ? view->scene_tree : view->root_tree;
     if (!parent) return;
 
     if (popup->parent &&
@@ -429,7 +429,7 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
         parent = popup->parent->data;
     }
 
-    struct wlr_scene_tree *popup_tree = wlr_scene_xdg_surface_create(parent, popup->base);
+    struct wyo_scene_tree *popup_tree = wyo_scene_xdg_surface_create(parent, popup->base);
     if (!popup_tree) return;
 
     popup->base->data = popup_tree;
@@ -454,8 +454,8 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
         }
     }
 
-    wlr_scene_node_set_enabled(&popup_tree->node, true);
-    wlr_scene_node_raise_to_top(&popup_tree->node);
+    wyo_scene_node_set_enabled(&popup_tree->node, true);
+    wyo_scene_node_raise_to_top(&popup_tree->node);
 
     PopupConstrain *pc = calloc(1, sizeof(PopupConstrain));
     if (!pc) return;
@@ -473,20 +473,20 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
     wl_signal_add(&popup->base->events.destroy, &pc->destroy);
 }
 
-static void apply_buffer_opacity(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+static void apply_buffer_opacity(struct wyo_scene_buffer *buffer, int x, int y, void *data) {
     (void)x;
     (void)y;
     float opacity = *(const float *)data;
     if (opacity < 0.0f) opacity = 0.0f;
     if (opacity > 1.0f) opacity = 1.0f;
-    wlr_scene_buffer_set_opacity(buffer, opacity);
+    wyo_scene_buffer_set_opacity(buffer, opacity);
 }
 
 void view_apply_opacity(View *view) {
     if (!view || !view->scene_tree) return;
 
     float opacity = (float)view->opacity.current;
-    wlr_scene_node_for_each_buffer(&view->scene_tree->node, apply_buffer_opacity, &opacity);
+    wyo_scene_node_for_each_buffer(&view->scene_tree->node, apply_buffer_opacity, &opacity);
 }
 
 static void view_schedule_frame(View *view) {
@@ -501,7 +501,7 @@ static void view_schedule_frame(View *view) {
 static const float fallback_border_focused[4] = { 0.4f, 0.6f, 1.0f, 1.0f };
 static const float fallback_border_unfocused[4] = { 0.3f, 0.3f, 0.35f, 1.0f };
 
-static struct wlr_scene_buffer *view_find_surface_buffer(View *view) {
+static struct wyo_scene_buffer *view_find_surface_buffer(View *view) {
 	if (!view || !view->scene_tree) return NULL;
 
 	struct wlr_surface *root = NULL;
@@ -515,11 +515,11 @@ static struct wlr_scene_buffer *view_find_surface_buffer(View *view) {
 #endif
 	if (!root) return NULL;
 
-	struct wlr_scene_node *child;
+	struct wyo_scene_node *child;
 	wl_list_for_each(child, &view->scene_tree->children, link) {
-		if (child->type != WLR_SCENE_NODE_BUFFER) continue;
-		struct wlr_scene_buffer *sb = wlr_scene_buffer_from_node(child);
-		struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(sb);
+		if (child->type != WYO_SCENE_NODE_BUFFER) continue;
+		struct wyo_scene_buffer *sb = wyo_scene_buffer_from_node(child);
+		struct wyo_scene_surface *ss = wyo_scene_surface_try_from_buffer(sb);
 		if (ss && ss->surface == root) return sb;
 	}
 
@@ -528,7 +528,7 @@ static struct wlr_scene_buffer *view_find_surface_buffer(View *view) {
 
 static void view_cache_buffer(View *view) {
     if (!view) return;
-    struct wlr_scene_buffer *sb = view_find_surface_buffer(view);
+    struct wyo_scene_buffer *sb = view_find_surface_buffer(view);
     if (!sb || !sb->buffer) return;
     if (view->close_buffer == sb->buffer) return;
     struct wlr_buffer *old = view->close_buffer;
@@ -559,7 +559,7 @@ static void view_apply_geometry(View *view) {
 	int vh = 0;
 	view_visual_size(view, &vw, &vh);
 
-	struct wlr_scene_buffer *sb = view_find_surface_buffer(view);
+	struct wyo_scene_buffer *sb = view_find_surface_buffer(view);
 
 	/*
 	 * While a resize is dragged, never scale the client's buffer to the
@@ -571,7 +571,7 @@ static void view_apply_geometry(View *view) {
 	if (sb && sb->buffer && view->server && view->server->drag.active &&
 	    view->server->drag.resize && view->server->drag.view == view) {
 		DragState *drag = &view->server->drag;
-		struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(sb);
+		struct wyo_scene_surface *ss = wyo_scene_surface_try_from_buffer(sb);
 		int nw = ss && ss->surface ? ss->surface->current.width : sb->buffer->width;
 		int nh = ss && ss->surface ? ss->surface->current.height : sb->buffer->height;
 		if (nw <= 0) nw = sb->buffer->width;
@@ -582,8 +582,8 @@ static void view_apply_geometry(View *view) {
 		if (drag->resize_left) x += view->width - nw;
 		if (drag->resize_top) y += view->height - nh;
 
-		wlr_scene_node_set_position(&view->root_tree->node, x, y);
-		wlr_scene_buffer_set_dest_size(sb, nw, nh);
+		wyo_scene_node_set_position(&view->root_tree->node, x, y);
+		wyo_scene_buffer_set_dest_size(sb, nw, nh);
 		return;
 	}
 
@@ -597,11 +597,11 @@ static void view_apply_geometry(View *view) {
 	int old_y = view->root_tree->node.y;
 
 	if (x != old_x || y != old_y) {
-		wlr_scene_node_set_position(&view->root_tree->node, x, y);
+		wyo_scene_node_set_position(&view->root_tree->node, x, y);
 	}
 
 	if (sb && sb->buffer) {
-		wlr_scene_buffer_set_dest_size(sb, vw, vh);
+		wyo_scene_buffer_set_dest_size(sb, vw, vh);
 	}
 }
 
@@ -646,7 +646,7 @@ static void view_update_border(View *view) {
 	bool enabled_changed = false;
 	for (int i = 0; i < 4; i++) {
 		if (view->border[i] && view->border[i]->node.enabled != enabled) {
-			wlr_scene_node_set_enabled(&view->border[i]->node, enabled);
+			wyo_scene_node_set_enabled(&view->border[i]->node, enabled);
 			enabled_changed = true;
 		}
 	}
@@ -666,20 +666,20 @@ static void view_update_border(View *view) {
 	if (horizontal_width < 0) horizontal_width = 0;
 	if (vertical_height < 0) vertical_height = 0;
 	if (view->border[0]) {
-		wlr_scene_rect_set_size(view->border[0], horizontal_width, border_width);
-		wlr_scene_node_set_position(&view->border[0]->node, -border_width + radius, -border_width);
+		wyo_scene_rect_set_size(view->border[0], horizontal_width, border_width);
+		wyo_scene_node_set_position(&view->border[0]->node, -border_width + radius, -border_width);
 	}
 	if (view->border[1]) {
-		wlr_scene_rect_set_size(view->border[1], horizontal_width, border_width);
-		wlr_scene_node_set_position(&view->border[1]->node, -border_width + radius, h);
+		wyo_scene_rect_set_size(view->border[1], horizontal_width, border_width);
+		wyo_scene_node_set_position(&view->border[1]->node, -border_width + radius, h);
 	}
 	if (view->border[2]) {
-		wlr_scene_rect_set_size(view->border[2], border_width, vertical_height);
-		wlr_scene_node_set_position(&view->border[2]->node, -border_width, radius);
+		wyo_scene_rect_set_size(view->border[2], border_width, vertical_height);
+		wyo_scene_node_set_position(&view->border[2]->node, -border_width, radius);
 	}
 	if (view->border[3]) {
-		wlr_scene_rect_set_size(view->border[3], border_width, vertical_height);
-		wlr_scene_node_set_position(&view->border[3]->node, w, radius);
+		wyo_scene_rect_set_size(view->border[3], border_width, vertical_height);
+		wyo_scene_node_set_position(&view->border[3]->node, w, radius);
 	}
 	float t = (float)clamp01(view->border_blend.current);
 	float color[4];
@@ -688,7 +688,7 @@ static void view_update_border(View *view) {
 	}
 	for (int i = 0; i < 4; i++) {
 		if (view->border[i]) {
-			wlr_scene_rect_set_color(view->border[i], color);
+			wyo_scene_rect_set_color(view->border[i], color);
 		}
 	}
 	if (enabled_changed) {
@@ -727,7 +727,7 @@ static void handle_xwayland_associate(struct wl_listener *listener, void *data) 
     (void)data;
     struct wlr_xwayland_surface *xsurface = view->xwayland.xsurface;
     if (!xsurface || !xsurface->surface) return;
-    view->scene_tree = wlr_scene_subsurface_tree_create(view->root_tree, xsurface->surface);
+    view->scene_tree = wyo_scene_subsurface_tree_create(view->root_tree, xsurface->surface);
     if (view->scene_tree) {
         wl_list_init(&view->scene_node_destroy.link);
         view->scene_node_destroy.notify = handle_scene_node_destroy;
@@ -768,7 +768,7 @@ static void handle_xwayland_dissociate(struct wl_listener *listener, void *data)
         view->close_buffer = NULL;
     }
     if (view->scene_tree) {
-        wlr_scene_node_destroy(&view->scene_tree->node);
+        wyo_scene_node_destroy(&view->scene_tree->node);
         view->scene_tree = NULL;
     }
 }
@@ -789,10 +789,10 @@ static void xwayland_reveal_degenerate(View *view) {
 
 	view->degenerate_hidden = false;
 	if (view->root_tree) {
-		wlr_scene_node_set_enabled(&view->root_tree->node, true);
+		wyo_scene_node_set_enabled(&view->root_tree->node, true);
 	}
 	if (view->scene_tree) {
-		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
+		wyo_scene_node_set_enabled(&view->scene_tree->node, true);
 	}
 	if (view->server && !view->server->shutting_down) {
 		server_view_mapped(view->server, view);
@@ -850,7 +850,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	if (width > 0 && height > 0 && (width < 8 || height < 8)) {
 		view->degenerate_hidden = true;
 		if (view->root_tree) {
-			wlr_scene_node_set_enabled(&view->root_tree->node, false);
+			wyo_scene_node_set_enabled(&view->root_tree->node, false);
 		}
 		return;
 	}
@@ -859,7 +859,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	view_apply_opacity(view);
 
 	if (view->scene_tree) {
-		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
+		wyo_scene_node_set_enabled(&view->scene_tree->node, true);
 	}
 
 	server_view_mapped(view->server, view);
@@ -881,7 +881,7 @@ static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
     view->mapped = false;
     view->degenerate_hidden = false;
     x11_popup_forget(view->server, view);
-    struct wlr_scene_buffer *sb = view_find_surface_buffer(view);
+    struct wyo_scene_buffer *sb = view_find_surface_buffer(view);
     struct wlr_buffer *buf = sb ? sb->buffer : NULL;
     if (!buf) {
         buf = view->close_buffer;
@@ -899,9 +899,9 @@ static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
                 wlr_buffer_unlock(old);
             }
         }
-        view->closing_scene = wlr_scene_buffer_create(view->root_tree, buf);
+        view->closing_scene = wyo_scene_buffer_create(view->root_tree, buf);
         if (view->closing_scene) {
-            wlr_scene_buffer_set_dest_size(view->closing_scene, view->width, view->height);
+            wyo_scene_buffer_set_dest_size(view->closing_scene, view->width, view->height);
             view->closing = true;
             view->closing_output = view->output;
             view_play_close_animation(view);
@@ -910,7 +910,7 @@ static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
         }
     }
     if (view->scene_tree) {
-        wlr_scene_node_set_enabled(&view->scene_tree->node, false);
+        wyo_scene_node_set_enabled(&view->scene_tree->node, false);
     }
     server_view_unmapped(view->server, view);
 }
@@ -980,19 +980,19 @@ View *view_create_xwayland(Server *server, struct wlr_xwayland_surface *xsurface
     view->xwayland.xsurface = xsurface;
     view->width = xsurface->width > 0 ? xsurface->width : 800;
     view->height = xsurface->height > 0 ? xsurface->height : 600;
-    struct wlr_scene_tree *view_parent = server->tiled_tree;
+    struct wyo_scene_tree *view_parent = server->tiled_tree;
     if (!view_parent) {
 	view_parent = server->view_tree;
     }
     if (!view_parent) {
 	view_parent = server->scene_tree;
     }
-    view->root_tree = wlr_scene_tree_create(view_parent);
+    view->root_tree = wyo_scene_tree_create(view_parent);
     if (!view->root_tree) { free(view); return NULL; }
     for (int i = 0; i < 4; i++) {
-        view->border[i] = wlr_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
-        if (!view->border[i]) { wlr_scene_node_destroy(&view->root_tree->node); free(view); return NULL; }
-        wlr_scene_node_set_enabled(&view->border[i]->node, false);
+        view->border[i] = wyo_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
+        if (!view->border[i]) { wyo_scene_node_destroy(&view->root_tree->node); free(view); return NULL; }
+        wyo_scene_node_set_enabled(&view->border[i]->node, false);
     }
     animation_init(&view->opacity, 0.0);
     animation_init(&view->anim_x, 0.0);
@@ -1064,33 +1064,33 @@ View *view_create_xdg(Server *server, struct wlr_xdg_surface *xdg_surface, struc
     view->xdg.toplevel = toplevel;
     view->xdg.listeners_initialized = false;
 
-    struct wlr_scene_tree *view_parent = server->tiled_tree;
+    struct wyo_scene_tree *view_parent = server->tiled_tree;
     if (!view_parent) {
 	view_parent = server->view_tree;
     }
     if (!view_parent) {
 	view_parent = server->scene_tree;
     }
-    view->root_tree = wlr_scene_tree_create(view_parent);
+    view->root_tree = wyo_scene_tree_create(view_parent);
     if (!view->root_tree) {
         free(view);
         return NULL;
     }
 
     for (int i = 0; i < 4; i++) {
-        view->border[i] = wlr_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
+        view->border[i] = wyo_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
         if (!view->border[i]) {
-            wlr_scene_node_destroy(&view->root_tree->node);
+            wyo_scene_node_destroy(&view->root_tree->node);
             free(view);
             return NULL;
         }
 
-        wlr_scene_node_set_enabled(&view->border[i]->node, false);
+        wyo_scene_node_set_enabled(&view->border[i]->node, false);
     }
 
-    view->scene_tree = wlr_scene_xdg_surface_create(view->root_tree, xdg_surface);
+    view->scene_tree = wyo_scene_xdg_surface_create(view->root_tree, xdg_surface);
     if (!view->scene_tree) {
-        wlr_scene_node_destroy(&view->root_tree->node);
+        wyo_scene_node_destroy(&view->root_tree->node);
         free(view);
         return NULL;
     }
@@ -1187,7 +1187,7 @@ void view_destroy(View *view) {
     view->closing = false;
     view->closing_output = NULL;
     if (view->closing_scene) {
-        wlr_scene_node_destroy(&view->closing_scene->node);
+        wyo_scene_node_destroy(&view->closing_scene->node);
         view->closing_scene = NULL;
     }
     if (view->close_buffer) {
@@ -1239,7 +1239,7 @@ void view_destroy(View *view) {
     view->decoration_mode_set = false;
 
     if (view->root_tree) {
-        wlr_scene_node_destroy(&view->root_tree->node);
+        wyo_scene_node_destroy(&view->root_tree->node);
         view->root_tree = NULL;
 
         for (int i = 0; i < 4; i++) {
@@ -1320,7 +1320,7 @@ void view_cleanup_for_shutdown(View *view) {
     view->decoration_mode_set = false;
 
     if (view->root_tree) {
-        wlr_scene_node_destroy(&view->root_tree->node);
+        wyo_scene_node_destroy(&view->root_tree->node);
         view->root_tree = NULL;
 
         for (int i = 0; i < 4; i++) {
@@ -1343,7 +1343,7 @@ void view_cleanup_for_shutdown(View *view) {
 void view_update_scene_parent(View *view) {
 	if (!view || !view->root_tree || !view->server) return;
 
-	struct wlr_scene_tree *desired = NULL;
+	struct wyo_scene_tree *desired = NULL;
 
 	if (view->fullscreen) {
 		desired = view->server->fullscreen_tree;
@@ -1364,7 +1364,7 @@ void view_update_scene_parent(View *view) {
 	if (!desired) return;
 
 	if (view->root_tree->node.parent != desired) {
-		wlr_scene_node_reparent(&view->root_tree->node, desired);
+		wyo_scene_node_reparent(&view->root_tree->node, desired);
 	}
 }
 
@@ -1556,9 +1556,9 @@ void view_focus(View *view) {
     if (!view) return;
 
     if (view->root_tree) {
-        wlr_scene_node_raise_to_top(&view->root_tree->node);
+        wyo_scene_node_raise_to_top(&view->root_tree->node);
     } else if (view->scene_tree) {
-        wlr_scene_node_raise_to_top(&view->scene_tree->node);
+        wyo_scene_node_raise_to_top(&view->scene_tree->node);
     }
 
     if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel && view->xdg.xdg_surface && view->xdg.xdg_surface->initialized) {
@@ -1778,7 +1778,7 @@ void view_apply_window_rules(View *view) {
             workspace_add_view(ws, view);
             view->tiled = true;
             if (!ws->output && view->root_tree) {
-                wlr_scene_node_set_enabled(&view->root_tree->node, false);
+                wyo_scene_node_set_enabled(&view->root_tree->node, false);
             }
             break;
         }
@@ -1893,7 +1893,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
  view->closing = false;
     view->closing_output = NULL;
     if (view->closing_scene) {
-        wlr_scene_node_destroy(&view->closing_scene->node);
+        wyo_scene_node_destroy(&view->closing_scene->node);
         view->closing_scene = NULL;
     }
     if (view->close_buffer) {
@@ -1901,7 +1901,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
         view->close_buffer = NULL;
     }
     if (view->root_tree) {
-        wlr_scene_node_set_enabled(&view->root_tree->node, true);
+        wyo_scene_node_set_enabled(&view->root_tree->node, true);
     }
 
 	view->mapped = true;
@@ -1910,7 +1910,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	view_apply_opacity(view);
 
 	if (view->scene_tree) {
-		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
+		wyo_scene_node_set_enabled(&view->scene_tree->node, true);
 	}
 
 	server_view_mapped(view->server, view);
@@ -1937,7 +1937,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
         view->fullscreen = false;
         view->saved_tiled = false;
     }
-    struct wlr_scene_buffer *sb = view_find_surface_buffer(view);
+    struct wyo_scene_buffer *sb = view_find_surface_buffer(view);
     struct wlr_buffer *buf = sb ? sb->buffer : NULL;
     if (!buf) {
         buf = view->close_buffer;
@@ -1955,9 +1955,9 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
                 wlr_buffer_unlock(old);
             }
         }
-        view->closing_scene = wlr_scene_buffer_create(view->root_tree, buf);
+        view->closing_scene = wyo_scene_buffer_create(view->root_tree, buf);
         if (view->closing_scene) {
-            wlr_scene_buffer_set_dest_size(view->closing_scene, view->width, view->height);
+            wyo_scene_buffer_set_dest_size(view->closing_scene, view->width, view->height);
             view->closing = true;
             view->closing_output = view->output;
             view_play_close_animation(view);
@@ -1966,7 +1966,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
         }
     }
     if (view->scene_tree) {
-        wlr_scene_node_set_enabled(&view->scene_tree->node, false);
+        wyo_scene_node_set_enabled(&view->scene_tree->node, false);
     }
     server_view_unmapped(view->server, view);
     view_foreign_destroy(view);
@@ -2058,7 +2058,7 @@ void view_toggle_fullscreen(View *view) {
 
 		view_update_scene_parent(view);
 		if (view->root_tree) {
-			wlr_scene_node_raise_to_top(&view->root_tree->node);
+			wyo_scene_node_raise_to_top(&view->root_tree->node);
 		}
 		server_arrange(server);
 		return;
@@ -2085,8 +2085,8 @@ void view_toggle_fullscreen(View *view) {
 	view_set_geometry(view, 0, 0, output->width, output->height);
 
 	if (view->root_tree && server->fullscreen_tree) {
-		wlr_scene_node_reparent(&view->root_tree->node, server->fullscreen_tree);
-		wlr_scene_node_raise_to_top(&view->root_tree->node);
+		wyo_scene_node_reparent(&view->root_tree->node, server->fullscreen_tree);
+		wyo_scene_node_raise_to_top(&view->root_tree->node);
 	}
 
 	server_arrange(server);
@@ -2148,7 +2148,7 @@ bool view_frame_update(View *view, int64_t now_ms) {
             view->closing = false;
             view->closing_output = NULL;
             if (view->closing_scene) {
-                wlr_scene_node_destroy(&view->closing_scene->node);
+                wyo_scene_node_destroy(&view->closing_scene->node);
                 view->closing_scene = NULL;
             }
             if (view->close_buffer) {
@@ -2157,7 +2157,7 @@ bool view_frame_update(View *view, int64_t now_ms) {
             }
             for (int i = 0; i < 4; i++) {
                 if (view->border[i]) {
-                    wlr_scene_node_set_enabled(&view->border[i]->node, false);
+                    wyo_scene_node_set_enabled(&view->border[i]->node, false);
                 }
             }
             return false;
@@ -2188,11 +2188,11 @@ bool view_frame_update(View *view, int64_t now_ms) {
         int vw = 0;
         int vh = 0;
         view_visual_size(view, &vw, &vh);
-        wlr_scene_buffer_set_dest_size(view->closing_scene, vw, vh);
+        wyo_scene_buffer_set_dest_size(view->closing_scene, vw, vh);
         float close_opacity = (float)view->opacity.current;
         if (close_opacity < 0.0f) close_opacity = 0.0f;
         if (close_opacity > 1.0f) close_opacity = 1.0f;
-        wlr_scene_buffer_set_opacity(view->closing_scene, close_opacity);
+        wyo_scene_buffer_set_opacity(view->closing_scene, close_opacity);
     }
     return active;
 }

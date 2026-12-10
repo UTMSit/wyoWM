@@ -32,11 +32,11 @@ static void handle_frame(struct wl_listener *listener, void *data) {
             float fade_opacity = (float)output->wallpaper_fade_anim.current;
             if (fade_opacity < 0.0f) fade_opacity = 0.0f;
             if (fade_opacity > 1.0f) fade_opacity = 1.0f;
-            wlr_scene_buffer_set_opacity(output->wallpaper_fade, fade_opacity);
+            wyo_scene_buffer_set_opacity(output->wallpaper_fade, fade_opacity);
         }
         if (animation_finished(&output->wallpaper_fade_anim)) {
             if (output->wallpaper_fade) {
-                wlr_scene_node_destroy(&output->wallpaper_fade->node);
+                wyo_scene_node_destroy(&output->wallpaper_fade->node);
                 output->wallpaper_fade = NULL;
             }
         }
@@ -49,10 +49,10 @@ static void handle_frame(struct wl_listener *listener, void *data) {
         wlr_output_schedule_frame(output->wlr_output);
     }
     if (output_has_fullscreen_view(output)) {
-        wlr_scene_output_commit(output->scene_output, NULL);
+        wyo_scene_output_commit(output->scene_output, NULL);
         struct timespec now_ts;
         clock_gettime(CLOCK_MONOTONIC, &now_ts);
-        wlr_scene_output_send_frame_done(output->scene_output, &now_ts);
+        wyo_scene_output_send_frame_done(output->scene_output, &now_ts);
     } else {
         output_render_custom(output);
     }
@@ -219,14 +219,14 @@ Output *output_create(Server *server, struct wlr_output *wlr_output) {
         return NULL;
     }
 
-    output->scene_output = wlr_scene_output_create(server->scene, wlr_output);
+    output->scene_output = wyo_scene_output_create(server->scene, wlr_output);
     if (!output->scene_output) {
         wlr_output_layout_remove(server->output_layout, wlr_output);
         free(output);
         return NULL;
     }
 
-    wlr_scene_output_layout_add_output(
+    wyo_scene_output_layout_add_output(
         server->scene_layout,
         output->layout_output,
         output->scene_output
@@ -298,7 +298,7 @@ void output_destroy(Output *output) {
             v->closing = false;
             v->closing_output = NULL;
             if (v->closing_scene) {
-                wlr_scene_node_destroy(&v->closing_scene->node);
+                wyo_scene_node_destroy(&v->closing_scene->node);
                 v->closing_scene = NULL;
             }
             if (v->close_buffer) {
@@ -354,12 +354,12 @@ void output_destroy(Output *output) {
     }
 
     if (output->wallpaper_fade) {
-        wlr_scene_node_destroy(&output->wallpaper_fade->node);
+        wyo_scene_node_destroy(&output->wallpaper_fade->node);
         output->wallpaper_fade = NULL;
     }
 
     if (output->wallpaper) {
-        wlr_scene_node_destroy(&output->wallpaper->node);
+        wyo_scene_node_destroy(&output->wallpaper->node);
         output->wallpaper = NULL;
         output->wallpaper_buffer = NULL;
     }
@@ -367,7 +367,7 @@ void output_destroy(Output *output) {
     render_output_cleanup(output);
 
     if (output->scene_output) {
-        wlr_scene_output_destroy(output->scene_output);
+        wyo_scene_output_destroy(output->scene_output);
         output->scene_output = NULL;
     }
 

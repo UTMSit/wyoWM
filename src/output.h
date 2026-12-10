@@ -4,7 +4,7 @@
 #include <wayland-server.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
-#include <wlr/types/wlr_scene.h>
+#include "render.h"
 #include "layout.h"
 #include "animation.h"
 
@@ -17,7 +17,7 @@ typedef struct Output {
     struct Server *server;
     struct wlr_output *wlr_output;
     struct wlr_output_layout_output *layout_output;
-    struct wlr_scene_output *scene_output;
+    struct wyo_scene_output *scene_output;
     struct wl_list link;
     struct wl_listener frame;
     struct wl_listener destroy;
@@ -31,9 +31,9 @@ typedef struct Output {
     int usable_height;
     struct Workspace *active_workspace;
     View *focused_view;
-    struct wlr_scene_buffer *wallpaper;
+    struct wyo_scene_buffer *wallpaper;
     struct wlr_buffer *wallpaper_buffer;
-    struct wlr_scene_buffer *wallpaper_fade;
+    struct wyo_scene_buffer *wallpaper_fade;
     AnimatedValue wallpaper_fade_anim;
     bool render_pending;
 

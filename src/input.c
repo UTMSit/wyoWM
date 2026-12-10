@@ -492,7 +492,7 @@ static View *view_from_surface(Server *server, struct wlr_surface *surface) {
 }
 
 static struct wlr_surface *surface_at_cursor(Server *server, double *sx, double *sy) {
-    struct wlr_scene_node *node = wlr_scene_node_at(
+    struct wyo_scene_node *node = wyo_scene_node_at(
         &server->scene_tree->node,
         server->cursor->x,
         server->cursor->y,
@@ -500,12 +500,12 @@ static struct wlr_surface *surface_at_cursor(Server *server, double *sx, double 
         sy
     );
 
-    if (!node || node->type != WLR_SCENE_NODE_BUFFER) {
+    if (!node || node->type != WYO_SCENE_NODE_BUFFER) {
         return NULL;
     }
 
-    struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
-    struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(scene_buffer);
+    struct wyo_scene_buffer *scene_buffer = wyo_scene_buffer_from_node(node);
+    struct wyo_scene_surface *scene_surface = wyo_scene_surface_try_from_buffer(scene_buffer);
 
     if (!scene_surface) {
         return NULL;
@@ -808,7 +808,7 @@ static void handle_drag_destroy(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, drag_destroy);
     (void)data;
     if (server->drag_icon_tree) {
-        wlr_scene_node_destroy(&server->drag_icon_tree->node);
+        wyo_scene_node_destroy(&server->drag_icon_tree->node);
         server->drag_icon_tree = NULL;
     }
     server->dnd_active = false;
@@ -824,7 +824,7 @@ static void handle_drag_motion(struct wl_listener *listener, void *data) {
     (void)data;
 
     if (server->drag_icon_tree) {
-        wlr_scene_node_set_position(
+        wyo_scene_node_set_position(
             &server->drag_icon_tree->node,
             (int)server->cursor->x,
             (int)server->cursor->y
@@ -862,11 +862,11 @@ static void handle_start_drag(struct wl_listener *listener, void *data) {
     wl_signal_add(&drag->events.destroy, &server->drag_destroy);
 
     if (drag->icon && drag->icon->surface) {
-        server->drag_icon_tree = wlr_scene_tree_create(server->scene_tree);
+        server->drag_icon_tree = wyo_scene_tree_create(server->scene_tree);
         if (server->drag_icon_tree) {
-            wlr_scene_subsurface_tree_create(server->drag_icon_tree, drag->icon->surface);
-            wlr_scene_node_raise_to_top(&server->drag_icon_tree->node);
-            wlr_scene_node_set_position(
+            wyo_scene_subsurface_tree_create(server->drag_icon_tree, drag->icon->surface);
+            wyo_scene_node_raise_to_top(&server->drag_icon_tree->node);
+            wyo_scene_node_set_position(
                 &server->drag_icon_tree->node,
                 (int)server->cursor->x,
                 (int)server->cursor->y
@@ -919,7 +919,7 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
 	cursor_try_restore(server, animation_now_ms());
 
     if (server->drag_icon_tree) {
-        wlr_scene_node_set_position(
+        wyo_scene_node_set_position(
             &server->drag_icon_tree->node,
             (int)server->cursor->x,
             (int)server->cursor->y
@@ -970,7 +970,7 @@ static void handle_cursor_motion_absolute(struct wl_listener *listener, void *da
 	cursor_try_restore(server, animation_now_ms());
 
     if (server->drag_icon_tree) {
-        wlr_scene_node_set_position(
+        wyo_scene_node_set_position(
             &server->drag_icon_tree->node,
             (int)server->cursor->x,
             (int)server->cursor->y
@@ -1598,7 +1598,7 @@ static void handle_cursor_axis(struct wl_listener *listener, void *data) {
 	}
 
     if (server->drag_icon_tree) {
-        wlr_scene_node_set_position(
+        wyo_scene_node_set_position(
             &server->drag_icon_tree->node,
             (int)server->cursor->x,
             (int)server->cursor->y

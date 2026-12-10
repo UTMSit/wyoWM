@@ -234,7 +234,7 @@ static void reload_config(Server *server) {
     Output *output;
     wl_list_for_each(output, &server->outputs, link) {
         if (output->wallpaper) {
-            wlr_scene_node_destroy(&output->wallpaper->node);
+            wyo_scene_node_destroy(&output->wallpaper->node);
             output->wallpaper = NULL;
             output->wallpaper_buffer = NULL;
         }
@@ -264,17 +264,17 @@ static void reload_config(Server *server) {
         if (fade_ms < 0) fade_ms = 0;
         wl_list_for_each(output, &server->outputs, link) {
             if (output->wallpaper_fade) {
-                wlr_scene_node_destroy(&output->wallpaper_fade->node);
+                wyo_scene_node_destroy(&output->wallpaper_fade->node);
                 output->wallpaper_fade = NULL;
             }
-            output->wallpaper_fade = wlr_scene_buffer_create(server->scene_tree, old_wallpaper);
+            output->wallpaper_fade = wyo_scene_buffer_create(server->scene_tree, old_wallpaper);
             if (output->wallpaper_fade) {
-                wlr_scene_node_lower_to_bottom(&output->wallpaper_fade->node);
-                wlr_scene_node_set_position(&output->wallpaper_fade->node, output->x, output->y);
-                wlr_scene_buffer_set_dest_size(output->wallpaper_fade, output->width, output->height);
+                wyo_scene_node_lower_to_bottom(&output->wallpaper_fade->node);
+                wyo_scene_node_set_position(&output->wallpaper_fade->node, output->x, output->y);
+                wyo_scene_buffer_set_dest_size(output->wallpaper_fade, output->width, output->height);
                 animation_init(&output->wallpaper_fade_anim, 1.0);
                 animation_set_target(&output->wallpaper_fade_anim, 0.0, fade_ms, EASING_EASE_OUT, NULL);
-                wlr_scene_buffer_set_opacity(output->wallpaper_fade, 1.0f);
+                wyo_scene_buffer_set_opacity(output->wallpaper_fade, 1.0f);
                 if (output->wlr_output) {
                     wlr_output_schedule_frame(output->wlr_output);
                 }
@@ -559,7 +559,7 @@ void server_view_mapped(Server *server, View *view) {
          * hidden by workspace_show()/workspace_hide() bookkeeping.
          */
         if (view->root_tree) {
-            wlr_scene_node_set_enabled(&view->root_tree->node, false);
+            wyo_scene_node_set_enabled(&view->root_tree->node, false);
         }
         if (!view->tiled && !view->floating && !view->fullscreen) {
             workspace_add_view(view->workspace, view);
@@ -783,11 +783,11 @@ static void server_raise_floating(Server *server) {
         if (!view->mapped || !view->floating || view->fullscreen || !view->output || !view->root_tree) {
             continue;
         }
-        wlr_scene_node_raise_to_top(&view->root_tree->node);
+        wyo_scene_node_raise_to_top(&view->root_tree->node);
     }
     if (focused && focused->mapped && focused->floating &&
         !focused->fullscreen && focused->output && focused->root_tree) {
-        wlr_scene_node_raise_to_top(&focused->root_tree->node);
+        wyo_scene_node_raise_to_top(&focused->root_tree->node);
     }
 }
 
@@ -940,14 +940,14 @@ void server_focus_surface(Server *server, struct wlr_surface *surface) {
 static void update_background(Server *server) {
     if (!server->background) return;
     if (server->wallpaper_buffer) {
-        wlr_scene_node_set_enabled(&server->background->node, false);
+        wyo_scene_node_set_enabled(&server->background->node, false);
         return;
     }
-    wlr_scene_node_set_enabled(&server->background->node, true);
-    wlr_scene_rect_set_color(server->background, server->config.background_color);
+    wyo_scene_node_set_enabled(&server->background->node, true);
+    wyo_scene_rect_set_color(server->background, server->config.background_color);
 
     if (wl_list_empty(&server->outputs)) {
-        wlr_scene_rect_set_size(server->background, 0, 0);
+        wyo_scene_rect_set_size(server->background, 0, 0);
         return;
     }
 
@@ -975,9 +975,9 @@ static void update_background(Server *server) {
         }
     }
 
-    wlr_scene_node_set_position(&server->background->node, min_x, min_y);
-    wlr_scene_rect_set_size(server->background, max_x - min_x, max_y - min_y);
-    wlr_scene_node_lower_to_bottom(&server->background->node);
+    wyo_scene_node_set_position(&server->background->node, min_x, min_y);
+    wyo_scene_rect_set_size(server->background, max_x - min_x, max_y - min_y);
+    wyo_scene_node_lower_to_bottom(&server->background->node);
 }
 
 void server_arrange(Server *server) {
@@ -1187,28 +1187,28 @@ bool server_init(Server *server) {
     server->output_layout = wlr_output_layout_create(server->display);
     if (!server->output_layout) return false;
 
-    server->scene = wlr_scene_create();
+    server->scene = wyo_scene_create();
     if (!server->scene) return false;
 
-    server->scene_tree = wlr_scene_tree_create(&server->scene->tree);
+    server->scene_tree = wyo_scene_tree_create(&server->scene->tree);
     if (!server->scene_tree) return false;
 
-    server->background = wlr_scene_rect_create(server->scene_tree, 0, 0, server->config.background_color);
+    server->background = wyo_scene_rect_create(server->scene_tree, 0, 0, server->config.background_color);
     if (!server->background) return false;
-    wlr_scene_node_lower_to_bottom(&server->background->node);
+    wyo_scene_node_lower_to_bottom(&server->background->node);
 
-    server->view_tree = wlr_scene_tree_create(server->scene_tree);
-    server->tiled_tree = wlr_scene_tree_create(server->view_tree);
-    server->floating_tree = wlr_scene_tree_create(server->view_tree);
-    server->layer_tree = wlr_scene_tree_create(server->scene_tree);
-    server->fullscreen_tree = wlr_scene_tree_create(server->scene_tree);
+    server->view_tree = wyo_scene_tree_create(server->scene_tree);
+    server->tiled_tree = wyo_scene_tree_create(server->view_tree);
+    server->floating_tree = wyo_scene_tree_create(server->view_tree);
+    server->layer_tree = wyo_scene_tree_create(server->scene_tree);
+    server->fullscreen_tree = wyo_scene_tree_create(server->scene_tree);
 
     if (!server->view_tree || !server->tiled_tree || !server->floating_tree ||
         !server->layer_tree || !server->fullscreen_tree) return false;
 
-    wlr_scene_node_raise_to_top(&server->floating_tree->node);
+    wyo_scene_node_raise_to_top(&server->floating_tree->node);
 
-    server->scene_layout = wlr_scene_attach_output_layout(server->scene, server->output_layout);
+    server->scene_layout = wyo_scene_attach_output_layout(server->scene, server->output_layout);
     if (!server->scene_layout) return false;
 
     (void)wlr_presentation_create(server->display, server->backend, 1);
@@ -1240,7 +1240,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
     }
     config_load_workspace_keybinds(&server->config);
 
-    wlr_scene_rect_set_color(server->background, server->config.background_color);
+    wyo_scene_rect_set_color(server->background, server->config.background_color);
 
     if (server->config.wallpaper_path[0]) {
         wallpaper_load_file(
@@ -1254,7 +1254,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
     }
 
     if (server->wallpaper_buffer) {
-        wlr_scene_node_set_enabled(&server->background->node, false);
+        wyo_scene_node_set_enabled(&server->background->node, false);
     }
 
     server->xdg_shell = wlr_xdg_shell_create(server->display, 6);
