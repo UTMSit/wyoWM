@@ -31,10 +31,6 @@
 #define WYO_HAS_XWAYLAND 1
 #endif
 
-#if __has_include(<wlr/types/wlr_foreign_toplevel_management_v1.h>)
-#include <wlr/types/wlr_foreign_toplevel_management_v1.h>
-#define WYO_HAS_FOREIGN_TOPLEVEL 1
-#endif
 
 #include "ipc.h"
 #include "workspace.h"
@@ -148,7 +144,7 @@ typedef struct Server {
     struct WyoLayerShell *layer_shell;
     void *xdg_output_manager;
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
-    struct wlr_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
+    struct wyo_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
 #endif
     struct wyo_xdg_decoration_manager *xdg_decoration_manager;
 #if defined(WYO_HAS_XWAYLAND)

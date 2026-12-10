@@ -1222,7 +1222,7 @@ bool server_init(Server *server) {
     }
 
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
-    server->foreign_toplevel_manager = wlr_foreign_toplevel_manager_v1_create(server->display);
+    server->foreign_toplevel_manager = wyo_foreign_toplevel_manager_v1_create(server->display);
 #endif
 
 config_init_defaults(&server->config);

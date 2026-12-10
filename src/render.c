@@ -1267,7 +1267,12 @@ static bool render_scene_output(Output *output) {
 		return render_direct(output);
 	}
 
-	if (!wyo_scene_output_commit(output->scene_output, NULL)) {
+	struct timespec ft_start;
+	bool ft_active = wyo_scene_output_needs_frame(output->scene_output);
+	if (ft_active) render_frame_timing_begin(&ft_start);
+	bool ft_ok = wyo_scene_output_commit(output->scene_output, NULL);
+	if (ft_active) render_frame_timing_end(&ft_start);
+	if (!ft_ok) {
 		return false;
 	}
 
@@ -1397,6 +1402,47 @@ void render_cleanup(Server *server) {
 void scene_node_get_size(struct wyo_scene_node *node, int *width, int *height);
 struct wyo_scene_surface *wyo_scene_surface_try_from_buffer(
 	struct wyo_scene_buffer *scene_buffer);
+
+/*
+ * Opt-in frame timing (WYO_FRAME_TIMING=1): measures how long rendering and
+ * committing one output frame takes. Logged every 120 frames.
+ */
+static struct {
+    bool initialized;
+    bool enabled;
+    uint64_t total_ns;
+    uint64_t max_ns;
+    uint32_t frames;
+} frame_timing;
+
+static uint64_t frame_timespec_ns(const struct timespec *ts) {
+    return (uint64_t)ts->tv_sec * 1000000000ull + (uint64_t)ts->tv_nsec;
+}
+
+void render_frame_timing_begin(struct timespec *start) {
+    if (!frame_timing.initialized) {
+        frame_timing.enabled = getenv("WYO_FRAME_TIMING") != NULL;
+        frame_timing.initialized = true;
+    }
+    if (frame_timing.enabled) {
+        clock_gettime(CLOCK_MONOTONIC, start);
+    }
+}
+
+void render_frame_timing_end(const struct timespec *start) {
+    if (!frame_timing.enabled) return;
+    struct timespec end;
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    uint64_t ns = frame_timespec_ns(&end) - frame_timespec_ns(start);
+    frame_timing.total_ns += ns;
+    if (ns > frame_timing.max_ns) frame_timing.max_ns = ns;
+    frame_timing.frames++;
+    if (frame_timing.frames % 120 == 0) {
+        fprintf(stderr, "wyoWM: frame timing: avg %.3f ms max %.3f ms over %u frames\n",
+            (double)frame_timing.total_ns / frame_timing.frames / 1e6,
+            (double)frame_timing.max_ns / 1e6, frame_timing.frames);
+    }
+}
 
 /* ------------------------------------------------------------------ */
 /* Scene graph, ported in-tree from wlroots 0.20.2 (MIT licensed).     */

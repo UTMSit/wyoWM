@@ -2,6 +2,7 @@
 #define RENDER_H
 
 #include <stdbool.h>
+#include <time.h>
 
 struct Output;
 struct Server;
@@ -10,11 +11,14 @@ bool output_render_custom(struct Output *output);
 bool output_has_fullscreen_view(struct Output *output);
 bool output_try_direct_scanout(struct Output *output);
 void render_output_cleanup(struct Output *output);
+void render_frame_timing_begin(struct timespec *start);
+void render_frame_timing_end(const struct timespec *start);
 void render_cleanup(struct Server *server);
 
 
 #include <pixman.h>
 #include <stdbool.h>
+#include <time.h>
 #include <stdint.h>
 #include <time.h>
 #include <wayland-server-core.h>

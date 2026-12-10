@@ -49,7 +49,11 @@ static void handle_frame(struct wl_listener *listener, void *data) {
         wlr_output_schedule_frame(output->wlr_output);
     }
     if (output_has_fullscreen_view(output)) {
+        struct timespec ft_start;
+        bool ft_active = wyo_scene_output_needs_frame(output->scene_output);
+        if (ft_active) render_frame_timing_begin(&ft_start);
         wyo_scene_output_commit(output->scene_output, NULL);
+        if (ft_active) render_frame_timing_end(&ft_start);
         struct timespec now_ts;
         clock_gettime(CLOCK_MONOTONIC, &now_ts);
         wyo_scene_output_send_frame_done(output->scene_output, &now_ts);
