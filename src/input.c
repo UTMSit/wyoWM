@@ -7622,7 +7622,6 @@ struct wlr_client_data_source *client_data_source_create(
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/util/log.h>
-#include "types/wyo_data_device.h"
 
 static const struct wl_data_offer_interface data_offer_impl;
 
