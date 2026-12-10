@@ -2054,6 +2054,7 @@ bool generate_token(char out[static TOKEN_SIZE]) {
 #pragma GCC diagnostic pop
 
 /* Compositor and subcompositor, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wl_resource *region_create(struct wl_client *client, uint32_t version, uint32_t id);
 void array_remove_at(struct wl_array *arr, size_t offset, size_t size) {
 	assert(arr->size >= offset + size);
 
