@@ -1489,4 +1489,135 @@ void wyo_text_input_v3_send_delete_surrounding_text(
 	uint32_t after_length);
 void wyo_text_input_v3_send_done(struct wyo_text_input_v3 *text_input);
 
+
+struct wyo_input_method_v2_preedit_string {
+	char *text;
+	int32_t cursor_begin;
+	int32_t cursor_end;
+};
+
+struct wyo_input_method_v2_delete_surrounding_text {
+	uint32_t before_length;
+	uint32_t after_length;
+};
+
+struct wyo_input_method_v2_state {
+	struct wyo_input_method_v2_preedit_string preedit;
+	char *commit_text;
+	struct wyo_input_method_v2_delete_surrounding_text delete;
+};
+
+struct wyo_input_method_v2 {
+	struct wl_resource *resource;
+
+	struct wyo_seat *seat;
+	struct wyo_seat_client *seat_client;
+
+	struct wyo_input_method_v2_state pending;
+	struct wyo_input_method_v2_state current;
+	bool active; // pending compositor-side state
+	bool client_active; // state known to the client
+	uint32_t current_serial; // received in last commit call
+
+	struct wl_list popup_surfaces;
+	struct wyo_input_method_keyboard_grab_v2 *keyboard_grab;
+
+	struct wl_list link;
+
+	struct {
+		struct wl_signal commit;
+		struct wl_signal new_popup_surface; // struct wlr_input_popup_surface_v2
+		struct wl_signal grab_keyboard; // struct wyo_input_method_keyboard_grab_v2
+		struct wl_signal destroy;
+	} events;
+
+
+		struct wl_listener seat_client_destroy;
+	};
+
+struct wlr_input_popup_surface_v2 {
+	struct wl_resource *resource;
+	struct wyo_input_method_v2 *input_method;
+	struct wl_list link;
+
+	struct wyo_surface *surface;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+};
+
+struct wyo_input_method_keyboard_grab_v2 {
+	struct wl_resource *resource;
+	struct wyo_input_method_v2 *input_method;
+	struct wlr_keyboard *keyboard;
+
+	struct {
+		struct wl_signal destroy; // struct wyo_input_method_keyboard_grab_v2
+	} events;
+
+
+		struct wl_listener keyboard_keymap;
+		struct wl_listener keyboard_repeat_info;
+		struct wl_listener keyboard_destroy;
+	};
+
+struct wyo_input_method_manager_v2 {
+	struct wl_global *global;
+	struct wl_list input_methods; // struct wyo_input_method_v2.link
+
+	struct {
+		struct wl_signal new_input_method; // struct wyo_input_method_v2
+		struct wl_signal destroy;
+	} events;
+
+
+		struct wl_listener display_destroy;
+	};
+
+struct wyo_input_method_manager_v2 *wyo_input_method_manager_v2_create(
+	struct wl_display *display);
+
+void wyo_input_method_v2_send_activate(
+	struct wyo_input_method_v2 *input_method);
+void wyo_input_method_v2_send_deactivate(
+	struct wyo_input_method_v2 *input_method);
+void wyo_input_method_v2_send_surrounding_text(
+	struct wyo_input_method_v2 *input_method, const char *text,
+	uint32_t cursor, uint32_t anchor);
+void wyo_input_method_v2_send_content_type(
+	struct wyo_input_method_v2 *input_method, uint32_t hint,
+	uint32_t purpose);
+void wyo_input_method_v2_send_text_change_cause(
+	struct wyo_input_method_v2 *input_method, uint32_t cause);
+void wyo_input_method_v2_send_done(struct wyo_input_method_v2 *input_method);
+void wyo_input_method_v2_send_unavailable(
+	struct wyo_input_method_v2 *input_method);
+
+/**
+ * Get a struct wlr_input_popup_surface_v2 from a struct wyo_surface.
+ *
+ * Returns NULL if the surface has a different role or if the input popup
+ * surface has been destroyed.
+ */
+struct wlr_input_popup_surface_v2 *wlr_input_popup_surface_v2_try_from_wlr_surface(
+	struct wyo_surface *surface);
+
+void wlr_input_popup_surface_v2_send_text_input_rectangle(
+    struct wlr_input_popup_surface_v2 *popup_surface, struct wlr_box *sbox);
+
+void wyo_input_method_keyboard_grab_v2_send_key(
+	struct wyo_input_method_keyboard_grab_v2 *keyboard_grab,
+	uint32_t time, uint32_t key, uint32_t state);
+void wyo_input_method_keyboard_grab_v2_send_modifiers(
+	struct wyo_input_method_keyboard_grab_v2 *keyboard_grab,
+	struct wlr_keyboard_modifiers *modifiers);
+void wyo_input_method_keyboard_grab_v2_set_keyboard(
+	struct wyo_input_method_keyboard_grab_v2 *keyboard_grab,
+	struct wlr_keyboard *keyboard);
+void wyo_input_method_keyboard_grab_v2_destroy(
+	struct wyo_input_method_keyboard_grab_v2 *keyboard_grab);
+
 #endif

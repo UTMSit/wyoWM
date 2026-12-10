@@ -80,3 +80,9 @@ wlr_seat.h/wlr_compositor.h.
 - text-input-v3 merged into input.c/input.h under wyo_ names.
 - Still WIP: input-method-v2, the final type rename pass, the
   input.h/server.h include layering fix, and the green build.
+
+## Update 7
+
+- input-method-v2 merged into input.c/input.h under wyo_ names.
+- Next: the final rename pass, include layering fix, and the green
+  build.
