@@ -172,7 +172,7 @@ typedef struct Server {
     struct wlr_ext_workspace_group_handle_v1 *ext_workspace_group;
     struct wl_listener ext_workspace_commit;
     struct wl_listener ext_workspace_destroy_listener;
-    struct wlr_output_manager_v1 *output_manager;
+    struct wyo_output_manager_v1 *output_manager;
     struct wl_listener output_manager_apply;
     struct wl_listener output_manager_test;
     struct wl_listener output_manager_destroy;

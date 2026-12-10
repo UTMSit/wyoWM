@@ -29,7 +29,6 @@
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_buffer.h>
-#include <wlr/types/wlr_output_management_v1.h>
 #include <wlr/render/drm_format_set.h>
 #include <drm_fourcc.h>
 
@@ -52,10 +51,10 @@ static void handle_output_manager_destroy(struct wl_listener *listener, void *da
     server->output_manager = NULL;
 }
 
-static bool server_apply_output_config(Server *server, struct wlr_output_configuration_v1 *config) {
+static bool server_apply_output_config(Server *server, struct wyo_output_configuration_v1 *config) {
     size_t states_len = 0;
     struct wlr_backend_output_state *states =
-        wlr_output_configuration_v1_build_state(config, &states_len);
+        wyo_output_configuration_v1_build_state(config, &states_len);
     if (!states) {
         return false;
     }
@@ -66,7 +65,7 @@ static bool server_apply_output_config(Server *server, struct wlr_output_configu
     }
 
     if (ok) {
-        struct wlr_output_configuration_head_v1 *head;
+        struct wyo_output_configuration_head_v1 *head;
         wl_list_for_each(head, &config->heads, link) {
             struct wlr_output *wlr_output = head->state.output;
             if (!head->state.enabled) {
@@ -85,17 +84,17 @@ static bool server_apply_output_config(Server *server, struct wlr_output_configu
 
 static void handle_output_manager_apply(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, output_manager_apply);
-    struct wlr_output_configuration_v1 *config = data;
+    struct wyo_output_configuration_v1 *config = data;
 
     bool ok = server_apply_output_config(server, config);
 
     if (ok) {
-        wlr_output_configuration_v1_send_succeeded(config);
+        wyo_output_configuration_v1_send_succeeded(config);
     } else {
-        wlr_output_configuration_v1_send_failed(config);
+        wyo_output_configuration_v1_send_failed(config);
     }
 
-    wlr_output_configuration_v1_destroy(config);
+    wyo_output_configuration_v1_destroy(config);
 
     server_arrange(server);
     server_update_output_manager_config(server);
@@ -103,14 +102,14 @@ static void handle_output_manager_apply(struct wl_listener *listener, void *data
 
 static void handle_output_manager_test(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, output_manager_test);
-    struct wlr_output_configuration_v1 *config = data;
+    struct wyo_output_configuration_v1 *config = data;
 
     size_t states_len = 0;
     struct wlr_backend_output_state *states =
-        wlr_output_configuration_v1_build_state(config, &states_len);
+        wyo_output_configuration_v1_build_state(config, &states_len);
     if (!states) {
-        wlr_output_configuration_v1_send_failed(config);
-        wlr_output_configuration_v1_destroy(config);
+        wyo_output_configuration_v1_send_failed(config);
+        wyo_output_configuration_v1_destroy(config);
         return;
     }
 
@@ -118,25 +117,25 @@ static void handle_output_manager_test(struct wl_listener *listener, void *data)
     free(states);
 
     if (ok) {
-        wlr_output_configuration_v1_send_succeeded(config);
+        wyo_output_configuration_v1_send_succeeded(config);
     } else {
-        wlr_output_configuration_v1_send_failed(config);
+        wyo_output_configuration_v1_send_failed(config);
     }
 
-    wlr_output_configuration_v1_destroy(config);
+    wyo_output_configuration_v1_destroy(config);
 }
 
 void server_update_output_manager_config(Server *server) {
     if (!server || !server->output_manager || server->shutting_down) return;
 
-    struct wlr_output_configuration_v1 *config = wlr_output_configuration_v1_create();
+    struct wyo_output_configuration_v1 *config = wyo_output_configuration_v1_create();
     if (!config) return;
 
     Output *output;
     wl_list_for_each(output, &server->outputs, link) {
         struct wlr_output *wlr_output = output->wlr_output;
-        struct wlr_output_configuration_head_v1 *head =
-            wlr_output_configuration_head_v1_create(config, wlr_output);
+        struct wyo_output_configuration_head_v1 *head =
+            wyo_output_configuration_head_v1_create(config, wlr_output);
         if (!head) continue;
 
         struct wlr_box box = {0};
@@ -149,7 +148,7 @@ void server_update_output_manager_config(Server *server) {
         head->state.transform = wlr_output->transform;
     }
 
-    wlr_output_manager_v1_set_configuration(server->output_manager, config);
+    wyo_output_manager_v1_set_configuration(server->output_manager, config);
 }
 
 void server_apply_output_rules(Server *server) {
@@ -1306,7 +1305,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
     }
     ipc_init(&server->ipc, server, server->loop, ipc_path);
 
-    server->output_manager = wlr_output_manager_v1_create(server->display);
+    server->output_manager = wyo_output_manager_v1_create(server->display);
     if (server->output_manager) {
         server->output_manager_apply.notify = handle_output_manager_apply;
         wl_signal_add(&server->output_manager->events.apply, &server->output_manager_apply);
