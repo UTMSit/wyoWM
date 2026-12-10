@@ -26,7 +26,8 @@
 #include "ext_workspace.h"
 #include "config.h"
 #include "xdg-activation-v1-protocol.h"
-#include "view.h"
+typedef struct View View;
+typedef struct Output Output;
 #include "output.h"
 #include "layout.h"
 #include "workspace.h"

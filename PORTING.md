@@ -118,3 +118,19 @@ Fix strategy for next session: make one header the type authority
 (e.g. keep all core types in server.h), let view.h and input.h include
 it, and remove the server.h -> view.h include by forward-declaring
 View/Output. Then rebuild.
+
+## Update 10 - header cycle broken
+
+server.h no longer includes view.h (View/Output are forward declared);
+view.h includes server.h. Compile of input.c now reports:
+
+  src/view.h:260:43: error: field ‘synced’ has incomplete type
+  src/view.h:266:38: error: field ‘pointer_grab’ has incomplete type
+  src/view.h:267:39: error: field ‘keyboard_grab’ has incomplete type
+  src/view.h:268:36: error: field ‘touch_grab’ has incomplete type
+  src/view.h:375:43: error: field ‘synced’ has incomplete type
+  src/view.h:459:43: error: field ‘synced’ has incomplete type
+  src/view.h:715:17: error: unknown type name ‘wyo_surface_iterator_func_t’; did you mean ‘wyo_scene_buffer_iterator_func_t’?
+  src/view.h:724:17: error: unknown type name ‘wyo_surface_iterator_func_t’; did you mean ‘wyo_scene_buffer_iterator_func_t’?
+  src/view.h:790:43: error: field ‘synced’ has incomplete type
+  src/input.h:497:48: error: ‘WYO_POINTER_BUTTONS_CAP’ undeclared here (not in a function); did you mean ‘WL_POINTER_BUTTON’?
