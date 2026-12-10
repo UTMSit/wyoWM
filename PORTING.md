@@ -27,3 +27,12 @@ prefixed type (touch_point, grab interfaces, ...) to wyo_*.
 2. Rename all types in the seat/compositor headers, no exceptions.
 3. Flip all consumers at once (server.h/input.h/view.h/...).
 4. Build until green, run the headless harness, then merge to master.
+
+## Update
+
+- wlr_compositor/wlr_subcompositor sources merged into server.c/server.h
+  (wyo_compositor/wyo_surface/wyo_subsurface).
+- Still not building: the flip requires removing the wlroots seat and
+  compositor headers from every WM header at once and renaming all
+  remaining types; input.h must then include server.h for the surface
+  types used by the seat.
