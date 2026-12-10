@@ -7621,7 +7621,6 @@ struct wlr_client_data_source *client_data_source_create(
 #include <strings.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
-#include <wlr/types/wyo_data_device.h>
 #include <wlr/types/wyo_seat.h>
 #include <wlr/util/log.h>
 #include "types/wyo_data_device.h"

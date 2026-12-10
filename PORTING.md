@@ -164,3 +164,12 @@ In wlroots 0.20.2:
   header included first.
 - WYO_POINTER_BUTTONS_CAP has no definition: add
   #define WYO_POINTER_BUTTONS_CAP 16 (from wlr_pointer.h).
+
+## Update 13
+
+input.c now fails only at the wlroots/wyo surface boundary (5 sites:
+lines 668, 1264, 1265, 1643, 5195). These need per-site analysis of
+which object is which - wlroots-owned subsystems (xwayland) still hand
+out wlr_surface objects while the WM's own code produces wyo_surface.
+Resolve by converting each site to the owning side's type (no blind
+casts).
