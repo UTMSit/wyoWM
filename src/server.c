@@ -2054,6 +2054,11 @@ bool generate_token(char out[static TOKEN_SIZE]) {
 #pragma GCC diagnostic pop
 
 /* Compositor and subcompositor, ported in-tree from wlroots 0.20.2 (MIT). */
+void subsurface_handle_parent_commit(struct wyo_subsurface *subsurface);
+void subsurface_consider_map(struct wyo_subsurface *subsurface);
+static int64_t timespec_to_msec(const struct timespec *ts) {
+	return (int64_t)ts->tv_sec * 1000 + ts->tv_nsec / 1000000;
+}
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
