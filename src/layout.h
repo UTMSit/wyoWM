@@ -1,7 +1,7 @@
 #ifndef LAYOUT_H
 #define LAYOUT_H
 
-#include "view.h"
+typedef struct View View;
 
 typedef enum {
     SPLIT_HORIZONTAL,

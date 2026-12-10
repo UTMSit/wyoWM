@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 #include <wayland-server.h>
-#include "view.h"
+typedef struct View View;
 #include "layout.h"
 
 struct Server;
