@@ -1209,14 +1209,7 @@ bool server_init(Server *server) {
 
     (void)wyo_presentation_create(server->display, server->backend, 1);
 
-    typedef void *(*wyo_xdg_output_fn)(struct wl_display *display, struct wlr_output_layout *layout);
-    wyo_xdg_output_fn create_xdg_output = (wyo_xdg_output_fn)dlsym(RTLD_DEFAULT, "wlr_xdg_output_manager_create");
-    if (!create_xdg_output) {
-        create_xdg_output = (wyo_xdg_output_fn)dlsym(RTLD_DEFAULT, "wlr_xdg_output_manager_v1_create");
-    }
-    if (create_xdg_output) {
-        server->xdg_output_manager = create_xdg_output(server->display, server->output_layout);
-    }
+    server->xdg_output_manager = wyo_xdg_output_manager_v1_create(server->display, server->output_layout);
 
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     server->foreign_toplevel_manager = wyo_foreign_toplevel_manager_v1_create(server->display);

@@ -18,11 +18,6 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_cursor.h>
 
-#if __has_include(<wlr/types/wlr_xdg_output_v1.h>)
-#include <wlr/types/wlr_xdg_output_v1.h>
-#elif __has_include(<wlr/types/wlr_xdg_output_manager_v1.h>)
-#include <wlr/types/wlr_xdg_output_manager_v1.h>
-#endif
 
 #if __has_include(<wlr/xwayland.h>)
 #include <wlr/xwayland.h>
@@ -142,7 +137,7 @@ typedef struct Server {
     struct wl_listener cursor_axis;
     IPCServer ipc;
     struct WyoLayerShell *layer_shell;
-    void *xdg_output_manager;
+    struct wyo_xdg_output_manager_v1 *xdg_output_manager;
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     struct wyo_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
 #endif

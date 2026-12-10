@@ -5,6 +5,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include "render.h"
+#include "xdg-output-unstable-v1-protocol.h"
 #include "layout.h"
 #include "animation.h"
 
@@ -59,5 +60,41 @@ void output_destroy(Output *output);
 void output_update_geometry(Output *output);
 Output *output_at(struct Server *server, double lx, double ly);
 Output *output_find_by_name(struct Server *server, const char *name);
+
+
+struct wyo_xdg_output_v1 {
+	struct wyo_xdg_output_manager_v1 *manager;
+	struct wl_list resources;
+	struct wl_list link;
+
+	struct wlr_output_layout_output *layout_output;
+
+	int32_t x, y;
+	int32_t width, height;
+
+
+		struct wl_listener destroy;
+		struct wl_listener description;
+	};
+
+struct wyo_xdg_output_manager_v1 {
+	struct wl_global *global;
+	struct wlr_output_layout *layout;
+
+	struct wl_list outputs;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+
+		struct wl_listener display_destroy;
+		struct wl_listener layout_add;
+		struct wl_listener layout_change;
+		struct wl_listener layout_destroy;
+	};
+
+struct wyo_xdg_output_manager_v1 *wyo_xdg_output_manager_v1_create(
+	struct wl_display *display, struct wlr_output_layout *layout);
 
 #endif
