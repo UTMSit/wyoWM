@@ -8,12 +8,10 @@
 #include <wlr/backend/session.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
-#include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
 #include "render.h"
-#include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_cursor.h>
 
 
@@ -38,10 +36,10 @@ struct View;
 struct WyoXCursorManager;
 struct wyo_pointer_constraints_v1;
 struct WyoRelativePointerManager;
-struct wlr_surface;
+struct wyo_surface;
 struct WyoLayerShell;
 struct wlr_buffer;
-struct wlr_drag;
+struct wyo_drag;
 
 struct View *output_fullscreen_view(struct Output *output);
 
@@ -71,7 +69,7 @@ typedef struct DragState {
 } DragState;
 
 typedef struct PopupSurface {
-    struct wlr_surface *surface;
+    struct wyo_surface *surface;
     struct wl_listener destroy;
     struct wl_list link;
 } PopupSurface;
@@ -83,9 +81,9 @@ typedef struct Server {
     struct wlr_session *session;
     struct wlr_renderer *renderer;
     struct wlr_allocator *allocator;
-    struct wlr_compositor *compositor;
-    struct wlr_subcompositor *subcompositor;
-    struct wlr_data_device_manager *data_device_manager;
+    struct wyo_compositor *compositor;
+    struct wyo_subcompositor *subcompositor;
+    struct wyo_data_device_manager *data_device_manager;
     struct wlr_output_layout *output_layout;
     struct wyo_scene *scene;
     struct wyo_scene_tree *scene_tree;
@@ -97,7 +95,7 @@ typedef struct Server {
     struct wyo_scene_output_layout *scene_layout;
     struct wyo_scene_rect *background;
     struct wyo_xdg_shell *xdg_shell;
-    struct wlr_seat *seat;
+    struct wyo_seat *seat;
     struct wlr_cursor *cursor;
     struct WyoXCursorManager *xcursor_manager;
     struct wlr_keyboard *active_keyboard;
@@ -115,7 +113,7 @@ typedef struct Server {
     struct wl_list layer_surfaces;
     struct wl_list popup_surfaces;
     View *focused_view;
-    struct wlr_surface *focused_surface;
+    struct wyo_surface *focused_surface;
     struct wl_listener focused_surface_destroy;
     /*
      * Topmost mapped X11 popup menu view. While set, clicks are delivered
@@ -165,7 +163,7 @@ typedef struct Server {
     struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
     struct wl_listener request_set_cursor_shape;
     struct wl_listener constraint_destroy;
-    struct wlr_drag *dnd_drag;
+    struct wyo_drag *dnd_drag;
     struct wlr_ext_workspace_manager_v1 *ext_workspace_manager;
     struct wlr_ext_workspace_group_handle_v1 *ext_workspace_group;
     struct wl_listener ext_workspace_commit;
@@ -189,7 +187,7 @@ void server_view_mapped(Server *server, View *view);
 void server_view_unmapped(Server *server, View *view);
 void server_view_destroyed(Server *server, View *view);
 void server_focus_view(struct Server *server, View *view);
-void server_focus_surface(struct Server *server, struct wlr_surface *surface);
+void server_focus_surface(struct Server *server, struct wyo_surface *surface);
 void server_arrange(struct Server *server);
 void server_reload_config(struct Server *server);
 void server_xwayland_update_cursor(struct Server *server);
@@ -200,8 +198,8 @@ void server_apply_output_rules(struct Server *server);
 struct wyo_xdg_activation_token_v1 {
 	struct wyo_xdg_activation_v1 *activation;
 	// The source surface that created the token.
-	struct wlr_surface *surface; // can be NULL
-	struct wlr_seat *seat; // can be NULL
+	struct wyo_surface *surface; // can be NULL
+	struct wyo_seat *seat; // can be NULL
 	// The serial for the input event that created the token.
 	uint32_t serial; // invalid if seat is NULL
 	// The application ID to be activated. This is just a hint.
@@ -246,7 +244,7 @@ struct wyo_xdg_activation_v1_request_activate_event {
 	// The token used to request activation.
 	struct wyo_xdg_activation_token_v1 *token;
 	// The surface requesting for activation.
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 };
 
 struct wyo_xdg_activation_v1 *wyo_xdg_activation_v1_create(

@@ -5,9 +5,9 @@
 #include <pixman.h>
 #include <stdint.h>
 #include <wayland-server.h>
+#include "server.h"
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
-#include <wlr/types/wlr_compositor.h>
 #include "pointer-constraints-unstable-v1-protocol.h"
 #include "pointer-gestures-unstable-v1-protocol.h"
 #include "idle-inhibit-unstable-v1-protocol.h"
@@ -15,7 +15,7 @@
 struct Server;
 struct View;
 struct wlr_buffer;
-struct wlr_seat;
+struct wyo_seat;
 
 /* Cursor theme types, ported in-tree from wlroots. */
 typedef struct WyoXCursorImage {
@@ -73,7 +73,7 @@ typedef struct WyoRelativePointerManager {
 typedef struct WyoRelativePointer {
     struct wl_resource *resource;
     struct wl_resource *pointer_resource;
-    struct wlr_seat *seat;
+    struct wyo_seat *seat;
     struct wl_list link;
     struct {
         struct wl_signal destroy;
@@ -110,13 +110,13 @@ struct wlr_buffer *input_cursor_image_to_buffer(struct Server *server, WyoXCurso
 void input_set_cursor(struct Server *server, const char *name);
 WyoRelativePointerManager *wyo_relative_pointer_manager_create(struct wl_display *display);
 void wyo_relative_pointer_send_motion(WyoRelativePointerManager *manager,
-    struct wlr_seat *seat, uint64_t time_usec, double dx, double dy,
+    struct wyo_seat *seat, uint64_t time_usec, double dx, double dy,
     double dx_unaccel, double dy_unaccel);
 #ifdef WYO_WS_DEBUG
 void input_debug_click(struct Server *server, double x, double y, int button);
 #endif
 
-struct wlr_seat;
+struct wyo_seat;
 
 enum wyo_pointer_constraint_v1_type {
 	WYO_POINTER_CONSTRAINT_V1_LOCKED,
@@ -143,8 +143,8 @@ struct wyo_pointer_constraint_v1 {
 	struct wyo_pointer_constraints_v1 *pointer_constraints;
 
 	struct wl_resource *resource;
-	struct wlr_surface *surface;
-	struct wlr_seat *seat;
+	struct wyo_surface *surface;
+	struct wyo_seat *seat;
 	enum zwp_pointer_constraints_v1_lifetime lifetime;
 	enum wyo_pointer_constraint_v1_type type;
 	pixman_region32_t region;
@@ -167,7 +167,7 @@ struct wyo_pointer_constraint_v1 {
 		struct wl_listener surface_destroy;
 		struct wl_listener seat_destroy;
 
-		struct wlr_surface_synced synced;
+		struct wyo_surface_synced synced;
 
 		bool destroying;
 	};
@@ -193,7 +193,7 @@ struct wyo_pointer_constraints_v1 *wyo_pointer_constraints_v1_create(
 struct wyo_pointer_constraint_v1 *
 	wyo_pointer_constraints_v1_constraint_for_surface(
 	struct wyo_pointer_constraints_v1 *pointer_constraints,
-	struct wlr_surface *surface, struct wlr_seat *seat);
+	struct wyo_surface *surface, struct wyo_seat *seat);
 
 void wyo_pointer_constraint_v1_send_activated(
 	struct wyo_pointer_constraint_v1 *constraint);
@@ -204,7 +204,7 @@ void wyo_pointer_constraint_v1_send_deactivated(
 	struct wyo_pointer_constraint_v1 *constraint);
 
 
-struct wlr_surface;
+struct wyo_surface;
 
 struct wyo_pointer_gestures_v1 {
 	struct wl_global *global;
@@ -227,29 +227,29 @@ struct wyo_pointer_gestures_v1 *wyo_pointer_gestures_v1_create(
 
 void wyo_pointer_gestures_v1_send_swipe_begin(
 	struct wyo_pointer_gestures_v1 *gestures,
-	struct wlr_seat *seat,
+	struct wyo_seat *seat,
 	uint32_t time_msec,
 	uint32_t fingers);
 void wyo_pointer_gestures_v1_send_swipe_update(
 	struct wyo_pointer_gestures_v1 *gestures,
-	struct wlr_seat *seat,
+	struct wyo_seat *seat,
 	uint32_t time_msec,
 	double dx,
 	double dy);
 void wyo_pointer_gestures_v1_send_swipe_end(
 	struct wyo_pointer_gestures_v1 *gestures,
-	struct wlr_seat *seat,
+	struct wyo_seat *seat,
 	uint32_t time_msec,
 	bool cancelled);
 
 void wyo_pointer_gestures_v1_send_pinch_begin(
 	struct wyo_pointer_gestures_v1 *gestures,
-	struct wlr_seat *seat,
+	struct wyo_seat *seat,
 	uint32_t time_msec,
 	uint32_t fingers);
 void wyo_pointer_gestures_v1_send_pinch_update(
 	struct wyo_pointer_gestures_v1 *gestures,
-	struct wlr_seat *seat,
+	struct wyo_seat *seat,
 	uint32_t time_msec,
 	double dx,
 	double dy,
@@ -257,18 +257,18 @@ void wyo_pointer_gestures_v1_send_pinch_update(
 	double rotation);
 void wyo_pointer_gestures_v1_send_pinch_end(
 	struct wyo_pointer_gestures_v1 *gestures,
-	struct wlr_seat *seat,
+	struct wyo_seat *seat,
 	uint32_t time_msec,
 	bool cancelled);
 
 void wyo_pointer_gestures_v1_send_hold_begin(
 	struct wyo_pointer_gestures_v1 *gestures,
-	struct wlr_seat *seat,
+	struct wyo_seat *seat,
 	uint32_t time_msec,
 	uint32_t fingers);
 void wyo_pointer_gestures_v1_send_hold_end(
 	struct wyo_pointer_gestures_v1 *gestures,
-	struct wlr_seat *seat,
+	struct wyo_seat *seat,
 	uint32_t time_msec,
 	bool cancelled);
 
@@ -301,7 +301,7 @@ struct wyo_idle_inhibit_manager_v1 {
 	};
 
 struct wyo_idle_inhibitor_v1 {
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 	struct wl_resource *resource;
 
 	struct wl_list link; // wyo_idle_inhibit_manager_v1.inhibitors
@@ -319,7 +319,7 @@ struct wyo_idle_inhibitor_v1 {
 struct wyo_idle_inhibit_manager_v1 *wlr_idle_inhibit_v1_create(struct wl_display *display);
 
 
-struct wlr_surface;
+struct wyo_surface;
 
 #define WLR_SERIAL_RINGSET_SIZE 128
 
@@ -373,12 +373,12 @@ struct wyo_seat_client {
 	} value120;
 };
 
-struct wlr_touch_point {
+struct wyo_touch_point {
 	int32_t touch_id;
-	struct wlr_surface *surface; // may be NULL if destroyed
+	struct wyo_surface *surface; // may be NULL if destroyed
 	struct wyo_seat_client *client;
 
-	struct wlr_surface *focus_surface;
+	struct wyo_surface *focus_surface;
 	struct wyo_seat_client *focus_client;
 	double sx, sy;
 
@@ -396,9 +396,9 @@ struct wlr_touch_point {
 
 struct wyo_seat_pointer_grab;
 
-struct wlr_pointer_grab_interface {
+struct wyo_pointer_grab_interface {
 	void (*enter)(struct wyo_seat_pointer_grab *grab,
-			struct wlr_surface *surface, double sx, double sy);
+			struct wyo_surface *surface, double sx, double sy);
 	void (*clear_focus)(struct wyo_seat_pointer_grab *grab);
 	void (*motion)(struct wyo_seat_pointer_grab *grab, uint32_t time_msec,
 			double sx, double sy);
@@ -414,9 +414,9 @@ struct wlr_pointer_grab_interface {
 
 struct wyo_seat_keyboard_grab;
 
-struct wlr_keyboard_grab_interface {
+struct wyo_keyboard_grab_interface {
 	void (*enter)(struct wyo_seat_keyboard_grab *grab,
-			struct wlr_surface *surface, const uint32_t keycodes[],
+			struct wyo_surface *surface, const uint32_t keycodes[],
 			size_t num_keycodes, const struct wlr_keyboard_modifiers *modifiers);
 	void (*clear_focus)(struct wyo_seat_keyboard_grab *grab);
 	void (*key)(struct wyo_seat_keyboard_grab *grab, uint32_t time_msec,
@@ -428,15 +428,15 @@ struct wlr_keyboard_grab_interface {
 
 struct wyo_seat_touch_grab;
 
-struct wlr_touch_grab_interface {
+struct wyo_touch_grab_interface {
 	uint32_t (*down)(struct wyo_seat_touch_grab *grab, uint32_t time_msec,
-			struct wlr_touch_point *point);
+			struct wyo_touch_point *point);
 	uint32_t (*up)(struct wyo_seat_touch_grab *grab, uint32_t time_msec,
-			struct wlr_touch_point *point);
+			struct wyo_touch_point *point);
 	void (*motion)(struct wyo_seat_touch_grab *grab, uint32_t time_msec,
-			struct wlr_touch_point *point);
+			struct wyo_touch_point *point);
 	void (*enter)(struct wyo_seat_touch_grab *grab, uint32_t time_msec,
-			struct wlr_touch_point *point);
+			struct wyo_touch_point *point);
 	void (*frame)(struct wyo_seat_touch_grab *grab);
 	// Cancel grab
 	void (*cancel)(struct wyo_seat_touch_grab *grab);
@@ -444,7 +444,7 @@ struct wlr_touch_grab_interface {
 	void (*wl_cancel)(struct wyo_seat_touch_grab *grab,
 			struct wyo_seat_client *seat_client);
 	void (*clear_focus)(struct wyo_seat_touch_grab *grab, uint32_t time_msec,
-			struct wlr_touch_point *point);
+			struct wyo_touch_point *point);
 };
 
 /**
@@ -452,7 +452,7 @@ struct wlr_touch_grab_interface {
  * The grabber is responsible for handling touch events for the seat.
  */
 struct wyo_seat_touch_grab {
-	const struct wlr_touch_grab_interface *interface;
+	const struct wyo_touch_grab_interface *interface;
 	struct wyo_seat *seat;
 	void *data;
 };
@@ -462,7 +462,7 @@ struct wyo_seat_touch_grab {
  * The grabber is responsible for handling keyboard events for the seat.
  */
 struct wyo_seat_keyboard_grab {
-	const struct wlr_keyboard_grab_interface *interface;
+	const struct wyo_keyboard_grab_interface *interface;
 	struct wyo_seat *seat;
 	void *data;
 };
@@ -472,7 +472,7 @@ struct wyo_seat_keyboard_grab {
  * grabber is responsible for handling pointer events for the seat.
  */
 struct wyo_seat_pointer_grab {
-	const struct wlr_pointer_grab_interface *interface;
+	const struct wyo_pointer_grab_interface *interface;
 	struct wyo_seat *seat;
 	void *data;
 };
@@ -485,7 +485,7 @@ struct wyo_seat_pointer_button {
 struct wyo_seat_pointer_state {
 	struct wyo_seat *seat;
 	struct wyo_seat_client *focused_client;
-	struct wlr_surface *focused_surface;
+	struct wyo_surface *focused_surface;
 	double sx, sy;
 
 	struct wyo_seat_pointer_grab *grab;
@@ -494,7 +494,7 @@ struct wyo_seat_pointer_state {
 	bool sent_axis_source;
 	enum wl_pointer_axis_source cached_axis_source;
 
-	struct wyo_seat_pointer_button buttons[WLR_POINTER_BUTTONS_CAP];
+	struct wyo_seat_pointer_button buttons[WYO_POINTER_BUTTONS_CAP];
 	size_t button_count;
 
 	uint32_t grab_button;
@@ -515,7 +515,7 @@ struct wyo_seat_keyboard_state {
 	struct wlr_keyboard *keyboard;
 
 	struct wyo_seat_client *focused_client;
-	struct wlr_surface *focused_surface;
+	struct wyo_surface *focused_surface;
 
 	struct wyo_seat_keyboard_grab *grab;
 	struct wyo_seat_keyboard_grab *default_grab;
@@ -534,7 +534,7 @@ struct wyo_seat_keyboard_state {
 
 struct wyo_seat_touch_state {
 	struct wyo_seat *seat;
-	struct wl_list touch_points; // wlr_touch_point.link
+	struct wl_list touch_points; // wyo_touch_point.link
 
 	uint32_t grab_serial;
 	uint32_t grab_id;
@@ -554,18 +554,18 @@ struct wyo_seat {
 	uint32_t capabilities;
 	uint32_t accumulated_capabilities;
 
-	struct wlr_data_source *selection_source;
+	struct wyo_data_source *selection_source;
 	uint32_t selection_serial;
-	struct wl_list selection_offers; // wlr_data_offer.link
+	struct wl_list selection_offers; // wyo_data_offer.link
 
 	struct wlr_primary_selection_source *primary_selection_source;
 	uint32_t primary_selection_serial;
 
 	// `drag` goes away before `drag_source`, when the implicit grab ends
-	struct wlr_drag *drag;
-	struct wlr_data_source *drag_source;
+	struct wyo_drag *drag;
+	struct wyo_data_source *drag_source;
 	uint32_t drag_serial;
-	struct wl_list drag_offers; // wlr_data_offer.link
+	struct wl_list drag_offers; // wyo_data_offer.link
 
 	struct wyo_seat_pointer_state pointer_state;
 	struct wyo_seat_keyboard_state keyboard_state;
@@ -600,7 +600,7 @@ struct wyo_seat {
 
 		// struct wyo_seat_request_start_drag_event
 		struct wl_signal request_start_drag;
-		struct wl_signal start_drag; // struct wlr_drag
+		struct wl_signal start_drag; // struct wyo_drag
 
 		struct wl_signal destroy;
 	} events;
@@ -616,13 +616,13 @@ struct wyo_seat {
 
 struct wyo_seat_pointer_request_set_cursor_event {
 	struct wyo_seat_client *seat_client;
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 	uint32_t serial;
 	int32_t hotspot_x, hotspot_y;
 };
 
 struct wyo_seat_request_set_selection_event {
-	struct wlr_data_source *source;
+	struct wyo_data_source *source;
 	uint32_t serial;
 };
 
@@ -632,20 +632,20 @@ struct wyo_seat_request_set_primary_selection_event {
 };
 
 struct wyo_seat_request_start_drag_event {
-	struct wlr_drag *drag;
-	struct wlr_surface *origin;
+	struct wyo_drag *drag;
+	struct wyo_surface *origin;
 	uint32_t serial;
 };
 
 struct wyo_seat_pointer_focus_change_event {
 	struct wyo_seat *seat;
-	struct wlr_surface *old_surface, *new_surface;
+	struct wyo_surface *old_surface, *new_surface;
 	double sx, sy;
 };
 
 struct wyo_seat_keyboard_focus_change_event {
 	struct wyo_seat *seat;
-	struct wlr_surface *old_surface, *new_surface;
+	struct wyo_surface *old_surface, *new_surface;
 };
 
 /**
@@ -679,7 +679,7 @@ void wyo_seat_set_name(struct wyo_seat *wyo_seat, const char *name);
  * Whether or not the surface has pointer focus
  */
 bool wyo_seat_pointer_surface_has_focus(struct wyo_seat *wyo_seat,
-		struct wlr_surface *surface);
+		struct wyo_surface *surface);
 
 /**
  * Send a pointer enter event to the given surface and consider it to be the
@@ -689,7 +689,7 @@ bool wyo_seat_pointer_surface_has_focus(struct wyo_seat *wyo_seat,
  * wyo_seat_pointer_notify_enter() instead.
  */
 void wyo_seat_pointer_enter(struct wyo_seat *wyo_seat,
-		struct wlr_surface *surface, double sx, double sy);
+		struct wyo_surface *surface, double sx, double sy);
 
 /**
  * Clear the focused surface for the pointer and leave all entered surfaces.
@@ -739,7 +739,7 @@ void wyo_seat_pointer_send_frame(struct wyo_seat *wyo_seat);
  * focused surface. Defers to any grab of the pointer.
  */
 void wyo_seat_pointer_notify_enter(struct wyo_seat *wyo_seat,
-		struct wlr_surface *surface, double sx, double sy);
+		struct wyo_surface *surface, double sx, double sy);
 
 /**
  * Notify the seat of a pointer leave event to the currently-focused surface.
@@ -835,7 +835,7 @@ void wyo_seat_keyboard_send_modifiers(struct wyo_seat *seat,
  * probably want wyo_seat_keyboard_notify_enter() instead.
  */
 void wyo_seat_keyboard_enter(struct wyo_seat *seat,
-		struct wlr_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
+		struct wyo_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
 		const struct wlr_keyboard_modifiers *modifiers);
 
 /**
@@ -865,7 +865,7 @@ void wyo_seat_keyboard_notify_modifiers(struct wyo_seat *seat,
  * keyboard.
  */
 void wyo_seat_keyboard_notify_enter(struct wyo_seat *seat,
-		struct wlr_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
+		struct wyo_surface *surface, const uint32_t keycodes[], size_t num_keycodes,
 		const struct wlr_keyboard_modifiers *modifiers);
 
 /**
@@ -896,7 +896,7 @@ bool wyo_seat_keyboard_has_grab(struct wyo_seat *seat);
  * Get the active touch point with the given `touch_id`. If the touch point does
  * not exist or is no longer active, returns NULL.
  */
-struct wlr_touch_point *wyo_seat_touch_get_point(struct wyo_seat *seat,
+struct wyo_touch_point *wyo_seat_touch_get_point(struct wyo_seat *seat,
 		int32_t touch_id);
 
 /**
@@ -905,7 +905,7 @@ struct wlr_touch_point *wyo_seat_touch_get_point(struct wyo_seat *seat,
  * wyo_seat_touch_point_clear_focus().
  */
 void wyo_seat_touch_point_focus(struct wyo_seat *seat,
-		struct wlr_surface *surface, uint32_t time_msec,
+		struct wyo_surface *surface, uint32_t time_msec,
 		int32_t touch_id, double sx, double sy);
 
 /**
@@ -923,7 +923,7 @@ void wyo_seat_touch_point_clear_focus(struct wyo_seat *seat, uint32_t time_msec,
  * you probably want wyo_seat_touch_notify_down() instead.
  */
 uint32_t wyo_seat_touch_send_down(struct wyo_seat *seat,
-		struct wlr_surface *surface, uint32_t time_msec,
+		struct wyo_surface *surface, uint32_t time_msec,
 		int32_t touch_id, double sx, double sy);
 
 /**
@@ -960,7 +960,7 @@ void wyo_seat_touch_send_frame(struct wyo_seat *seat);
  * the touch device.
  */
 uint32_t wyo_seat_touch_notify_down(struct wyo_seat *seat,
-		struct wlr_surface *surface, uint32_t time_msec,
+		struct wyo_surface *surface, uint32_t time_msec,
 		int32_t touch_id, double sx, double sy);
 
 /**
@@ -1017,7 +1017,7 @@ bool wyo_seat_touch_has_grab(struct wyo_seat *seat);
  * Check whether this serial is valid to start a pointer grab action.
  */
 bool wyo_seat_validate_pointer_grab_serial(struct wyo_seat *seat,
-	struct wlr_surface *origin, uint32_t serial);
+	struct wyo_surface *origin, uint32_t serial);
 
 /**
  * Check whether this serial is valid to start a touch grab action. If it's the
@@ -1025,8 +1025,8 @@ bool wyo_seat_validate_pointer_grab_serial(struct wyo_seat *seat,
  * the serial.
  */
 bool wyo_seat_validate_touch_grab_serial(struct wyo_seat *seat,
-	struct wlr_surface *origin, uint32_t serial,
-	struct wlr_touch_point **point_ptr);
+	struct wyo_surface *origin, uint32_t serial,
+	struct wyo_touch_point **point_ptr);
 
 /**
  * Return a new serial (from wl_display_serial_next()) for the client, and
@@ -1064,7 +1064,7 @@ struct wyo_seat_client *wyo_seat_client_from_pointer_resource(
 /**
  * Check whether a surface has bound to touch events.
  */
-bool wlr_surface_accepts_touch(struct wlr_surface *surface, struct wyo_seat *wyo_seat);
+bool wyo_surface_accepts_touch(struct wyo_surface *surface, struct wyo_seat *wyo_seat);
 
 
 struct wyo_data_device_manager {
@@ -1259,7 +1259,7 @@ void wyo_seat_start_pointer_drag(struct wyo_seat *seat, struct wyo_drag *drag,
  * grabs.
  */
 void wyo_seat_start_touch_drag(struct wyo_seat *seat, struct wyo_drag *drag,
-	uint32_t serial, struct wlr_touch_point *point);
+	uint32_t serial, struct wyo_touch_point *point);
 
 /**
  * Initializes the data source with the provided implementation.

@@ -26,7 +26,6 @@ void render_cleanup(struct Server *server);
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_buffer.h>
-#include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
@@ -41,7 +40,7 @@ struct wlr_output_layout;
 struct wlr_output_layout_output;
 struct wyo_xdg_surface;
 struct WyoLayerSurface;
-struct wlr_drag_icon;
+struct wyo_drag_icon;
 struct wlr_swapchain;
 
 struct wyo_scene;
@@ -114,7 +113,7 @@ struct wyo_scene {
 
 struct wyo_scene_surface {
 	struct wyo_scene_buffer *buffer;
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 
 	struct wlr_box clip;
 
@@ -269,7 +268,7 @@ struct wyo_scene_node *wyo_scene_node_at(struct wyo_scene_node *node,
 struct wyo_scene *wyo_scene_create(void);
 void wyo_scene_set_linux_dmabuf_v1(struct wyo_scene *scene, struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1);
 struct wyo_scene_tree *wyo_scene_tree_create(struct wyo_scene_tree *parent);
-struct wyo_scene_surface *wyo_scene_surface_create(struct wyo_scene_tree *parent, struct wlr_surface *surface);
+struct wyo_scene_surface *wyo_scene_surface_create(struct wyo_scene_tree *parent, struct wyo_surface *surface);
 struct wyo_scene_buffer *wyo_scene_buffer_from_node(struct wyo_scene_node *node);
 struct wyo_scene_tree *wyo_scene_tree_from_node(struct wyo_scene_node *node);
 struct wyo_scene_rect *wyo_scene_rect_from_node(struct wyo_scene_node *node);
@@ -307,7 +306,7 @@ void wyo_scene_output_for_each_buffer(struct wyo_scene_output *scene_output, wyo
 struct wyo_scene_output *wyo_scene_get_scene_output(struct wyo_scene *scene, struct wlr_output *output);
 struct wyo_scene_output_layout *wyo_scene_attach_output_layout(struct wyo_scene *scene, struct wlr_output_layout *output_layout);
 void wyo_scene_output_layout_add_output(struct wyo_scene_output_layout *sol, struct wlr_output_layout_output *lo, struct wyo_scene_output *so);
-struct wyo_scene_tree *wyo_scene_subsurface_tree_create(struct wyo_scene_tree *parent, struct wlr_surface *surface);
+struct wyo_scene_tree *wyo_scene_subsurface_tree_create(struct wyo_scene_tree *parent, struct wyo_surface *surface);
 void wyo_scene_subsurface_tree_set_clip(struct wyo_scene_node *node, const struct wlr_box *clip);
 struct wyo_scene_tree *wyo_scene_xdg_surface_create(struct wyo_scene_tree *parent, struct wyo_xdg_surface *xdg_surface);
 struct wyo_scene_layer_surface_v1 *wyo_scene_layer_surface_v1_create(struct wyo_scene_tree *parent, struct WyoLayerSurface *layer_surface);
@@ -315,7 +314,7 @@ void wyo_scene_layer_surface_v1_configure(struct wyo_scene_layer_surface_v1 *sce
 
 
 
-struct wlr_surface;
+struct wyo_surface;
 
 struct wlr_output;
 struct wlr_output_event_present;
@@ -374,7 +373,7 @@ struct wyo_presentation *wyo_presentation_create(struct wl_display *display,
  * this surface.
  */
 struct wyo_presentation_feedback *wyo_presentation_surface_sampled(
-	struct wlr_surface *surface);
+	struct wyo_surface *surface);
 void wyo_presentation_feedback_send_presented(
 	struct wyo_presentation_feedback *feedback,
 	const struct wyo_presentation_event *event);
@@ -395,7 +394,7 @@ void wyo_presentation_event_from_output(struct wyo_presentation_event *event,
  * before a wlr_output_commit_state() call to indicate that the surface's current
  * contents have been copied to a buffer which will be displayed on the output.
  */
-void wyo_presentation_surface_textured_on_output(struct wlr_surface *surface,
+void wyo_presentation_surface_textured_on_output(struct wyo_surface *surface,
 	struct wlr_output *output);
 /**
  * Mark the current surface's buffer as scanned out on the given output.
@@ -403,7 +402,7 @@ void wyo_presentation_surface_textured_on_output(struct wlr_surface *surface,
  * Same as wyo_presentation_surface_textured_on_output(), but indicates direct
  * scan-out.
  */
-void wyo_presentation_surface_scanned_out_on_output(struct wlr_surface *surface,
+void wyo_presentation_surface_scanned_out_on_output(struct wyo_surface *surface,
 	struct wlr_output *output);
 
 #endif

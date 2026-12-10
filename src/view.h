@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <wayland-server.h>
 #include "render.h"
-#include <wlr/types/wlr_seat.h>
 #include "xdg-shell-protocol.h"
 #include "xdg-decoration-unstable-v1-protocol.h"
 #include "fractional-scale-v1-protocol.h"
@@ -241,8 +240,8 @@ struct wyo_xdg_popup {
 	struct wl_list link;
 
 	struct wl_resource *resource;
-	struct wlr_surface *parent;
-	struct wlr_seat *seat;
+	struct wyo_surface *parent;
+	struct wyo_seat *seat;
 
 	struct wyo_xdg_popup_configure scheduled;
 
@@ -257,16 +256,16 @@ struct wyo_xdg_popup {
 	struct wl_list grab_link; // wyo_xdg_popup_grab.popups
 
 
-		struct wlr_surface_synced synced;
+		struct wyo_surface_synced synced;
 	};
 
 // each seat gets a popup grab
 struct wyo_xdg_popup_grab {
 	struct wl_client *client;
-	struct wlr_seat_pointer_grab pointer_grab;
-	struct wlr_seat_keyboard_grab keyboard_grab;
-	struct wlr_seat_touch_grab touch_grab;
-	struct wlr_seat *seat;
+	struct wyo_seat_pointer_grab pointer_grab;
+	struct wyo_seat_keyboard_grab keyboard_grab;
+	struct wyo_seat_touch_grab touch_grab;
+	struct wyo_seat *seat;
 	struct wl_list popups;
 	struct wl_list link; // wyo_xdg_shell.popup_grabs
 
@@ -372,7 +371,7 @@ struct wyo_xdg_toplevel {
 	} events;
 
 
-		struct wlr_surface_synced synced;
+		struct wyo_surface_synced synced;
 
 		struct wl_listener parent_unmap;
 	};
@@ -408,7 +407,7 @@ struct wyo_xdg_surface_state {
 struct wyo_xdg_surface {
 	struct wyo_xdg_client *client;
 	struct wl_resource *resource;
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 	struct wl_list link; // wyo_xdg_client.surfaces
 
 	/**
@@ -456,27 +455,27 @@ struct wyo_xdg_surface {
 	void *data;
 
 
-		struct wlr_surface_synced synced;
+		struct wyo_surface_synced synced;
 
 		struct wl_listener role_resource_destroy;
 	};
 
 struct wyo_xdg_toplevel_move_event {
 	struct wyo_xdg_toplevel *toplevel;
-	struct wlr_seat_client *seat;
+	struct wyo_seat_client *seat;
 	uint32_t serial;
 };
 
 struct wyo_xdg_toplevel_resize_event {
 	struct wyo_xdg_toplevel *toplevel;
-	struct wlr_seat_client *seat;
+	struct wyo_seat_client *seat;
 	uint32_t serial;
 	uint32_t edges;
 };
 
 struct wyo_xdg_toplevel_show_window_menu_event {
 	struct wyo_xdg_toplevel *toplevel;
-	struct wlr_seat_client *seat;
+	struct wyo_seat_client *seat;
 	uint32_t serial;
 	int32_t x, y;
 };
@@ -666,7 +665,7 @@ void wyo_xdg_popup_unconstrain_from_box(struct wyo_xdg_popup *popup,
  * coordinates. Returns the surface and coordinates in the leaf surface
  * coordinate system or NULL if no surface is found at that location.
  */
-struct wlr_surface *wyo_xdg_surface_surface_at(
+struct wyo_surface *wyo_xdg_surface_surface_at(
 		struct wyo_xdg_surface *surface, double sx, double sy,
 		double *sub_x, double *sub_y);
 
@@ -675,35 +674,35 @@ struct wlr_surface *wyo_xdg_surface_surface_at(
  * surface-local coordinates. Returns the surface and coordinates in the leaf
  * surface coordinate system or NULL if no surface is found at that location.
  */
-struct wlr_surface *wyo_xdg_surface_popup_surface_at(
+struct wyo_surface *wyo_xdg_surface_popup_surface_at(
 		struct wyo_xdg_surface *surface, double sx, double sy,
 		double *sub_x, double *sub_y);
 
 /**
- * Get a struct wyo_xdg_surface from a struct wlr_surface.
+ * Get a struct wyo_xdg_surface from a struct wyo_surface.
  *
  * Returns NULL if the surface doesn't have the xdg_surface role or
  * if the xdg_surface has been destroyed.
  */
-struct wyo_xdg_surface *wyo_xdg_surface_try_from_wlr_surface(struct wlr_surface *surface);
+struct wyo_xdg_surface *wyo_xdg_surface_try_from_wlr_surface(struct wyo_surface *surface);
 
 /**
- * Get a struct wyo_xdg_toplevel from a struct wlr_surface.
+ * Get a struct wyo_xdg_toplevel from a struct wyo_surface.
  *
  * Returns NULL if the surface doesn't have the xdg_surface role, the
  * xdg_surface is not a toplevel, or the xdg_surface/xdg_toplevel objects have
  * been destroyed.
  */
-struct wyo_xdg_toplevel *wyo_xdg_toplevel_try_from_wlr_surface(struct wlr_surface *surface);
+struct wyo_xdg_toplevel *wyo_xdg_toplevel_try_from_wlr_surface(struct wyo_surface *surface);
 
 /**
- * Get a struct wyo_xdg_popup from a struct wlr_surface.
+ * Get a struct wyo_xdg_popup from a struct wyo_surface.
  *
  * Returns NULL if the surface doesn't have the xdg_surface role, the
  * xdg_surface is not a popup, or the xdg_surface/xdg_popup objects have
  * been destroyed.
  */
-struct wyo_xdg_popup *wyo_xdg_popup_try_from_wlr_surface(struct wlr_surface *surface);
+struct wyo_xdg_popup *wyo_xdg_popup_try_from_wlr_surface(struct wyo_surface *surface);
 
 /**
  * Call `iterator` on each mapped surface and popup in the xdg-surface tree
@@ -712,7 +711,7 @@ struct wyo_xdg_popup *wyo_xdg_popup_try_from_wlr_surface(struct wlr_surface *sur
  * (in rendering order).
  */
 void wyo_xdg_surface_for_each_surface(struct wyo_xdg_surface *surface,
-		wlr_surface_iterator_func_t iterator, void *user_data);
+		wyo_surface_iterator_func_t iterator, void *user_data);
 
 /**
  * Call `iterator` on each mapped popup's surface and popup's subsurface in the
@@ -721,7 +720,7 @@ void wyo_xdg_surface_for_each_surface(struct wyo_xdg_surface *surface,
  * from root to leaves (in rendering order).
  */
 void wyo_xdg_surface_for_each_popup_surface(struct wyo_xdg_surface *surface,
-		wlr_surface_iterator_func_t iterator, void *user_data);
+		wyo_surface_iterator_func_t iterator, void *user_data);
 
 /**
  * Schedule a surface configuration. This should only be called by protocols
@@ -787,7 +786,7 @@ struct wyo_xdg_toplevel_decoration {
 		struct wl_listener surface_configure;
 		struct wl_listener surface_ack_configure;
 
-		struct wlr_surface_synced synced;
+		struct wyo_surface_synced synced;
 	};
 
 struct wyo_xdg_decoration_manager *
@@ -874,7 +873,7 @@ struct wyo_foreign_toplevel_handle_v1_minimized_event {
 
 struct wyo_foreign_toplevel_handle_v1_activated_event {
 	struct wyo_foreign_toplevel_handle_v1 *toplevel;
-	struct wlr_seat *seat;
+	struct wyo_seat *seat;
 };
 
 struct wyo_foreign_toplevel_handle_v1_fullscreen_event {
@@ -885,7 +884,7 @@ struct wyo_foreign_toplevel_handle_v1_fullscreen_event {
 
 struct wyo_foreign_toplevel_handle_v1_set_rectangle_event {
 	struct wyo_foreign_toplevel_handle_v1 *toplevel;
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 	int32_t x, y, width, height;
 };
 
@@ -938,7 +937,7 @@ void wyo_foreign_toplevel_handle_v1_set_parent(
 
 
 
-struct wlr_surface;
+struct wyo_surface;
 
 struct wyo_fractional_scale_manager_v1 {
 	struct wl_global *global;
@@ -952,7 +951,7 @@ struct wyo_fractional_scale_manager_v1 {
 	};
 
 void wyo_fractional_scale_v1_notify_scale(
-		struct wlr_surface *surface, double scale);
+		struct wyo_surface *surface, double scale);
 
 struct wyo_fractional_scale_manager_v1 *wyo_fractional_scale_manager_v1_create(
 		struct wl_display *display, uint32_t version);

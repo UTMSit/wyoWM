@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
-#include <wlr/types/wlr_compositor.h>
 #include <wlr/util/edges.h>
 #include "render.h"
 #include "wlr-layer-shell-unstable-v1-protocol.h"
@@ -60,7 +59,7 @@ struct WyoLayerSurfaceConfigure {
 };
 
 struct WyoLayerSurface {
-    struct wlr_surface *surface;
+    struct wyo_surface *surface;
     struct wlr_output *output;
     struct wl_resource *resource;
     struct WyoLayerShell *shell;
@@ -83,7 +82,7 @@ struct WyoLayerSurface {
 
     void *data;
 
-    struct wlr_surface_synced synced;
+    struct wyo_surface_synced synced;
 };
 
 typedef struct LayerSurface {
@@ -114,15 +113,15 @@ uint32_t last_layer;
 struct WyoLayerShell *wyo_layer_shell_create(struct wl_display *display, uint32_t version);
 uint32_t wyo_layer_surface_configure(struct WyoLayerSurface *surface, uint32_t width, uint32_t height);
 void wyo_layer_surface_destroy(struct WyoLayerSurface *surface);
-struct WyoLayerSurface *wyo_layer_surface_try_from_surface(struct wlr_surface *surface);
+struct WyoLayerSurface *wyo_layer_surface_try_from_surface(struct wyo_surface *surface);
 enum wlr_edges wyo_layer_surface_get_exclusive_edge(struct WyoLayerSurface *surface);
 void wyo_layer_surface_for_each_surface(struct WyoLayerSurface *surface,
-    wlr_surface_iterator_func_t iterator, void *user_data);
+    wyo_surface_iterator_func_t iterator, void *user_data);
 void wyo_layer_surface_for_each_popup_surface(struct WyoLayerSurface *surface,
-    wlr_surface_iterator_func_t iterator, void *user_data);
-struct wlr_surface *wyo_layer_surface_surface_at(struct WyoLayerSurface *surface,
+    wyo_surface_iterator_func_t iterator, void *user_data);
+struct wyo_surface *wyo_layer_surface_surface_at(struct WyoLayerSurface *surface,
     double sx, double sy, double *sub_x, double *sub_y);
-struct wlr_surface *wyo_layer_surface_popup_surface_at(struct WyoLayerSurface *surface,
+struct wyo_surface *wyo_layer_surface_popup_surface_at(struct WyoLayerSurface *surface,
     double sx, double sy, double *sub_x, double *sub_y);
 
 void layer_shell_init(struct Server *server);

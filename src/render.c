@@ -17,7 +17,6 @@
 #include <wlr/render/gles2.h>
 #include <wlr/render/egl.h>
 #include "render.h"
-#include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
 #include "layer.h"
 #include <wlr/util/box.h>
@@ -112,7 +111,7 @@ typedef struct FrameTextureList {
 } FrameTextureList;
 
 typedef struct FrameSurfaceList {
-	struct wlr_surface **items;
+	struct wyo_surface **items;
 	size_t count;
 	size_t capacity;
 } FrameSurfaceList;
@@ -152,14 +151,14 @@ static void ftl_finish(FrameTextureList *list) {
 	list->capacity = 0;
 }
 
-static void fsl_push(FrameSurfaceList *list, struct wlr_surface *surface) {
+static void fsl_push(FrameSurfaceList *list, struct wyo_surface *surface) {
 	if (!list || !surface) {
 		return;
 	}
 
 	if (list->count == list->capacity) {
 		size_t cap = list->capacity ? list->capacity * 2 : 32;
-		struct wlr_surface **items = realloc(list->items, cap * sizeof(*items));
+		struct wyo_surface **items = realloc(list->items, cap * sizeof(*items));
 		if (!items) {
 			return;
 		}
@@ -181,12 +180,12 @@ static void fsl_finish(FrameSurfaceList *list) {
 	list->capacity = 0;
 }
 
-static View *view_from_surface(Server *server, struct wlr_surface *surface) {
+static View *view_from_surface(Server *server, struct wyo_surface *surface) {
 	if (!server || !surface) {
 		return NULL;
 	}
 
-	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+	struct wyo_surface *root = wyo_surface_get_root_surface(surface);
 	if (!root) {
 		root = surface;
 	}
@@ -222,7 +221,7 @@ static bool blur_match_string(const char *pattern, const char *value) {
 	return strcasecmp(pattern, value) == 0;
 }
 
-static const ConfigBlurRule *surface_blur_rule(Server *server, struct wlr_surface *surface) {
+static const ConfigBlurRule *surface_blur_rule(Server *server, struct wyo_surface *surface) {
 	if (!server || !surface || server->config.blur_rule_count <= 0) {
 		return NULL;
 	}
@@ -317,12 +316,12 @@ static bool blur_rect_is_border(struct wyo_scene_rect *rect) {
 	return false;
 }
 
-static bool blur_surface_on_output(Server *server, struct wlr_surface *surface, struct Output *output) {
+static bool blur_surface_on_output(Server *server, struct wyo_surface *surface, struct Output *output) {
 	if (!server || !surface || !output) {
 		return false;
 	}
 
-	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+	struct wyo_surface *root = wyo_surface_get_root_surface(surface);
 	if (!root) {
 		root = surface;
 	}
@@ -402,7 +401,7 @@ static int collect_blur_rects(
 			continue;
 		}
 
-		struct wlr_surface *root = wlr_surface_get_root_surface(ss->surface);
+		struct wyo_surface *root = wyo_surface_get_root_surface(ss->surface);
 		if (!root) {
 			root = ss->surface;
 		}
@@ -500,7 +499,7 @@ static bool buffer_visible_on_output(struct wyo_scene_buffer *sb, struct Output 
 		return true;
 	}
 
-	struct wlr_surface *root = wlr_surface_get_root_surface(ss->surface);
+	struct wyo_surface *root = wyo_surface_get_root_surface(ss->surface);
 	if (!root) {
 		return true;
 	}
@@ -636,7 +635,7 @@ static void render_scene_tree(
 		if (ss && ss->surface && output && output->server) {
 			const ConfigBlurRule *rule = surface_blur_rule(output->server, ss->surface);
 			if (!rule) {
-				struct wlr_surface *root = wlr_surface_get_root_surface(ss->surface);
+				struct wyo_surface *root = wyo_surface_get_root_surface(ss->surface);
 				if (root && root != ss->surface) {
 					rule = surface_blur_rule(output->server, root);
 				}
@@ -661,7 +660,7 @@ static void render_scene_tree(
 
 		struct wlr_texture *texture = NULL;
 		if (ss && ss->surface) {
-			texture = wlr_surface_get_texture(ss->surface);
+			texture = wyo_surface_get_texture(ss->surface);
 		}
 
 		if (!texture) {
@@ -824,7 +823,7 @@ static bool render_direct(struct Output *output) {
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		for (size_t i = 0; i < surfaces.count; i++) {
 			if (surfaces.items[i]) {
-				wlr_surface_send_frame_done(surfaces.items[i], &now);
+				wyo_surface_send_frame_done(surfaces.items[i], &now);
 			}
 		}
 	}
@@ -1044,7 +1043,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		for (size_t i = 0; i < surfaces.count; i++) {
 			if (surfaces.items[i]) {
-				wlr_surface_send_frame_done(surfaces.items[i], &now);
+				wyo_surface_send_frame_done(surfaces.items[i], &now);
 			}
 		}
 	}
@@ -1058,7 +1057,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 
 static bool find_single_scene_surface(
 	struct wyo_scene_tree *tree,
-	struct wlr_surface **surface_out,
+	struct wyo_surface **surface_out,
 	struct wlr_buffer **buffer_out,
 	int *count
 ) {
@@ -1102,7 +1101,7 @@ static bool find_single_scene_surface(
 }
 
 static bool surface_opaque_covers_buffer(
-	struct wlr_surface *surface,
+	struct wyo_surface *surface,
 	struct wlr_buffer *buffer
 ) {
 	pixman_box32_t rect = {
@@ -1176,7 +1175,7 @@ bool output_try_direct_scanout(Output *output) {
 		return false;
 	}
 
-	struct wlr_surface *surface = NULL;
+	struct wyo_surface *surface = NULL;
 	struct wlr_buffer *buffer = NULL;
 	int count = 0;
 
@@ -1237,7 +1236,7 @@ bool output_try_direct_scanout(Output *output) {
 
 		struct timespec now;
 		clock_gettime(CLOCK_MONOTONIC, &now);
-		wlr_surface_send_frame_done(surface, &now);
+		wyo_surface_send_frame_done(surface, &now);
 	}
 
 	return ok;
@@ -3400,7 +3399,7 @@ static void scene_buffer_send_dmabuf_feedback(const struct wyo_scene *scene,
 
 	// TODO: also send wl_surface.preferred_buffer_transform when running with
 	// pure software rendering
-	wlr_surface_set_preferred_buffer_transform(surface->surface, preferred_buffer_transform);
+	wyo_surface_set_preferred_buffer_transform(surface->surface, preferred_buffer_transform);
 	wlr_linux_dmabuf_v1_set_surface_feedback(scene->linux_dmabuf_v1,
 		surface->surface, &feedback);
 
@@ -3979,9 +3978,9 @@ void wyo_scene_output_for_each_buffer(struct wyo_scene_output *scene_output,
 		iterator, user_data);
 }
 
-static double get_surface_preferred_buffer_scale(struct wlr_surface *surface) {
+static double get_surface_preferred_buffer_scale(struct wyo_surface *surface) {
 	double scale = 1;
-	struct wlr_surface_output *surface_output;
+	struct wyo_surface_output *surface_output;
 	wl_list_for_each(surface_output, &surface->current_outputs, link) {
 		if (surface_output->output->scale > scale) {
 			scale = surface_output->output->scale;
@@ -3992,9 +3991,9 @@ static double get_surface_preferred_buffer_scale(struct wlr_surface *surface) {
 
 // Output used for frame pacing (surface frame callbacks, presentation
 // time feedback, etc), may be NULL
-static struct wlr_output *get_surface_frame_pacing_output(struct wlr_surface *surface) {
+static struct wlr_output *get_surface_frame_pacing_output(struct wyo_surface *surface) {
 	struct wlr_output *frame_pacing_output = NULL;
-	struct wlr_surface_output *surface_output;
+	struct wyo_surface_output *surface_output;
 	wl_list_for_each(surface_output, &surface->current_outputs, link) {
 		if (frame_pacing_output == NULL ||
 				surface_output->output->refresh > frame_pacing_output->refresh) {
@@ -4024,7 +4023,7 @@ static void handle_scene_buffer_outputs_update(
 	// 2. When a surface transitions from being visible on 0 outputs to being visible on >0 outputs
 	//    send leave events for all entered outputs on which the surface is no longer visible as
 	//    well as enter events for any outputs not already entered.
-	struct wlr_surface_output *entered_output, *tmp;
+	struct wyo_surface_output *entered_output, *tmp;
 	wl_list_for_each_safe(entered_output, tmp, &surface->surface->current_outputs, link) {
 		bool active = false;
 		for (size_t i = 0; i < event->size; i++) {
@@ -4038,7 +4037,7 @@ static void handle_scene_buffer_outputs_update(
 		wl_list_for_each(scene_output, &scene->outputs, link) {
 			if (scene_output->output == entered_output->output) {
 				if (!suspend && !active) {
-					wlr_surface_send_leave(surface->surface, entered_output->output);
+					wyo_surface_send_leave(surface->surface, entered_output->output);
 				}
 				break;
 			}
@@ -4053,12 +4052,12 @@ static void handle_scene_buffer_outputs_update(
 	for (size_t i = 0; i < event->size; i++) {
 		// This function internally checks if an enter event was already sent for the output
 		// to avoid sending redundant events.
-		wlr_surface_send_enter(surface->surface, event->active[i]->output);
+		wyo_surface_send_enter(surface->surface, event->active[i]->output);
 	}
 
 	double scale = get_surface_preferred_buffer_scale(surface->surface);
 	wyo_fractional_scale_v1_notify_scale(surface->surface, scale);
-	wlr_surface_set_preferred_buffer_scale(surface->surface, ceil(scale));
+	wyo_surface_set_preferred_buffer_scale(surface->surface, ceil(scale));
 
 }
 
@@ -4095,13 +4094,13 @@ static void handle_scene_buffer_frame_done(
 		return;
 	}
 
-	wlr_surface_send_frame_done(surface->surface, &event->when);
+	wyo_surface_send_frame_done(surface->surface, &event->when);
 }
 
 void wyo_scene_surface_send_frame_done(struct wyo_scene_surface *scene_surface,
 		const struct timespec *when) {
 	if (!pixman_region32_empty(&scene_surface->buffer->node.visible)) {
-		wlr_surface_send_frame_done(scene_surface->surface, when);
+		wyo_surface_send_frame_done(scene_surface->surface, when);
 	}
 }
 
@@ -4119,11 +4118,11 @@ static int min(int a, int b) {
 
 static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 	struct wyo_scene_buffer *scene_buffer = scene_surface->buffer;
-	struct wlr_surface *surface = scene_surface->surface;
-	struct wlr_surface_state *state = &surface->current;
+	struct wyo_surface *surface = scene_surface->surface;
+	struct wyo_surface_state *state = &surface->current;
 
 	struct wlr_fbox src_box;
-	wlr_surface_get_buffer_source_box(surface, &src_box);
+	wyo_surface_get_buffer_source_box(surface, &src_box);
 
 	pixman_region32_t opaque;
 	pixman_region32_init(&opaque);
@@ -4172,7 +4171,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 	enum wlr_color_transfer_function tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
 	enum wlr_color_named_primaries primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB;
 	const struct wlr_image_description_v1_data *img_desc =
-		wlr_surface_get_image_description_v1_data(surface);
+		wyo_surface_get_image_description_v1_data(surface);
 	if (img_desc != NULL) {
 		tf = wlr_color_manager_v1_transfer_function_to_wlr(img_desc->tf_named);
 		primaries = wlr_color_manager_v1_primaries_to_wlr(img_desc->primaries_named);
@@ -4256,7 +4255,7 @@ static bool scene_buffer_point_accepts_input(struct wyo_scene_buffer *scene_buff
 	*sx += scene_surface->clip.x;
 	*sy += scene_surface->clip.y;
 
-	return wlr_surface_point_accepts_input(scene_surface->surface, *sx, *sy);
+	return wyo_surface_point_accepts_input(scene_surface->surface, *sx, *sy);
 }
 
 static void surface_addon_destroy(struct wlr_addon *addon) {
@@ -4291,7 +4290,7 @@ struct wyo_scene_surface *wyo_scene_surface_try_from_buffer(
 }
 
 struct wyo_scene_surface *wyo_scene_surface_create(struct wyo_scene_tree *parent,
-		struct wlr_surface *wlr_surface) {
+		struct wyo_surface *wyo_surface) {
 	struct wyo_scene_surface *surface = calloc(1, sizeof(*surface));
 	if (surface == NULL) {
 		return NULL;
@@ -4304,7 +4303,7 @@ struct wyo_scene_surface *wyo_scene_surface_create(struct wyo_scene_tree *parent
 	}
 
 	surface->buffer = scene_buffer;
-	surface->surface = wlr_surface;
+	surface->surface = wyo_surface;
 	scene_buffer->point_accepts_input = scene_buffer_point_accepts_input;
 
 	surface->outputs_update.notify = handle_scene_buffer_outputs_update;
@@ -4317,10 +4316,10 @@ struct wyo_scene_surface *wyo_scene_surface_create(struct wyo_scene_tree *parent
 	wl_signal_add(&scene_buffer->events.frame_done, &surface->frame_done);
 
 	surface->surface_destroy.notify = scene_surface_handle_surface_destroy;
-	wl_signal_add(&wlr_surface->events.destroy, &surface->surface_destroy);
+	wl_signal_add(&wyo_surface->events.destroy, &surface->surface_destroy);
 
 	surface->surface_commit.notify = handle_scene_surface_surface_commit;
-	wl_signal_add(&wlr_surface->events.commit, &surface->surface_commit);
+	wl_signal_add(&wyo_surface->events.commit, &surface->surface_commit);
 
 	wlr_addon_init(&surface->addon, &scene_buffer->node.addons,
 		scene_buffer, &surface_addon_impl);
@@ -4346,7 +4345,7 @@ void scene_surface_set_clip(struct wyo_scene_surface *surface, struct wlr_box *c
 
 struct wyo_scene_subsurface_tree {
 	struct wyo_scene_tree *tree;
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 	struct wyo_scene_surface *scene_surface;
 
 	struct wl_listener surface_destroy;
@@ -4389,7 +4388,7 @@ static const struct wlr_addon_interface subsurface_tree_surface_addon_impl;
 
 static struct wyo_scene_subsurface_tree *subsurface_tree_from_subsurface(
 		struct wyo_scene_subsurface_tree *parent,
-		struct wlr_subsurface *subsurface) {
+		struct wyo_subsurface *subsurface) {
 	struct wlr_addon *addon = wlr_addon_find(&subsurface->surface->addons,
 		parent, &subsurface_tree_surface_addon_impl);
 	assert(addon != NULL);
@@ -4438,10 +4437,10 @@ static void subsurface_tree_reconfigure(
 		struct wyo_scene_subsurface_tree *subsurface_tree) {
 	bool has_clip = subsurface_tree_reconfigure_clip(subsurface_tree);
 
-	struct wlr_surface *surface = subsurface_tree->surface;
+	struct wyo_surface *surface = subsurface_tree->surface;
 
 	struct wyo_scene_node *prev = NULL;
-	struct wlr_subsurface *subsurface;
+	struct wyo_subsurface *subsurface;
 	wl_list_for_each(subsurface, &surface->current.subsurfaces_below,
 			current.link) {
 		struct wyo_scene_subsurface_tree *child =
@@ -4531,11 +4530,11 @@ static const struct wlr_addon_interface subsurface_tree_surface_addon_impl = {
 };
 
 static struct wyo_scene_subsurface_tree *scene_surface_tree_create(
-	struct wyo_scene_tree *parent, struct wlr_surface *surface);
+	struct wyo_scene_tree *parent, struct wyo_surface *surface);
 
 static bool subsurface_tree_create_subsurface(
 		struct wyo_scene_subsurface_tree *parent,
-		struct wlr_subsurface *subsurface) {
+		struct wyo_subsurface *subsurface) {
 	struct wyo_scene_subsurface_tree *child = scene_surface_tree_create(
 		parent->tree, subsurface->surface);
 	if (child == NULL) {
@@ -4557,7 +4556,7 @@ static void subsurface_tree_handle_surface_new_subsurface(
 		struct wl_listener *listener, void *data) {
 	struct wyo_scene_subsurface_tree *subsurface_tree =
 		wl_container_of(listener, subsurface_tree, surface_new_subsurface);
-	struct wlr_subsurface *subsurface = data;
+	struct wyo_subsurface *subsurface = data;
 	if (!subsurface_tree_create_subsurface(subsurface_tree, subsurface)) {
 		wl_resource_post_no_memory(subsurface->resource);
 	}
@@ -4569,7 +4568,7 @@ static const struct wlr_addon_interface subsurface_tree_addon_impl = {
 };
 
 static struct wyo_scene_subsurface_tree *scene_surface_tree_create(
-		struct wyo_scene_tree *parent, struct wlr_surface *surface) {
+		struct wyo_scene_tree *parent, struct wyo_surface *surface) {
 	struct wyo_scene_subsurface_tree *subsurface_tree =
 		calloc(1, sizeof(*subsurface_tree));
 	if (subsurface_tree == NULL) {
@@ -4589,7 +4588,7 @@ static struct wyo_scene_subsurface_tree *scene_surface_tree_create(
 
 	subsurface_tree->surface = surface;
 
-	struct wlr_subsurface *subsurface;
+	struct wyo_subsurface *subsurface;
 	wl_list_for_each(subsurface, &surface->current.subsurfaces_below,
 			current.link) {
 		if (!subsurface_tree_create_subsurface(subsurface_tree, subsurface)) {
@@ -4637,7 +4636,7 @@ error_surface_tree:
 }
 
 struct wyo_scene_tree *wyo_scene_subsurface_tree_create(
-		struct wyo_scene_tree *parent, struct wlr_surface *surface) {
+		struct wyo_scene_tree *parent, struct wyo_surface *surface) {
 	struct wyo_scene_subsurface_tree *subsurface_tree =
 		scene_surface_tree_create(parent, surface);
 	if (subsurface_tree == NULL) {
@@ -5099,8 +5098,8 @@ struct wyo_presentation_surface_state {
 struct wyo_presentation_surface {
 	struct wyo_presentation_surface_state current, pending;
 
-	struct wlr_addon addon; // wlr_surface.addons
-	struct wlr_surface_synced synced;
+	struct wlr_addon addon; // wyo_surface.addons
+	struct wyo_surface_synced synced;
 };
 
 static void feedback_handle_resource_destroy(struct wl_resource *resource) {
@@ -5143,7 +5142,7 @@ static void presentation_surface_addon_destroy(struct wlr_addon *addon) {
 		wl_container_of(addon, p_surface, addon);
 
 	wlr_addon_finish(addon);
-	wlr_surface_synced_finish(&p_surface->synced);
+	wyo_surface_synced_finish(&p_surface->synced);
 
 	free(p_surface);
 }
@@ -5165,7 +5164,7 @@ static void surface_synced_move_state(void *_dst, void *_src) {
 	src->feedback = NULL;
 }
 
-static const struct wlr_surface_synced_impl surface_synced_impl = {
+static const struct wyo_surface_synced_impl surface_synced_impl = {
 	.state_size = sizeof(struct wyo_presentation_surface_state),
 	.finish_state = surface_synced_finish_state,
 	.move_state = surface_synced_move_state,
@@ -5174,7 +5173,7 @@ static const struct wlr_surface_synced_impl surface_synced_impl = {
 static void presentation_handle_feedback(struct wl_client *client,
 		struct wl_resource *presentation_resource,
 		struct wl_resource *surface_resource, uint32_t id) {
-	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
 
 	struct wlr_addon *addon =
 		wlr_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
@@ -5189,7 +5188,7 @@ static void presentation_handle_feedback(struct wl_client *client,
 		}
 		wlr_addon_init(&p_surface->addon, &surface->addons,
 			NULL, &presentation_surface_addon_impl);
-		if (!wlr_surface_synced_init(&p_surface->synced, surface,
+		if (!wyo_surface_synced_init(&p_surface->synced, surface,
 				&surface_synced_impl, &p_surface->pending, &p_surface->current)) {
 			free(p_surface);
 			wl_client_post_no_memory(client);
@@ -5291,7 +5290,7 @@ void wyo_presentation_feedback_send_presented(
 }
 
 struct wyo_presentation_feedback *wyo_presentation_surface_sampled(
-		struct wlr_surface *surface) {
+		struct wyo_surface *surface) {
 	struct wlr_addon *addon =
 		wlr_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
 	if (addon != NULL) {
@@ -5391,7 +5390,7 @@ static void feedback_handle_output_destroy(struct wl_listener *listener,
 	wyo_presentation_feedback_destroy(feedback);
 }
 
-static void presentation_surface_queued_on_output(struct wlr_surface *surface,
+static void presentation_surface_queued_on_output(struct wyo_surface *surface,
 		struct wlr_output *output, bool zero_copy) {
 	struct wyo_presentation_feedback *feedback =
 		wyo_presentation_surface_sampled(surface);
@@ -5411,12 +5410,12 @@ static void presentation_surface_queued_on_output(struct wlr_surface *surface,
 	wl_signal_add(&output->events.destroy, &feedback->output_destroy);
 }
 
-void wyo_presentation_surface_textured_on_output(struct wlr_surface *surface,
+void wyo_presentation_surface_textured_on_output(struct wyo_surface *surface,
 		struct wlr_output *output) {
 	return presentation_surface_queued_on_output(surface, output, false);
 }
 
-void wyo_presentation_surface_scanned_out_on_output(struct wlr_surface *surface,
+void wyo_presentation_surface_scanned_out_on_output(struct wyo_surface *surface,
 		struct wlr_output *output) {
 	return presentation_surface_queued_on_output(surface, output, true);
 }

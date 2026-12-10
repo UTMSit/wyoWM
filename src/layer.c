@@ -372,7 +372,7 @@ static void ls_reset(struct WyoLayerSurface *surface) {
 }
 
 static void ls_destroy(struct WyoLayerSurface *surface) {
-	wlr_surface_unmap(surface->surface);
+	wyo_surface_unmap(surface->surface);
 	ls_reset(surface);
 
 	wl_signal_emit_mutable(&surface->events.destroy, surface);
@@ -380,7 +380,7 @@ static void ls_destroy(struct WyoLayerSurface *surface) {
 	assert(wl_list_empty(&surface->events.destroy.listener_list));
 	assert(wl_list_empty(&surface->events.new_popup.listener_list));
 
-	wlr_surface_synced_finish(&surface->synced);
+	wyo_surface_synced_finish(&surface->synced);
 	wl_resource_set_user_data(surface->resource, NULL);
 	free(surface->namespace);
 	free(surface);
@@ -400,10 +400,10 @@ struct WyoLayerSurface *wyo_layer_surface_from_resource(
 	return wl_resource_get_user_data(resource);
 }
 
-static const struct wlr_surface_role ls_surface_role;
+static const struct wyo_surface_role ls_surface_role;
 
 struct WyoLayerSurface *wyo_layer_surface_try_from_surface(
-		struct wlr_surface *surface) {
+		struct wyo_surface *surface) {
 	if (surface->role != &ls_surface_role || surface->role_resource == NULL) {
 		return NULL;
 	}
@@ -668,15 +668,15 @@ void wyo_layer_surface_destroy(struct WyoLayerSurface *surface) {
 	ls_destroy(surface);
 }
 
-static void ls_role_client_commit(struct wlr_surface *wlr_surface) {
+static void ls_role_client_commit(struct wyo_surface *wyo_surface) {
 	struct WyoLayerSurface *surface =
-		wyo_layer_surface_try_from_surface(wlr_surface);
+		wyo_layer_surface_try_from_surface(wyo_surface);
 	if (surface == NULL) {
 		return;
 	}
 
-	if (wlr_surface_state_has_buffer(&wlr_surface->pending) && !surface->configured) {
-		wlr_surface_reject_pending(wlr_surface, surface->resource,
+	if (wyo_surface_state_has_buffer(&wyo_surface->pending) && !surface->configured) {
+		wyo_surface_reject_pending(wyo_surface, surface->resource,
 			ZWLR_LAYER_SHELL_V1_ERROR_ALREADY_CONSTRUCTED,
 			"layer_surface has never been configured");
 		return;
@@ -687,7 +687,7 @@ static void ls_role_client_commit(struct wlr_surface *wlr_surface) {
 	const uint32_t horiz = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
 	if (surface->pending.desired_width == 0 && (anchor & horiz) != horiz) {
-		wlr_surface_reject_pending(wlr_surface, surface->resource,
+		wyo_surface_reject_pending(wyo_surface, surface->resource,
 			ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE,
 			"width 0 requested without setting left and right anchors");
 		return;
@@ -696,28 +696,28 @@ static void ls_role_client_commit(struct wlr_surface *wlr_surface) {
 	const uint32_t vert = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
 	if (surface->pending.desired_height == 0 && (anchor & vert) != vert) {
-		wlr_surface_reject_pending(wlr_surface, surface->resource,
+		wyo_surface_reject_pending(wyo_surface, surface->resource,
 			ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE,
 			"height 0 requested without setting top and bottom anchors");
 		return;
 	}
 
 	if ((anchor & surface->pending.exclusive_edge) != surface->pending.exclusive_edge) {
-		wlr_surface_reject_pending(wlr_surface, surface->resource,
+		wyo_surface_reject_pending(wyo_surface, surface->resource,
 			ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_EXCLUSIVE_EDGE,
 			"exclusive edge is invalid given the surface anchors");
 	}
 }
 
-static void ls_role_commit(struct wlr_surface *wlr_surface) {
+static void ls_role_commit(struct wyo_surface *wyo_surface) {
 	struct WyoLayerSurface *surface =
-		wyo_layer_surface_try_from_surface(wlr_surface);
+		wyo_layer_surface_try_from_surface(wyo_surface);
 	if (surface == NULL) {
 		return;
 	}
 
 	/*
-	 * wlr_surface's unmap_commit is private in wlroots 0.20. A surface
+	 * wyo_surface's unmap_commit is private in wlroots 0.20. A surface
 	 * that was initialized and is no longer mapped has just been
 	 * unmapped, which is exactly the case that needs a reset.
 	 */
@@ -731,14 +731,14 @@ static void ls_role_commit(struct wlr_surface *wlr_surface) {
 		surface->initialized = true;
 	}
 
-	if (wlr_surface_has_buffer(wlr_surface)) {
-		wlr_surface_map(wlr_surface);
+	if (wyo_surface_has_buffer(wyo_surface)) {
+		wyo_surface_map(wyo_surface);
 	}
 }
 
-static void ls_role_destroy(struct wlr_surface *wlr_surface) {
+static void ls_role_destroy(struct wyo_surface *wyo_surface) {
 	struct WyoLayerSurface *surface =
-		wyo_layer_surface_try_from_surface(wlr_surface);
+		wyo_layer_surface_try_from_surface(wyo_surface);
 	if (surface == NULL) {
 		return;
 	}
@@ -746,7 +746,7 @@ static void ls_role_destroy(struct wlr_surface *wlr_surface) {
 	ls_destroy(surface);
 }
 
-static const struct wlr_surface_role ls_surface_role = {
+static const struct wyo_surface_role ls_surface_role = {
 	.name = "zwlr_layer_surface_v1",
 	.client_commit = ls_role_client_commit,
 	.commit = ls_role_commit,
@@ -759,7 +759,7 @@ static void ls_synced_move_state(void *_dst, void *_src) {
 	src->committed = 0;
 }
 
-static const struct wlr_surface_synced_impl ls_synced_impl = {
+static const struct wyo_surface_synced_impl ls_synced_impl = {
 	.state_size = sizeof(struct WyoLayerSurfaceState),
 	.move_state = ls_synced_move_state,
 };
@@ -771,8 +771,8 @@ static void ls_handle_get_layer_surface(struct wl_client *wl_client,
 		uint32_t layer, const char *namespace) {
 	struct WyoLayerShell *shell =
 		ls_shell_from_resource(client_resource);
-	struct wlr_surface *wlr_surface =
-		wlr_surface_from_resource(surface_resource);
+	struct wyo_surface *wyo_surface =
+		wyo_surface_from_resource(surface_resource);
 
 	uint32_t version = wl_resource_get_version(client_resource);
 	if (!zwlr_layer_shell_v1_layer_is_valid(layer, version)) {
@@ -788,14 +788,14 @@ static void ls_handle_get_layer_surface(struct wl_client *wl_client,
 		return;
 	}
 
-	if (!wlr_surface_set_role(wlr_surface, &ls_surface_role,
+	if (!wyo_surface_set_role(wyo_surface, &ls_surface_role,
 			client_resource, ZWLR_LAYER_SHELL_V1_ERROR_ROLE)) {
 		free(surface);
 		return;
 	}
 
 	surface->shell = shell;
-	surface->surface = wlr_surface;
+	surface->surface = wyo_surface;
 	if (output_resource) {
 		surface->output = wlr_output_from_resource(output_resource);
 	}
@@ -804,17 +804,17 @@ static void ls_handle_get_layer_surface(struct wl_client *wl_client,
 		goto error_surface;
 	}
 
-	if (!wlr_surface_synced_init(&surface->synced, wlr_surface,
+	if (!wyo_surface_synced_init(&surface->synced, wyo_surface,
 			&ls_synced_impl, &surface->pending, &surface->current)) {
 		goto error_namespace;
 	}
 
 	surface->current.layer = surface->pending.layer = layer;
 
-	struct wlr_surface_state *cached;
-	wl_list_for_each(cached, &wlr_surface->cached, cached_state_link) {
+	struct wyo_surface_state *cached;
+	wl_list_for_each(cached, &wyo_surface->cached, cached_state_link) {
 		struct WyoLayerSurfaceState *state =
-			wlr_surface_synced_get_state(&surface->synced, cached);
+			wyo_surface_synced_get_state(&surface->synced, cached);
 		state->layer = layer;
 	}
 
@@ -835,14 +835,14 @@ static void ls_handle_get_layer_surface(struct wl_client *wl_client,
 	wl_resource_set_implementation(surface->resource,
 		&ls_surface_impl, surface, NULL);
 
-	wlr_surface_set_role_object(wlr_surface, surface->resource);
+	wyo_surface_set_role_object(wyo_surface, surface->resource);
 
 	wl_signal_emit_mutable(&surface->shell->events.new_surface, surface);
 
 	return;
 
 error_synced:
-	wlr_surface_synced_finish(&surface->synced);
+	wyo_surface_synced_finish(&surface->synced);
 error_namespace:
 	free(surface->namespace);
 error_surface:
@@ -909,12 +909,12 @@ struct WyoLayerShell *wyo_layer_shell_create(struct wl_display *display,
 }
 
 struct ls_iterator_data {
-	wlr_surface_iterator_func_t user_iterator;
+	wyo_surface_iterator_func_t user_iterator;
 	void *user_data;
 	int x, y;
 };
 
-static void ls_iterator(struct wlr_surface *surface,
+static void ls_iterator(struct wyo_surface *surface,
 		int sx, int sy, void *data) {
 	struct ls_iterator_data *iter_data = data;
 	iter_data->user_iterator(surface, iter_data->x + sx, iter_data->y + sy,
@@ -922,13 +922,13 @@ static void ls_iterator(struct wlr_surface *surface,
 }
 
 void wyo_layer_surface_for_each_surface(struct WyoLayerSurface *surface,
-		wlr_surface_iterator_func_t iterator, void *user_data) {
-	wlr_surface_for_each_surface(surface->surface, iterator, user_data);
+		wyo_surface_iterator_func_t iterator, void *user_data) {
+	wyo_surface_for_each_surface(surface->surface, iterator, user_data);
 	wyo_layer_surface_for_each_popup_surface(surface, iterator, user_data);
 }
 
 void wyo_layer_surface_for_each_popup_surface(struct WyoLayerSurface *surface,
-		wlr_surface_iterator_func_t iterator, void *user_data) {
+		wyo_surface_iterator_func_t iterator, void *user_data) {
 	struct wyo_xdg_popup *popup;
 	wl_list_for_each(popup, &surface->popups, link) {
 		if (!popup->base->surface->mapped) {
@@ -950,18 +950,18 @@ void wyo_layer_surface_for_each_popup_surface(struct WyoLayerSurface *surface,
 	}
 }
 
-struct wlr_surface *wyo_layer_surface_surface_at(
+struct wyo_surface *wyo_layer_surface_surface_at(
 		struct WyoLayerSurface *surface, double sx, double sy,
 		double *sub_x, double *sub_y) {
-	struct wlr_surface *sub = wyo_layer_surface_popup_surface_at(surface,
+	struct wyo_surface *sub = wyo_layer_surface_popup_surface_at(surface,
 			sx, sy, sub_x, sub_y);
 	if (sub != NULL) {
 		return sub;
 	}
-	return wlr_surface_surface_at(surface->surface, sx, sy, sub_x, sub_y);
+	return wyo_surface_surface_at(surface->surface, sx, sy, sub_x, sub_y);
 }
 
-struct wlr_surface *wyo_layer_surface_popup_surface_at(
+struct wyo_surface *wyo_layer_surface_popup_surface_at(
 		struct WyoLayerSurface *surface, double sx, double sy,
 		double *sub_x, double *sub_y) {
 	struct wyo_xdg_popup *popup;
@@ -974,7 +974,7 @@ struct wlr_surface *wyo_layer_surface_popup_surface_at(
 		popup_sx = popup->current.geometry.x - popup->base->geometry.x;
 		popup_sy = popup->current.geometry.y - popup->base->geometry.y;
 
-		struct wlr_surface *sub = wyo_xdg_surface_surface_at(
+		struct wyo_surface *sub = wyo_xdg_surface_surface_at(
 			popup->base, sx - popup_sx, sy - popup_sy, sub_x, sub_y);
 		if (sub != NULL) {
 			return sub;

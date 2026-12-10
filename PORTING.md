@@ -101,3 +101,20 @@ wlr_seat.h/wlr_compositor.h.
 
 After these: remove <wlr/types/wlr_seat.h>/<wlr/types/wlr_compositor.h>
 from all headers, fix input.h/server.h layering, then build.
+
+## Update 9 - after the consumer rename pass
+
+The wlroots core includes are gone from the headers and the
+redefinition errors are fixed. Remaining errors are all layering:
+
+  view.h: field 'synced' has incomplete type (wyo_surface_synced)
+  view.h: field 'pointer_grab'/'keyboard_grab'/'touch_grab' incomplete
+  view.h: unknown type 'wyo_surface_iterator_func_t'
+  input.h: WYO_POINTER_BUTTONS_CAP undeclared
+
+Cause: view.h needs the surface/seat types, but they live in
+server.h/input.h, and server.h includes view.h - a header cycle.
+Fix strategy for next session: make one header the type authority
+(e.g. keep all core types in server.h), let view.h and input.h include
+it, and remove the server.h -> view.h include by forward-declaring
+View/Output. Then rebuild.

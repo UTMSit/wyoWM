@@ -344,7 +344,7 @@ static void handle_xdg_activation_request_activate(struct wl_listener *listener,
     Server *server = wl_container_of(listener, server, xdg_activation_request_activate);
     struct wyo_xdg_activation_v1_request_activate_event *event = data;
     if (!event || !event->surface || server->shutting_down) return;
-    struct wlr_surface *root = wlr_surface_get_root_surface(event->surface);
+    struct wyo_surface *root = wyo_surface_get_root_surface(event->surface);
     if (!root) return;
     View *view;
     wl_list_for_each(view, &server->views, link) {
@@ -362,8 +362,8 @@ static void handle_xdg_activation_request_activate(struct wl_listener *listener,
 
 static void handle_request_set_selection(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, request_set_selection);
-    struct wlr_seat_request_set_selection_event *event = data;
-    wlr_seat_set_selection(server->seat, event->source, event->serial);
+    struct wyo_seat_request_set_selection_event *event = data;
+    wyo_seat_set_selection(server->seat, event->source, event->serial);
 }
 
 static void handle_new_xdg_decoration(struct wl_listener *listener, void *data) {
@@ -844,8 +844,8 @@ void server_focus_view(Server *server, View *view) {
             view->type == VIEW_TYPE_XDG &&
             view->xdg.xdg_surface &&
             view->xdg.xdg_surface->surface) {
-            wlr_seat_set_keyboard(server->seat, server->active_keyboard);
-            wlr_seat_keyboard_notify_enter(
+            wyo_seat_set_keyboard(server->seat, server->active_keyboard);
+            wyo_seat_keyboard_notify_enter(
                 server->seat,
                 view->xdg.xdg_surface->surface,
                 server->active_keyboard->keycodes,
@@ -858,8 +858,8 @@ void server_focus_view(Server *server, View *view) {
                    view->type == VIEW_TYPE_XWAYLAND &&
                    view->xwayland.xsurface &&
                    view->xwayland.xsurface->surface) {
-            wlr_seat_set_keyboard(server->seat, server->active_keyboard);
-            wlr_seat_keyboard_notify_enter(
+            wyo_seat_set_keyboard(server->seat, server->active_keyboard);
+            wyo_seat_keyboard_notify_enter(
                 server->seat,
                 view->xwayland.xsurface->surface,
                 server->active_keyboard->keycodes,
@@ -870,7 +870,7 @@ void server_focus_view(Server *server, View *view) {
         }
     } else {
         if (server->seat) {
-            wlr_seat_keyboard_notify_clear_focus(server->seat);
+            wyo_seat_keyboard_notify_clear_focus(server->seat);
         }
     }
 
@@ -896,7 +896,7 @@ static void handle_focused_surface_destroy(struct wl_listener *listener, void *d
     server_focus_view(server, next);
 }
 
-void server_focus_surface(Server *server, struct wlr_surface *surface) {
+void server_focus_surface(Server *server, struct wyo_surface *surface) {
     if (!server || server->shutting_down) return;
     if (surface && server->focused_surface == surface) return;
 
@@ -913,8 +913,8 @@ void server_focus_surface(Server *server, struct wlr_surface *surface) {
         server->focused_surface_destroy.notify = handle_focused_surface_destroy;
         wl_signal_add(&surface->events.destroy, &server->focused_surface_destroy);
         if (server->seat && server->active_keyboard) {
-            wlr_seat_set_keyboard(server->seat, server->active_keyboard);
-            wlr_seat_keyboard_notify_enter(
+            wyo_seat_set_keyboard(server->seat, server->active_keyboard);
+            wyo_seat_keyboard_notify_enter(
                 server->seat,
                 surface,
                 server->active_keyboard->keycodes,
@@ -926,7 +926,7 @@ void server_focus_surface(Server *server, struct wlr_surface *surface) {
     }
 
     if (server->seat) {
-        wlr_seat_keyboard_notify_clear_focus(server->seat);
+        wyo_seat_keyboard_notify_clear_focus(server->seat);
     }
 }
 
@@ -1131,13 +1131,13 @@ bool server_init(Server *server) {
     wlr_idle_inhibit_v1_create(server->display);
     wyo_gamma_control_manager_v1_create(server->display);
 
-    server->compositor = wlr_compositor_create(server->display, 6, server->renderer);
+    server->compositor = wyo_compositor_create(server->display, 6, server->renderer);
     if (!server->compositor) return false;
 
-    server->subcompositor = wlr_subcompositor_create(server->display);
+    server->subcompositor = wyo_subcompositor_create(server->display);
     if (!server->subcompositor) return false;
 
-    server->data_device_manager = wlr_data_device_manager_create(server->display);
+    server->data_device_manager = wyo_data_device_manager_create(server->display);
     if (!server->data_device_manager) return false;
 
     server->xdg_decoration_manager = wyo_xdg_decoration_manager_create(server->display);
@@ -1245,7 +1245,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
     server->xdg_shell = wyo_xdg_shell_create(server->display, 6);
     if (!server->xdg_shell) return false;
 
-    server->seat = wlr_seat_create(server->display, "seat0");
+    server->seat = wyo_seat_create(server->display, "seat0");
     if (!server->seat) return false;
 
     wl_list_init(&server->outputs);
@@ -1692,10 +1692,10 @@ static void token_handle_commit(struct wl_client *client,
 	token->resource = NULL;
 
 	if (token->seat != NULL) {
-		struct wlr_seat_client *seat_client =
-			wlr_seat_client_for_wl_client(token->seat, client);
+		struct wyo_seat_client *seat_client =
+			wyo_seat_client_for_wl_client(token->seat, client);
 		if (seat_client == NULL ||
-				!wlr_seat_client_validate_event_serial(seat_client, token->serial)) {
+				!wyo_seat_client_validate_event_serial(seat_client, token->serial)) {
 			fprintf(stderr, "Rejecting token commit request: "
 				"serial %"PRIu32" was never given to client", token->serial);
 			goto error;
@@ -1770,8 +1770,8 @@ static void token_handle_set_serial(struct wl_client *client,
 		return;
 	}
 
-	struct wlr_seat_client *seat_client =
-		wlr_seat_client_from_resource(seat_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
 	if (seat_client == NULL) {
 		fprintf(stderr, "Rejecting token set_serial request: seat is inert");
 		return;
@@ -1798,7 +1798,7 @@ static void token_handle_set_surface(struct wl_client *client,
 		struct wl_resource *surface_resource) {
 	struct wyo_xdg_activation_token_v1 *token =
 		token_from_resource(token_resource);
-	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
 	if (token == NULL) {
 		wl_resource_post_error(token_resource,
 			XDG_ACTIVATION_TOKEN_V1_ERROR_ALREADY_USED,
@@ -1880,7 +1880,7 @@ static void activation_handle_activate(struct wl_client *client,
 		struct wl_resource *surface_resource) {
 	struct wyo_xdg_activation_v1 *activation =
 		activation_from_resource(activation_resource);
-	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
 
 	struct wyo_xdg_activation_token_v1 *token;
 	bool found = false;
