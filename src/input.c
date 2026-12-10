@@ -1439,7 +1439,7 @@ static void handle_modifiers(struct wl_listener *listener, void *data) {
     wyo_seat_keyboard_notify_modifiers(server->seat, &keyboard->wlr_keyboard->modifiers);
 }
 
-static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
+static void input_handle_keyboard_destroy(struct wl_listener *listener, void *data) {
     Keyboard *keyboard = wl_container_of(listener, keyboard, destroy);
     Server *server = keyboard->server;
     (void)data;
@@ -1547,7 +1547,7 @@ static Keyboard *keyboard_create(Server *server, struct wlr_input_device *device
     keyboard->modifiers.notify = handle_modifiers;
     wl_signal_add(&keyboard->wlr_keyboard->events.modifiers, &keyboard->modifiers);
 
-    keyboard->destroy.notify = handle_keyboard_destroy;
+    keyboard->destroy.notify = input_handle_keyboard_destroy;
     wl_signal_add(&device->events.destroy, &keyboard->destroy);
 
     wl_list_insert(&server->keyboards, &keyboard->link);
@@ -4178,7 +4178,7 @@ static void pointer_constraints_bind(struct wl_client *client, void *data,
 		pointer_constraints, NULL);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void input_handle_display_destroy(struct wl_listener *listener, void *data) {
 	struct wyo_pointer_constraints_v1 *pointer_constraints =
 		wl_container_of(listener, pointer_constraints, display_destroy);
 	wl_signal_emit_mutable(&pointer_constraints->events.destroy, NULL);
@@ -4213,7 +4213,7 @@ struct wyo_pointer_constraints_v1 *wyo_pointer_constraints_v1_create(
 	wl_signal_init(&pointer_constraints->events.destroy);
 	wl_signal_init(&pointer_constraints->events.new_constraint);
 
-	pointer_constraints->display_destroy.notify = handle_display_destroy;
+	pointer_constraints->display_destroy.notify = input_handle_display_destroy;
 	wl_display_add_destroy_listener(display,
 		&pointer_constraints->display_destroy);
 
@@ -4907,7 +4907,7 @@ static int handle_timer_event(void *data) {
 	return 0;
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *_data) {
+static void ihd_destroy_s3(struct wl_listener *listener, void *_data) {
 	struct destroy_global_data *data =
 		wl_container_of(listener, data, display_destroy);
 	destroy_global(data);
@@ -4940,7 +4940,7 @@ void wyo_global_destroy_safe(struct wl_global *global) {
 	}
 	wl_event_source_timer_update(data->event_source, 5000);
 
-	data->display_destroy.notify = handle_display_destroy;
+	data->display_destroy.notify = ihd_destroy_s3;
 	wl_display_add_destroy_listener(display, &data->display_destroy);
 }
 
@@ -5191,7 +5191,7 @@ void wyo_seat_destroy(struct wyo_seat *seat) {
 	wl_list_remove(&seat->display_destroy.link);
 
 	wyo_data_source_destroy(seat->selection_source);
-	wlr_primary_selection_source_destroy(seat->primary_selection_source);
+	wyo_primary_selection_source_destroy(seat->primary_selection_source);
 
 	struct wyo_seat_client *client, *tmp;
 	wl_list_for_each_safe(client, tmp, &seat->clients, link) {
@@ -5206,7 +5206,7 @@ void wyo_seat_destroy(struct wyo_seat *seat) {
 	free(seat);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void ihd_destroy_s3(struct wl_listener *listener, void *data) {
 	struct wyo_seat *seat =
 		wl_container_of(listener, seat, display_destroy);
 	wyo_seat_destroy(seat);
@@ -5303,7 +5303,7 @@ struct wyo_seat *wyo_seat_create(struct wl_display *display, const char *name) {
 
 	wl_signal_init(&seat->events.destroy);
 
-	seat->display_destroy.notify = handle_display_destroy;
+	seat->display_destroy.notify = ihd_destroy_s3;
 	wl_display_add_destroy_listener(display, &seat->display_destroy);
 
 	return seat;
@@ -5553,7 +5553,7 @@ static void handle_keyboard_repeat_info(struct wl_listener *listener,
 	}
 }
 
-static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
+static void ihk_destroy_s3(struct wl_listener *listener, void *data) {
 	struct wyo_seat_keyboard_state *state =
 		wl_container_of(listener, state, keyboard_destroy);
 	wyo_seat_set_keyboard(state->seat, NULL);
@@ -5585,7 +5585,7 @@ void wyo_seat_set_keyboard(struct wyo_seat *seat,
 
 		wl_signal_add(&keyboard->base.events.destroy,
 			&seat->keyboard_state.keyboard_destroy);
-		seat->keyboard_state.keyboard_destroy.notify = handle_keyboard_destroy;
+		seat->keyboard_state.keyboard_destroy.notify = ihk_destroy_s3;
 		wl_signal_add(&keyboard->events.keymap,
 			&seat->keyboard_state.keyboard_keymap);
 		seat->keyboard_state.keyboard_keymap.notify = handle_keyboard_keymap;
@@ -5799,7 +5799,7 @@ static void seat_client_send_keymap(struct wyo_seat_client *client,
 		format = WL_KEYBOARD_KEYMAP_FORMAT_NO_KEYMAP;
 		devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
 		if (devnull < 0) {
-			wlr_log_errno(WLR_ERROR, "Failed to open /dev/null");
+			fprintf(stderr, "Failed to open /dev/null");
 			return;
 		}
 		fd = devnull;
@@ -7311,7 +7311,7 @@ static void data_device_manager_bind(struct wl_client *client,
 		manager, NULL);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void ihd_destroy_s5(struct wl_listener *listener, void *data) {
 	struct wyo_data_device_manager *manager =
 		wl_container_of(listener, manager, display_destroy);
 	wl_signal_emit_mutable(&manager->events.destroy, manager);
@@ -7343,7 +7343,7 @@ struct wyo_data_device_manager *wyo_data_device_manager_create(
 		return NULL;
 	}
 
-	manager->display_destroy.notify = handle_display_destroy;
+	manager->display_destroy.notify = ihd_destroy_s5;
 	wl_display_add_destroy_listener(display, &manager->display_destroy);
 
 	return manager;
@@ -8897,7 +8897,7 @@ static void primary_selection_device_manager_bind(struct wl_client *client,
 		NULL);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void ihd_destroy_s7(struct wl_listener *listener, void *data) {
 	struct wyo_primary_selection_v1_device_manager *manager =
 		wl_container_of(listener, manager, display_destroy);
 
@@ -8934,7 +8934,7 @@ struct wyo_primary_selection_v1_device_manager *
 
 	wl_signal_init(&manager->events.destroy);
 
-	manager->display_destroy.notify = handle_display_destroy;
+	manager->display_destroy.notify = ihd_destroy_s7;
 	wl_display_add_destroy_listener(display, &manager->display_destroy);
 
 	return manager;
@@ -9351,7 +9351,7 @@ static void text_input_manager_bind(struct wl_client *wl_client, void *data,
 		manager, NULL);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void ihd_destroy_s9(struct wl_listener *listener, void *data) {
 	struct wyo_text_input_manager_v3 *manager =
 		wl_container_of(listener, manager, display_destroy);
 	wl_signal_emit_mutable(&manager->events.destroy, NULL);
@@ -9384,7 +9384,7 @@ struct wyo_text_input_manager_v3 *wyo_text_input_manager_v3_create(
 		return NULL;
 	}
 
-	manager->display_destroy.notify = handle_display_destroy;
+	manager->display_destroy.notify = ihd_destroy_s9;
 	wl_display_add_destroy_listener(display, &manager->display_destroy);
 
 	return manager;
@@ -9715,7 +9715,7 @@ static void keyboard_grab_send_keymap(
 		format = WL_KEYBOARD_KEYMAP_FORMAT_NO_KEYMAP;
 		devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
 		if (devnull < 0) {
-			wlr_log_errno(WLR_ERROR, "Failed to open /dev/null");
+			fprintf(stderr, "Failed to open /dev/null");
 			return;
 		}
 		fd = devnull;
@@ -9750,7 +9750,7 @@ static void handle_keyboard_repeat_info(struct wl_listener *listener,
 	keyboard_grab_send_repeat_info(keyboard_grab, data);
 }
 
-static void handle_keyboard_destroy(struct wl_listener *listener,
+static void ihk_destroy_s11(struct wl_listener *listener,
 		void *data) {
 	struct wyo_input_method_keyboard_grab_v2 *keyboard_grab =
 		wl_container_of(listener, keyboard_grab, keyboard_destroy);
@@ -9788,7 +9788,7 @@ void wyo_input_method_keyboard_grab_v2_set_keyboard(
 		wl_signal_add(&keyboard->events.repeat_info,
 			&keyboard_grab->keyboard_repeat_info);
 		keyboard_grab->keyboard_destroy.notify =
-			handle_keyboard_destroy;
+			ihk_destroy_s11;
 		wl_signal_add(&keyboard->base.events.destroy,
 			&keyboard_grab->keyboard_destroy);
 
@@ -9987,7 +9987,7 @@ static void input_method_manager_bind(struct wl_client *wl_client, void *data,
 		im_manager, NULL);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void ihd_destroy_s11(struct wl_listener *listener, void *data) {
 	struct wyo_input_method_manager_v2 *manager =
 		wl_container_of(listener, manager, display_destroy);
 	wl_signal_emit_mutable(&manager->events.destroy, NULL);
@@ -10020,7 +10020,7 @@ struct wyo_input_method_manager_v2 *wyo_input_method_manager_v2_create(
 		return NULL;
 	}
 
-	im_manager->display_destroy.notify = handle_display_destroy;
+	im_manager->display_destroy.notify = ihd_destroy_s11;
 	wl_display_add_destroy_listener(display, &im_manager->display_destroy);
 
 	return im_manager;
