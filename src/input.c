@@ -1268,28 +1268,33 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 #if defined(WYO_HAS_XWAYLAND)
     /*
      * A mapped X11 popup menu holds the pointer grab: under a real X
-     * server every click is redirected to it so it can dismiss itself.
-     * Without this the popup stays on screen forever when the user
-     * clicks on another window. Deliver the click to the popup and
-     * leave everything else untouched, exactly like the X grab would.
+     * server clicks outside it still reach it so it can dismiss itself.
+     * When the click lands on a non-X11 surface Xwayland never sees it
+     * and the menu stays open forever. Deliver a complete synthetic
+     * click to the menu first, then process the real one normally, so
+     * nothing is ever swallowed even if a stale menu window is mapped.
      */
     View *x11_popup = server->x11_popup_view;
-    if (x11_popup && x11_popup->mapped &&
+    if (event->state == WL_POINTER_BUTTON_STATE_PRESSED &&
+        x11_popup && x11_popup->mapped && !x11_popup->degenerate_hidden &&
+        x11_popup->width > 0 && x11_popup->height > 0 &&
         x11_popup->type == VIEW_TYPE_XWAYLAND &&
         x11_popup->xwayland.xsurface &&
         x11_popup->xwayland.xsurface->surface) {
-        struct wlr_surface *popup_surface = x11_popup->xwayland.xsurface->surface;
-        double px = server->cursor->x - x11_popup->x;
-        double py = server->cursor->y - x11_popup->y;
-        if (server->seat->pointer_state.focused_surface != popup_surface) {
+        struct wlr_surface *under = server->seat->pointer_state.focused_surface;
+        if (!under || !wlr_xwayland_surface_try_from_wlr_surface(under)) {
+            struct wlr_surface *popup_surface = x11_popup->xwayland.xsurface->surface;
+            double px = server->cursor->x - x11_popup->x;
+            double py = server->cursor->y - x11_popup->y;
             wlr_seat_pointer_notify_enter(server->seat, popup_surface, px, py);
+            wlr_seat_pointer_notify_motion(server->seat, event->time_msec, px, py);
+            wlr_seat_pointer_notify_frame(server->seat);
+            wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+                                          event->button, WL_POINTER_BUTTON_STATE_PRESSED);
+            wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+                                          event->button, WL_POINTER_BUTTON_STATE_RELEASED);
+            wlr_seat_pointer_notify_frame(server->seat);
         }
-        wlr_seat_pointer_notify_motion(server->seat, event->time_msec, px, py);
-        wlr_seat_pointer_notify_frame(server->seat);
-        wlr_seat_pointer_notify_button(server->seat, event->time_msec,
-                                      event->button, event->state);
-        wlr_seat_pointer_notify_frame(server->seat);
-        return;
     }
 #endif
 
