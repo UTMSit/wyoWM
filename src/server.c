@@ -1,6 +1,7 @@
 #include "server.h"
 #include "input.h"
 #include "wallpaper.h"
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -22,11 +23,9 @@
 #else
 #include <sys/signalfd.h>
 #endif
-#include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_presentation_time.h>
-#include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
@@ -348,7 +347,7 @@ static void handle_decoration_request_mode(struct wl_listener *listener, void *d
 
 static void handle_xdg_activation_request_activate(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, xdg_activation_request_activate);
-    struct wlr_xdg_activation_v1_request_activate_event *event = data;
+    struct wyo_xdg_activation_v1_request_activate_event *event = data;
     if (!event || !event->surface || server->shutting_down) return;
     struct wlr_surface *root = wlr_surface_get_root_surface(event->surface);
     if (!root) return;
@@ -1034,7 +1033,7 @@ void server_arrange(Server *server) {
 
 static void handle_constraint_destroy(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, constraint_destroy);
-    struct wlr_pointer_constraint_v1 *constraint = data;
+    struct wyo_pointer_constraint_v1 *constraint = data;
     if (server->active_constraint == constraint) {
         server->active_constraint = NULL;
         server->cursor_hidden = false;
@@ -1049,20 +1048,20 @@ static void handle_constraint_destroy(struct wl_listener *listener, void *data) 
 
 static void handle_new_constraint(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, new_constraint);
-    struct wlr_pointer_constraint_v1 *constraint = data;
+    struct wyo_pointer_constraint_v1 *constraint = data;
     if (!constraint || !server->cursor) {
         return;
     }
     if (server->active_constraint) {
         listener_remove(&server->constraint_destroy);
-        wlr_pointer_constraint_v1_send_deactivated(server->active_constraint);
+        wyo_pointer_constraint_v1_send_deactivated(server->active_constraint);
     }
     server->active_constraint = constraint;
     constraint->data = server;
     server->constraint_destroy.notify = handle_constraint_destroy;
     wl_signal_add(&constraint->events.destroy, &server->constraint_destroy);
-    wlr_pointer_constraint_v1_send_activated(constraint);
-    if (constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+    wyo_pointer_constraint_v1_send_activated(constraint);
+    if (constraint->type == WYO_POINTER_CONSTRAINT_V1_LOCKED) {
         server->cursor_hidden = true;
         server->client_cursor_hidden = true;
         wlr_cursor_set_surface(server->cursor, NULL, 0, 0);
@@ -1154,7 +1153,7 @@ bool server_init(Server *server) {
 
     wyo_viewporter_create(server->display);
 
-    server->xdg_activation = wlr_xdg_activation_v1_create(server->display);
+    server->xdg_activation = wyo_xdg_activation_v1_create(server->display);
     if (server->xdg_activation) {
         server->xdg_activation_request_activate.notify = handle_xdg_activation_request_activate;
         wl_signal_add(&server->xdg_activation->events.request_activate,
@@ -1163,7 +1162,7 @@ bool server_init(Server *server) {
 
     server->relative_pointer_manager = wyo_relative_pointer_manager_create(server->display);
 
-    server->pointer_constraints = wlr_pointer_constraints_v1_create(server->display);
+    server->pointer_constraints = wyo_pointer_constraints_v1_create(server->display);
     if (server->pointer_constraints) {
         server->new_constraint.notify = handle_new_constraint;
         wl_signal_add(&server->pointer_constraints->events.new_constraint, &server->new_constraint);
@@ -1597,3 +1596,469 @@ void server_destroy(Server *server) {
         server->display = NULL;
     }
 }
+
+/*
+ * xdg-activation and its token helper, ported in-tree from wlroots
+ * 0.20.2 (MIT).
+ */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+#define TOKEN_SIZE 33
+bool generate_token(char out[static TOKEN_SIZE]);
+
+#define XDG_ACTIVATION_V1_VERSION 1
+
+static const struct xdg_activation_token_v1_interface token_impl;
+
+static struct wyo_xdg_activation_token_v1 *token_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&xdg_activation_token_v1_interface, &token_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+void wyo_xdg_activation_token_v1_destroy(
+		struct wyo_xdg_activation_token_v1 *token) {
+	if (token == NULL) {
+		return;
+	}
+	if (token->resource != NULL) {
+		wl_resource_set_user_data(token->resource, NULL); // make inert
+	}
+	if (token->timeout != NULL) {
+		wl_event_source_remove(token->timeout);
+	}
+
+	wl_signal_emit_mutable(&token->events.destroy, NULL);
+
+	assert(wl_list_empty(&token->events.destroy.listener_list));
+
+	wl_list_remove(&token->link);
+	wl_list_remove(&token->seat_destroy.link);
+	wl_list_remove(&token->surface_destroy.link);
+	free(token->app_id);
+	free(token->token);
+	free(token);
+}
+
+static int token_handle_timeout(void *data) {
+	struct wyo_xdg_activation_token_v1 *token = data;
+	fprintf(stderr, "Activation token '%s' has expired", token->token);
+	wyo_xdg_activation_token_v1_destroy(token);
+	return 0;
+}
+
+static void token_handle_resource_destroy(struct wl_resource *resource) {
+	struct wyo_xdg_activation_token_v1 *token = token_from_resource(resource);
+	wyo_xdg_activation_token_v1_destroy(token);
+}
+
+static void token_handle_destroy(struct wl_client *client,
+		struct wl_resource *token_resource) {
+	wl_resource_destroy(token_resource);
+}
+
+static bool token_init( struct wyo_xdg_activation_token_v1 *token) {
+	char token_str[TOKEN_SIZE] = {0};
+	if (!generate_token(token_str)) {
+		return false;
+	}
+
+	token->token = strdup(token_str);
+	if (token->token == NULL) {
+		return false;
+	}
+
+	if (token->activation->token_timeout_msec > 0) {
+		// Needs wayland > 1.19
+		// struct wl_display *display = wl_global_get_display(activation->global);
+		struct wl_display *display = token->activation->display;
+		struct wl_event_loop *loop = wl_display_get_event_loop(display);
+		token->timeout =
+			wl_event_loop_add_timer(loop, token_handle_timeout, token);
+		if (token->timeout == NULL) {
+			return false;
+		}
+		wl_event_source_timer_update(token->timeout,
+			token->activation->token_timeout_msec);
+	}
+
+	assert(wl_list_empty(&token->link));
+	wl_list_insert(&token->activation->tokens, &token->link);
+	return true;
+}
+
+static void token_handle_commit(struct wl_client *client,
+		struct wl_resource *token_resource) {
+	struct wyo_xdg_activation_token_v1 *token =
+		token_from_resource(token_resource);
+	if (token == NULL) {
+		wl_resource_post_error(token_resource,
+			XDG_ACTIVATION_TOKEN_V1_ERROR_ALREADY_USED,
+			"The activation token has already been used");
+		return;
+	}
+
+	// Make the token resource inert
+	wl_resource_set_user_data(token->resource, NULL);
+	token->resource = NULL;
+
+	if (token->seat != NULL) {
+		struct wlr_seat_client *seat_client =
+			wlr_seat_client_for_wl_client(token->seat, client);
+		if (seat_client == NULL ||
+				!wlr_seat_client_validate_event_serial(seat_client, token->serial)) {
+			fprintf(stderr, "Rejecting token commit request: "
+				"serial %"PRIu32" was never given to client", token->serial);
+			goto error;
+		}
+
+		if (token->surface != NULL &&
+				token->surface != token->seat->keyboard_state.focused_surface &&
+				token->surface != token->seat->pointer_state.focused_surface) {
+			fprintf(stderr, "Rejecting token commit request: "
+				"surface doesn't have focus");
+			goto error;
+		}
+	}
+
+	if (!token_init(token)) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	wl_signal_emit_mutable(&token->activation->events.new_token, token);
+
+	xdg_activation_token_v1_send_done(token_resource, token->token);
+
+	return;
+
+error:;
+	// Here we send a generated token, but it's invalid and can't be used to
+	// request activation.
+	char token_str[TOKEN_SIZE] = {0};
+	if (!generate_token(token_str)) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	xdg_activation_token_v1_send_done(token_resource, token_str);
+	wyo_xdg_activation_token_v1_destroy(token);
+}
+
+static void token_handle_set_app_id(struct wl_client *client,
+		struct wl_resource *token_resource, const char *app_id) {
+	struct wyo_xdg_activation_token_v1 *token =
+		token_from_resource(token_resource);
+	if (token == NULL) {
+		wl_resource_post_error(token_resource,
+			XDG_ACTIVATION_TOKEN_V1_ERROR_ALREADY_USED,
+			"The activation token has already been used");
+		return;
+	}
+
+	free(token->app_id);
+	token->app_id = strdup(app_id);
+}
+
+static void token_handle_seat_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xdg_activation_token_v1 *token =
+		wl_container_of(listener, token, seat_destroy);
+	wl_list_remove(&token->seat_destroy.link);
+	wl_list_init(&token->seat_destroy.link);
+	token->serial = 0;
+	token->seat = NULL;
+}
+
+static void token_handle_set_serial(struct wl_client *client,
+		struct wl_resource *token_resource, uint32_t serial,
+		struct wl_resource *seat_resource) {
+	struct wyo_xdg_activation_token_v1 *token =
+		token_from_resource(token_resource);
+	if (token == NULL) {
+		wl_resource_post_error(token_resource,
+			XDG_ACTIVATION_TOKEN_V1_ERROR_ALREADY_USED,
+			"The activation token has already been used");
+		return;
+	}
+
+	struct wlr_seat_client *seat_client =
+		wlr_seat_client_from_resource(seat_resource);
+	if (seat_client == NULL) {
+		fprintf(stderr, "Rejecting token set_serial request: seat is inert");
+		return;
+	}
+
+	token->seat = seat_client->seat;
+	token->serial = serial;
+
+	token->seat_destroy.notify = token_handle_seat_destroy;
+	wl_list_remove(&token->seat_destroy.link);
+	wl_signal_add(&token->seat->events.destroy, &token->seat_destroy);
+}
+
+static void token_handle_surface_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xdg_activation_token_v1 *token =
+		wl_container_of(listener, token, surface_destroy);
+	wl_list_remove(&token->surface_destroy.link);
+	wl_list_init(&token->surface_destroy.link);
+	token->surface = NULL;
+}
+
+static void token_handle_set_surface(struct wl_client *client,
+		struct wl_resource *token_resource,
+		struct wl_resource *surface_resource) {
+	struct wyo_xdg_activation_token_v1 *token =
+		token_from_resource(token_resource);
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+	if (token == NULL) {
+		wl_resource_post_error(token_resource,
+			XDG_ACTIVATION_TOKEN_V1_ERROR_ALREADY_USED,
+			"The activation token has already been used");
+		return;
+	}
+
+	token->surface = surface;
+
+	token->surface_destroy.notify = token_handle_surface_destroy;
+	wl_list_remove(&token->surface_destroy.link);
+	wl_signal_add(&surface->events.destroy, &token->surface_destroy);
+}
+
+static const struct xdg_activation_token_v1_interface token_impl = {
+	.destroy = token_handle_destroy,
+	.commit = token_handle_commit,
+	.set_app_id = token_handle_set_app_id,
+	.set_serial = token_handle_set_serial,
+	.set_surface = token_handle_set_surface,
+};
+
+static const struct xdg_activation_v1_interface activation_impl;
+
+static struct wyo_xdg_activation_v1 *activation_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&xdg_activation_v1_interface, &activation_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void activation_handle_destroy(struct wl_client *client,
+		struct wl_resource *activation_resource) {
+	wl_resource_destroy(activation_resource);
+}
+
+static struct wyo_xdg_activation_token_v1 *activation_token_create(
+		struct wyo_xdg_activation_v1 *activation) {
+	struct wyo_xdg_activation_token_v1 *token = calloc(1, sizeof(*token));
+	if (token == NULL) {
+		return NULL;
+	}
+	wl_list_init(&token->link);
+	wl_list_init(&token->seat_destroy.link);
+	wl_list_init(&token->surface_destroy.link);
+
+	wl_signal_init(&token->events.destroy);
+
+	token->activation = activation;
+
+	return token;
+}
+
+static void activation_handle_get_activation_token(struct wl_client *client,
+		struct wl_resource *activation_resource, uint32_t id) {
+	struct wyo_xdg_activation_v1 *activation =
+		activation_from_resource(activation_resource);
+
+	struct wyo_xdg_activation_token_v1 *token = activation_token_create(activation);
+	if (token == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	uint32_t version = wl_resource_get_version(activation_resource);
+	token->resource = wl_resource_create(client,
+		&xdg_activation_token_v1_interface, version, id);
+	if (token->resource == NULL) {
+		free(token);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(token->resource, &token_impl, token,
+		token_handle_resource_destroy);
+}
+
+static void activation_handle_activate(struct wl_client *client,
+		struct wl_resource *activation_resource, const char *token_str,
+		struct wl_resource *surface_resource) {
+	struct wyo_xdg_activation_v1 *activation =
+		activation_from_resource(activation_resource);
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+
+	struct wyo_xdg_activation_token_v1 *token;
+	bool found = false;
+	wl_list_for_each(token, &activation->tokens, link) {
+		if (strcmp(token_str, token->token) == 0) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		fprintf(stderr, "Rejecting activate request: unknown token");
+		return;
+	}
+
+	struct wyo_xdg_activation_v1_request_activate_event event = {
+		.activation = activation,
+		.token = token,
+		.surface = surface,
+	};
+	wl_signal_emit_mutable(&activation->events.request_activate, &event);
+
+	wyo_xdg_activation_token_v1_destroy(token);
+}
+
+static const struct xdg_activation_v1_interface activation_impl = {
+	.destroy = activation_handle_destroy,
+	.get_activation_token = activation_handle_get_activation_token,
+	.activate = activation_handle_activate,
+};
+
+static void activation_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wyo_xdg_activation_v1 *activation = data;
+
+	struct wl_resource *resource = wl_resource_create(client,
+		&xdg_activation_v1_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &activation_impl, activation, NULL);
+}
+
+static void handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xdg_activation_v1 *activation =
+		wl_container_of(listener, activation, display_destroy);
+	wl_signal_emit_mutable(&activation->events.destroy, NULL);
+
+	assert(wl_list_empty(&activation->events.destroy.listener_list));
+	assert(wl_list_empty(&activation->events.request_activate.listener_list));
+	assert(wl_list_empty(&activation->events.new_token.listener_list));
+
+	struct wyo_xdg_activation_token_v1 *token, *token_tmp;
+	wl_list_for_each_safe(token, token_tmp, &activation->tokens, link) {
+		wyo_xdg_activation_token_v1_destroy(token);
+	}
+
+	wl_list_remove(&activation->display_destroy.link);
+	wl_global_destroy(activation->global);
+	free(activation);
+}
+
+struct wyo_xdg_activation_v1 *wyo_xdg_activation_v1_create(
+		struct wl_display *display) {
+	struct wyo_xdg_activation_v1 *activation = calloc(1, sizeof(*activation));
+	if (activation == NULL) {
+		return NULL;
+	}
+
+	activation->token_timeout_msec = 30000; // 30s
+	wl_list_init(&activation->tokens);
+
+	wl_signal_init(&activation->events.destroy);
+	wl_signal_init(&activation->events.request_activate);
+	wl_signal_init(&activation->events.new_token);
+
+	activation->global = wl_global_create(display,
+		&xdg_activation_v1_interface, XDG_ACTIVATION_V1_VERSION, activation,
+		activation_bind);
+	if (activation->global == NULL) {
+		free(activation);
+		return NULL;
+	}
+
+	activation->display = display;
+
+	activation->display_destroy.notify = handle_display_destroy;
+	wl_display_add_destroy_listener(display, &activation->display_destroy);
+
+	return activation;
+}
+
+struct wyo_xdg_activation_token_v1 *wyo_xdg_activation_token_v1_create(
+		struct wyo_xdg_activation_v1 *activation) {
+	struct wyo_xdg_activation_token_v1 *token = activation_token_create(activation);
+
+	if (token == NULL) {
+		return NULL;
+	}
+
+	if (!token_init(token)) {
+		wyo_xdg_activation_token_v1_destroy(token);
+		return NULL;
+	}
+
+	return token;
+}
+
+struct wyo_xdg_activation_token_v1 *wyo_xdg_activation_v1_find_token(
+		struct wyo_xdg_activation_v1 *activation, const char *token_str) {
+	struct wyo_xdg_activation_token_v1 *token;
+	wl_list_for_each(token, &activation->tokens, link) {
+		if (strcmp(token_str, token->token) == 0) {
+			return token;
+		}
+	}
+	return NULL;
+}
+
+const char *wyo_xdg_activation_token_v1_get_name(
+		struct wyo_xdg_activation_token_v1 *token) {
+	return token->token;
+}
+
+struct wyo_xdg_activation_token_v1 *wyo_xdg_activation_v1_add_token(
+		struct wyo_xdg_activation_v1 *activation, const char *token_str) {
+	assert(token_str);
+
+	struct wyo_xdg_activation_token_v1 *token = activation_token_create(activation);
+	if (token == NULL) {
+		return NULL;
+	}
+	token->token = strdup(token_str);
+
+	wl_list_insert(&activation->tokens, &token->link);
+
+	return token;
+}
+
+bool generate_token(char out[static TOKEN_SIZE]) {
+	static FILE *urandom = NULL;
+	uint64_t data[2];
+
+	if (!urandom) {
+		int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+		if (fd < 0) {
+			fprintf(stderr, "Failed to open random device");
+			return false;
+		}
+		if (!(urandom = fdopen(fd, "r"))) {
+			fprintf(stderr, "fdopen failed");
+			close(fd);
+			return false;
+		}
+	}
+	if (fread(data, sizeof(data), 1, urandom) != 1) {
+		fprintf(stderr, "Failed to read from random device");
+		return false;
+	}
+	if (snprintf(out, TOKEN_SIZE, "%016" PRIx64 "%016" PRIx64, data[0], data[1]) != TOKEN_SIZE - 1) {
+		fprintf(stderr, "Failed to format hex string token");
+		return false;
+	}
+	return true;
+}
+
+
+#pragma GCC diagnostic pop

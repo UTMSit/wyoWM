@@ -15,10 +15,8 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
 #include "render.h"
-#include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_cursor.h>
-#include <wlr/types/wlr_xdg_activation_v1.h>
 
 #if __has_include(<wlr/types/wlr_xdg_output_v1.h>)
 #include <wlr/types/wlr_xdg_output_v1.h>
@@ -36,6 +34,7 @@
 #include "workspace.h"
 #include "ext_workspace.h"
 #include "config.h"
+#include "xdg-activation-v1-protocol.h"
 #include "view.h"
 #include "output.h"
 #include "layout.h"
@@ -44,6 +43,7 @@
 struct Server;
 struct View;
 struct WyoXCursorManager;
+struct wyo_pointer_constraints_v1;
 struct WyoRelativePointerManager;
 struct wlr_surface;
 struct WyoLayerShell;
@@ -110,9 +110,9 @@ typedef struct Server {
     struct wlr_keyboard *active_keyboard;
     struct xkb_context *xkb_context;
     struct xkb_keymap *xkb_keymap;
-    struct wlr_xdg_activation_v1 *xdg_activation;
+    struct wyo_xdg_activation_v1 *xdg_activation;
     struct WyoRelativePointerManager *relative_pointer_manager;
-    struct wlr_pointer_constraints_v1 *pointer_constraints;
+    struct wyo_pointer_constraints_v1 *pointer_constraints;
     struct wl_listener new_constraint;
     struct wl_listener xdg_activation_request_activate;
     struct wl_list outputs;
@@ -168,7 +168,7 @@ typedef struct Server {
     bool cursor_restore_pending;
     bool client_cursor_hidden;
     int64_t client_cursor_hidden_time;
-    struct wlr_pointer_constraint_v1 *active_constraint;
+    struct wyo_pointer_constraint_v1 *active_constraint;
     struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
     struct wl_listener request_set_cursor_shape;
     struct wl_listener constraint_destroy;
@@ -202,5 +202,78 @@ void server_reload_config(struct Server *server);
 void server_xwayland_update_cursor(struct Server *server);
 void server_update_output_manager_config(struct Server *server);
 void server_apply_output_rules(struct Server *server);
+
+
+struct wyo_xdg_activation_token_v1 {
+	struct wyo_xdg_activation_v1 *activation;
+	// The source surface that created the token.
+	struct wlr_surface *surface; // can be NULL
+	struct wlr_seat *seat; // can be NULL
+	// The serial for the input event that created the token.
+	uint32_t serial; // invalid if seat is NULL
+	// The application ID to be activated. This is just a hint.
+	char *app_id; // can be NULL
+	struct wl_list link; // wyo_xdg_activation_v1.tokens
+
+	void *data;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+
+		char *token;
+		struct wl_resource *resource; // can be NULL
+		struct wl_event_source *timeout; // can be NULL
+
+		struct wl_listener seat_destroy;
+		struct wl_listener surface_destroy;
+	};
+
+struct wyo_xdg_activation_v1 {
+	struct wl_global *global;
+	uint32_t token_timeout_msec; // token timeout in milliseconds (0 to disable)
+
+	struct wl_list tokens; // wyo_xdg_activation_token_v1.link
+
+	struct {
+		struct wl_signal destroy;
+		struct wl_signal request_activate; // struct wyo_xdg_activation_v1_request_activate_event
+		struct wl_signal new_token; // struct wyo_xdg_activation_token_v1
+	} events;
+
+
+		struct wl_display *display;
+
+		struct wl_listener display_destroy;
+	};
+
+struct wyo_xdg_activation_v1_request_activate_event {
+	struct wyo_xdg_activation_v1 *activation;
+	// The token used to request activation.
+	struct wyo_xdg_activation_token_v1 *token;
+	// The surface requesting for activation.
+	struct wlr_surface *surface;
+};
+
+struct wyo_xdg_activation_v1 *wyo_xdg_activation_v1_create(
+	struct wl_display *display);
+
+struct wyo_xdg_activation_token_v1 *wyo_xdg_activation_token_v1_create(
+		struct wyo_xdg_activation_v1 *activation);
+
+void wyo_xdg_activation_token_v1_destroy(
+		struct wyo_xdg_activation_token_v1 *token);
+
+struct wyo_xdg_activation_token_v1 *wyo_xdg_activation_v1_find_token(
+		struct wyo_xdg_activation_v1 *activation, const char *token_str);
+
+// Get a string suitable for exporting to launched clients
+const char *wyo_xdg_activation_token_v1_get_name(
+		struct wyo_xdg_activation_token_v1 *token);
+
+// Add a token to the pool of known tokens
+struct wyo_xdg_activation_token_v1 *wyo_xdg_activation_v1_add_token(
+		struct wyo_xdg_activation_v1 *activation, const char *token_str);
 
 #endif

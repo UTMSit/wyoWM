@@ -6,7 +6,6 @@
 #include "ext_workspace.h"
 #include <stdlib.h>
 #include "input.h"
-#include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_cursor.h>
 
 typedef struct WorkspaceView {
@@ -352,7 +351,7 @@ void server_switch_workspace(Server *server, Output *output, int id) {
 
 	View *source_fs = output_fullscreen_view(output);
 	if (source_fs && server->active_constraint) {
-		wlr_pointer_constraint_v1_send_deactivated(server->active_constraint);
+		wyo_pointer_constraint_v1_send_deactivated(server->active_constraint);
 		server->active_constraint = NULL;
 		server->cursor_hidden = false;
 		server->client_cursor_hidden = false;

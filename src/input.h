@@ -2,10 +2,13 @@
 #define INPUT_H
 
 #include <stdbool.h>
+#include <pixman.h>
 #include <stdint.h>
 #include <wayland-server.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_compositor.h>
+#include "pointer-constraints-unstable-v1-protocol.h"
 
 struct Server;
 struct View;
@@ -104,4 +107,92 @@ void wyo_relative_pointer_send_motion(WyoRelativePointerManager *manager,
 #ifdef WYO_WS_DEBUG
 void input_debug_click(struct Server *server, double x, double y, int button);
 #endif
+
+struct wlr_seat;
+
+enum wyo_pointer_constraint_v1_type {
+	WYO_POINTER_CONSTRAINT_V1_LOCKED,
+	WYO_POINTER_CONSTRAINT_V1_CONFINED,
+};
+
+enum wyo_pointer_constraint_v1_state_field {
+	WYO_POINTER_CONSTRAINT_V1_STATE_REGION = 1 << 0,
+	WYO_POINTER_CONSTRAINT_V1_STATE_CURSOR_HINT = 1 << 1,
+};
+
+struct wyo_pointer_constraint_v1_state {
+	uint32_t committed; // enum wyo_pointer_constraint_v1_state_field
+	pixman_region32_t region;
+
+	// only valid for locked_pointer
+	struct {
+		bool enabled;
+		double x, y;
+	} cursor_hint;
+};
+
+struct wyo_pointer_constraint_v1 {
+	struct wyo_pointer_constraints_v1 *pointer_constraints;
+
+	struct wl_resource *resource;
+	struct wlr_surface *surface;
+	struct wlr_seat *seat;
+	enum zwp_pointer_constraints_v1_lifetime lifetime;
+	enum wyo_pointer_constraint_v1_type type;
+	pixman_region32_t region;
+
+	struct wyo_pointer_constraint_v1_state current, pending;
+
+	struct wl_list link; // wyo_pointer_constraints_v1.constraints
+
+	struct {
+		/**
+		 * Emitted when a pointer constraint's region is updated.
+		 */
+		struct wl_signal set_region;
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+
+		struct wl_listener surface_destroy;
+		struct wl_listener seat_destroy;
+
+		struct wlr_surface_synced synced;
+
+		bool destroying;
+	};
+
+struct wyo_pointer_constraints_v1 {
+	struct wl_global *global;
+	struct wl_list constraints; // wyo_pointer_constraint_v1.link
+
+	struct {
+		struct wl_signal destroy;
+		struct wl_signal new_constraint; // struct wyo_pointer_constraint_v1
+	} events;
+
+	void *data;
+
+
+		struct wl_listener display_destroy;
+	};
+
+struct wyo_pointer_constraints_v1 *wyo_pointer_constraints_v1_create(
+	struct wl_display *display);
+
+struct wyo_pointer_constraint_v1 *
+	wyo_pointer_constraints_v1_constraint_for_surface(
+	struct wyo_pointer_constraints_v1 *pointer_constraints,
+	struct wlr_surface *surface, struct wlr_seat *seat);
+
+void wyo_pointer_constraint_v1_send_activated(
+	struct wyo_pointer_constraint_v1 *constraint);
+/**
+ * Deactivate the constraint. May destroy the constraint.
+ */
+void wyo_pointer_constraint_v1_send_deactivated(
+	struct wyo_pointer_constraint_v1 *constraint);
+
 #endif
