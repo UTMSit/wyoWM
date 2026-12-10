@@ -3514,6 +3514,10 @@ void wyo_xcursor_manager_destroy(WyoXCursorManager *manager) {
 	if (manager == NULL) {
 		return;
 	}
+	free(manager->cached_name);
+	if (manager->cached_buffer) {
+		wlr_buffer_drop(manager->cached_buffer);
+	}
 	WyoXCursorManagerTheme *theme, *tmp;
 	wl_list_for_each_safe(theme, tmp, &manager->scaled_themes, link) {
 		wl_list_remove(&theme->link);
@@ -3609,11 +3613,35 @@ void input_set_cursor(Server *server, const char *name) {
     if (!xcursor || xcursor->image_count == 0 || !xcursor->images[0]) return;
 
     WyoXCursorImage *image = xcursor->images[0];
+    WyoXCursorManager *manager = server->xcursor_manager;
+    int32_t hotspot_x = (int32_t)(image->hotspot_x / scale);
+    int32_t hotspot_y = (int32_t)(image->hotspot_y / scale);
+
+    /*
+     * The same cursor is requested on every enter/leave and focus change.
+     * Reuse the last buffer instead of allocating a texture every time.
+     */
+    if (manager->cached_buffer && manager->cached_scale == scale &&
+        manager->cached_name && strcmp(manager->cached_name, name) == 0) {
+        wlr_cursor_set_buffer(server->cursor, manager->cached_buffer,
+            manager->cached_hotspot_x, manager->cached_hotspot_y, scale);
+        return;
+    }
+
     struct wlr_buffer *buf = input_cursor_image_to_buffer(server, image);
     if (!buf) return;
-    wlr_cursor_set_buffer(server->cursor, buf,
-        (int32_t)(image->hotspot_x / scale), (int32_t)(image->hotspot_y / scale), scale);
-    wlr_buffer_drop(buf);
+
+    free(manager->cached_name);
+    manager->cached_name = strdup(name);
+    manager->cached_scale = scale;
+    if (manager->cached_buffer) {
+        wlr_buffer_drop(manager->cached_buffer);
+    }
+    manager->cached_buffer = buf; /* the cache keeps this reference */
+    manager->cached_hotspot_x = hotspot_x;
+    manager->cached_hotspot_y = hotspot_y;
+
+    wlr_cursor_set_buffer(server->cursor, buf, hotspot_x, hotspot_y, scale);
 }
 
 

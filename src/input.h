@@ -51,6 +51,12 @@ typedef struct WyoXCursorManager {
     char *name;
     uint32_t size;
     struct wl_list scaled_themes;
+
+    /* Last cursor buffer handed to the cursor, keyed by name and scale. */
+    char *cached_name;
+    float cached_scale;
+    struct wlr_buffer *cached_buffer;
+    int32_t cached_hotspot_x, cached_hotspot_y;
 } WyoXCursorManager;
 
 typedef struct WyoRelativePointerManager {
