@@ -10,6 +10,7 @@
 #include <wlr/types/wlr_keyboard.h>
 #define WYO_POINTER_BUTTONS_CAP 16
 #include "pointer-constraints-unstable-v1-protocol.h"
+#include "primary-selection-unstable-v1-protocol.h"
 #include "pointer-gestures-unstable-v1-protocol.h"
 #include "idle-inhibit-unstable-v1-protocol.h"
 
