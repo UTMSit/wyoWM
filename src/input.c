@@ -8472,7 +8472,7 @@ static void offer_handle_receive(struct wl_client *client,
 		return;
 	}
 
-	wyo_primary_selection_source_send(device->seat->primary_selection_source,
+	wyo_primary_selection_source_send((struct wyo_primary_selection_source *)device->seat->primary_selection_source,
 		mime_type, fd);
 }
 
@@ -8566,7 +8566,7 @@ static const struct wyo_primary_selection_source_impl client_source_impl = {
 
 static const struct zwp_primary_selection_source_v1_interface source_impl;
 
-static struct client_data_source *client_data_source_from_resource(
+static struct client_data_source *ps_client_data_source_from_resource(
 		struct wl_resource *resource) {
 	assert(wl_resource_instance_of(resource,
 		&zwp_primary_selection_source_v1_interface, &source_impl));
@@ -8576,7 +8576,7 @@ static struct client_data_source *client_data_source_from_resource(
 static void source_handle_offer(struct wl_client *client,
 		struct wl_resource *resource, const char *mime_type) {
 	struct client_data_source *source =
-		client_data_source_from_resource(resource);
+		ps_client_data_source_from_resource(resource);
 	if (source == NULL) {
 		return;
 	}
@@ -8621,7 +8621,7 @@ static const struct zwp_primary_selection_source_v1_interface source_impl = {
 
 static void source_resource_handle_destroy(struct wl_resource *resource) {
 	struct client_data_source *source =
-		client_data_source_from_resource(resource);
+		ps_client_data_source_from_resource(resource);
 	if (source == NULL) {
 		return;
 	}
@@ -8649,7 +8649,7 @@ static void device_handle_set_selection(struct wl_client *client,
 
 	struct client_data_source *client_source = NULL;
 	if (source_resource != NULL) {
-		client_source = client_data_source_from_resource(source_resource);
+		client_source = ps_client_data_source_from_resource(source_resource);
 	}
 
 	struct wyo_primary_selection_source *source = NULL;
@@ -8679,7 +8679,7 @@ static void device_handle_resource_destroy(struct wl_resource *resource) {
 }
 
 
-static void device_resource_send_selection(struct wl_resource *resource,
+static void ps_device_resource_send_selection(struct wl_resource *resource,
 		struct wyo_primary_selection_source *source) {
 	assert(device_from_resource(resource) != NULL);
 
@@ -8701,7 +8701,7 @@ static void device_send_selection(
 	struct wl_resource *resource;
 	wl_resource_for_each(resource, &device->resources) {
 		if (wl_resource_get_client(resource) == seat_client->client) {
-			device_resource_send_selection(resource,
+			ps_device_resource_send_selection(resource,
 				device->seat->primary_selection_source);
 		}
 	}
@@ -8863,7 +8863,7 @@ static void device_manager_handle_get_device(struct wl_client *client,
 	wl_list_insert(&device->resources, wl_resource_get_link(resource));
 
 	if (device->seat->keyboard_state.focused_client == seat_client) {
-		device_resource_send_selection(resource,
+		ps_device_resource_send_selection(resource,
 			device->seat->primary_selection_source);
 	}
 }
