@@ -6,6 +6,8 @@
 #include <wayland-server-core.h>
 #include <wlr/util/edges.h>
 #include "render.h"
+#include "input.h"
+#include "view.h"
 #include "wlr-layer-shell-unstable-v1-protocol.h"
 
 struct Server;
