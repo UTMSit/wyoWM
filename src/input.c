@@ -4859,6 +4859,7 @@ struct wyo_idle_inhibit_manager_v1 *wlr_idle_inhibit_v1_create(struct wl_display
 #pragma GCC diagnostic pop
 
 /* Seat, ported in-tree from wlroots 0.20.2 (MIT). */
+void seat_client_send_selection(struct wyo_seat_client *seat_client);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
@@ -5206,7 +5207,7 @@ void wyo_seat_destroy(struct wyo_seat *seat) {
 	free(seat);
 }
 
-static void ihd_destroy_s3(struct wl_listener *listener, void *data) {
+static void ihd_destroy_s3b(struct wl_listener *listener, void *data) {
 	struct wyo_seat *seat =
 		wl_container_of(listener, seat, display_destroy);
 	wyo_seat_destroy(seat);
@@ -5303,7 +5304,7 @@ struct wyo_seat *wyo_seat_create(struct wl_display *display, const char *name) {
 
 	wl_signal_init(&seat->events.destroy);
 
-	seat->display_destroy.notify = ihd_destroy_s3;
+	seat->display_destroy.notify = ihd_destroy_s3b;
 	wl_display_add_destroy_listener(display, &seat->display_destroy);
 
 	return seat;
