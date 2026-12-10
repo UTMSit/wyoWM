@@ -4172,7 +4172,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 	enum wlr_color_transfer_function tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
 	enum wlr_color_named_primaries primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB;
 	const struct wlr_image_description_v1_data *img_desc =
-		wyo_surface_get_image_description_v1_data(surface);
+		wlr_surface_get_image_description_v1_data(surface);
 	if (img_desc != NULL) {
 		tf = wlr_color_manager_v1_transfer_function_to_wlr(img_desc->tf_named);
 		primaries = wlr_color_manager_v1_primaries_to_wlr(img_desc->primaries_named);
