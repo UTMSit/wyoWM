@@ -8,6 +8,7 @@
 #include "xdg-shell-protocol.h"
 #include "xdg-decoration-unstable-v1-protocol.h"
 #include "fractional-scale-v1-protocol.h"
+#include "xdg-toplevel-icon-v1-protocol.h"
 #define WYO_HAS_FOREIGN_TOPLEVEL 1
 #include "wlr-foreign-toplevel-management-unstable-v1-protocol.h"
 #include "animation.h"
@@ -955,5 +956,68 @@ void wyo_fractional_scale_v1_notify_scale(
 
 struct wyo_fractional_scale_manager_v1 *wyo_fractional_scale_manager_v1_create(
 		struct wl_display *display, uint32_t version);
+
+
+struct wyo_xdg_toplevel_icon_manager_v1 {
+	struct wl_global *global;
+
+	struct wl_list resources;
+
+	int *sizes;
+	size_t n_sizes;
+
+	struct {
+		struct wl_signal set_icon; // struct wyo_xdg_toplevel_icon_manager_v1_set_icon_event
+		struct wl_signal destroy;
+	} events;
+
+
+		struct wl_listener display_destroy;
+	};
+
+struct wyo_xdg_toplevel_icon_manager_v1_set_icon_event {
+	struct wyo_xdg_toplevel *toplevel;
+
+	// Must be referenced to be used after the event is emitted
+	struct wyo_xdg_toplevel_icon_v1 *icon; // May be NULL
+};
+
+struct wyo_xdg_toplevel_icon_v1_buffer {
+	struct wlr_buffer *buffer;
+	int scale;
+
+	struct wl_list link; // wyo_xdg_toplevel_icon_v1.buffers
+};
+
+struct wyo_xdg_toplevel_icon_v1 {
+	char *name; // May be NULL
+	struct wl_list buffers; // wyo_xdg_toplevel_icon_v1_buffer.link
+
+
+		int n_refs;
+		bool immutable;
+	};
+
+struct wyo_xdg_toplevel_icon_manager_v1 *wyo_xdg_toplevel_icon_manager_v1_create(
+		struct wl_display *display, uint32_t version);
+
+/**
+ * Set icon size preferences.
+ *
+ * The list may be empty.
+ */
+void wyo_xdg_toplevel_icon_manager_v1_set_sizes(struct wyo_xdg_toplevel_icon_manager_v1 *manager,
+		int *sizes, size_t n_sizes);
+
+/**
+ * Reference an icon.
+ */
+struct wyo_xdg_toplevel_icon_v1 *wyo_xdg_toplevel_icon_v1_ref(
+		struct wyo_xdg_toplevel_icon_v1 *icon);
+
+/**
+ * Unreference an icon. When the icon reference count reaches 0, it is destroyed.
+ */
+void wyo_xdg_toplevel_icon_v1_unref(struct wyo_xdg_toplevel_icon_v1 *icon);
 
 #endif

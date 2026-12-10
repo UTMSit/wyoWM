@@ -1174,6 +1174,7 @@ bool server_init(Server *server) {
     }
 
     wyo_fractional_scale_manager_v1_create(server->display, 1);
+    (void)wyo_xdg_toplevel_icon_manager_v1_create(server->display, 1);
 
     server->output_layout = wlr_output_layout_create(server->display);
     if (!server->output_layout) return false;
