@@ -4090,3 +4090,5774 @@ struct wl_resource *region_create(struct wl_client *client,
 
 	return region_resource;
 }
+
+/* Xwayland, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+static void handle_server_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland *xwayland =
+		wl_container_of(listener, xwayland, server_destroy);
+	// Server is being destroyed so avoid destroying it once again.
+	xwayland->server = NULL;
+	wyo_xwayland_destroy(xwayland);
+}
+
+static void handle_server_start(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland *xwayland =
+		wl_container_of(listener, xwayland, server_start);
+	if (xwayland->shell_v1 != NULL) {
+		wyo_xwayland_shell_v1_set_client(xwayland->shell_v1, xwayland->server->client);
+	}
+}
+
+static void xwayland_mark_ready(struct wyo_xwayland *xwayland) {
+	assert(xwayland->server->wm_fd[0] >= 0);
+	xwayland->xwm = xwm_create(xwayland, xwayland->server->wm_fd[0]);
+	// xwm_create takes ownership of wm_fd[0] under all circumstances
+	xwayland->server->wm_fd[0] = -1;
+
+	if (!xwayland->xwm) {
+		return;
+	}
+
+	if (xwayland->seat) {
+		xwm_set_seat(xwayland->xwm, xwayland->seat);
+	}
+
+	if (xwayland->cursor_buffer != NULL) {
+		xwm_set_cursor(xwayland->xwm, xwayland->cursor_buffer,
+			xwayland->cursor_hotspot.x, xwayland->cursor_hotspot.y);
+	}
+
+	wl_signal_emit_mutable(&xwayland->events.ready, NULL);
+}
+
+static void handle_server_ready(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland *xwayland =
+		wl_container_of(listener, xwayland, server_ready);
+	xwayland_mark_ready(xwayland);
+}
+
+static void handle_shell_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland *xwayland =
+		wl_container_of(listener, xwayland, shell_destroy);
+	xwayland->shell_v1 = NULL;
+	wl_list_remove(&xwayland->shell_destroy.link);
+	// Will remove this list in handle_shell_destroy().
+	// This ensures the link is always initialized and
+	// avoids the need to keep check conditions in sync.
+	wl_list_init(&xwayland->shell_destroy.link);
+}
+
+void wyo_xwayland_destroy(struct wyo_xwayland *xwayland) {
+	if (!xwayland) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&xwayland->events.destroy, NULL);
+
+	assert(wl_list_empty(&xwayland->events.destroy.listener_list));
+	assert(wl_list_empty(&xwayland->events.new_surface.listener_list));
+	assert(wl_list_empty(&xwayland->events.ready.listener_list));
+	assert(wl_list_empty(&xwayland->events.remove_startup_info.listener_list));
+
+	wl_list_remove(&xwayland->server_destroy.link);
+	wl_list_remove(&xwayland->server_start.link);
+	wl_list_remove(&xwayland->server_ready.link);
+	wl_list_remove(&xwayland->shell_destroy.link);
+	wlr_buffer_unlock(xwayland->cursor_buffer);
+
+	wyo_xwayland_set_seat(xwayland, NULL);
+	if (xwayland->own_server) {
+		wyo_xwayland_server_destroy(xwayland->server);
+	}
+	xwayland->server = NULL;
+	wyo_xwayland_shell_v1_destroy(xwayland->shell_v1);
+	xwm_destroy(xwayland->xwm);
+	free(xwayland);
+}
+
+struct wyo_xwayland *wyo_xwayland_create_with_server(struct wl_display *wl_display,
+		struct wlr_compositor *compositor, struct wyo_xwayland_server *server) {
+	struct wyo_xwayland *xwayland = calloc(1, sizeof(*xwayland));
+	if (!xwayland) {
+		return NULL;
+	}
+
+	xwayland->wl_display = wl_display;
+	xwayland->compositor = compositor;
+
+	wl_signal_init(&xwayland->events.destroy);
+	wl_signal_init(&xwayland->events.new_surface);
+	wl_signal_init(&xwayland->events.ready);
+	wl_signal_init(&xwayland->events.remove_startup_info);
+
+	xwayland->server = server;
+	xwayland->display_name = xwayland->server->display_name;
+
+	xwayland->server_destroy.notify = handle_server_destroy;
+	wl_signal_add(&xwayland->server->events.destroy, &xwayland->server_destroy);
+
+	xwayland->server_start.notify = handle_server_start;
+	wl_signal_add(&xwayland->server->events.start, &xwayland->server_start);
+
+	xwayland->server_ready.notify = handle_server_ready;
+	wl_signal_add(&xwayland->server->events.ready, &xwayland->server_ready);
+
+	wl_list_init(&xwayland->shell_destroy.link);
+
+	if (server->ready) {
+		xwayland_mark_ready(xwayland);
+	}
+
+	return xwayland;
+}
+
+struct wyo_xwayland *wyo_xwayland_create(struct wl_display *wl_display,
+		struct wlr_compositor *compositor, bool lazy) {
+	struct wyo_xwayland_shell_v1 *shell_v1 = wyo_xwayland_shell_v1_create(wl_display, 1);
+	if (shell_v1 == NULL) {
+		return NULL;
+	}
+
+	struct wyo_xwayland_server_options options = {
+		.lazy = lazy,
+		.enable_wm = true,
+		.terminate_delay = lazy ? 10 : 0,
+	};
+	struct wyo_xwayland_server *server = wyo_xwayland_server_create(wl_display, &options);
+	if (server == NULL) {
+		goto error_shell_v1;
+	}
+
+	struct wyo_xwayland *xwayland = wyo_xwayland_create_with_server(wl_display, compositor, server);
+	if (xwayland == NULL) {
+		goto error_server;
+	}
+
+	xwayland->shell_v1 = shell_v1;
+	xwayland->own_server = true;
+
+	xwayland->shell_destroy.notify = handle_shell_destroy;
+	wl_signal_add(&xwayland->shell_v1->events.destroy, &xwayland->shell_destroy);
+
+	return xwayland;
+
+error_server:
+	wyo_xwayland_server_destroy(server);
+error_shell_v1:
+	wyo_xwayland_shell_v1_destroy(shell_v1);
+	return NULL;
+}
+
+void wyo_xwayland_set_cursor(struct wyo_xwayland *xwayland,
+		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y) {
+	if (xwayland->xwm != NULL) {
+		xwm_set_cursor(xwayland->xwm, buffer, hotspot_x, hotspot_y);
+		return;
+	}
+
+	wlr_buffer_unlock(xwayland->cursor_buffer);
+	xwayland->cursor_buffer = wlr_buffer_lock(buffer);
+	xwayland->cursor_hotspot.x = hotspot_x;
+	xwayland->cursor_hotspot.y = hotspot_y;
+}
+
+static void xwayland_handle_seat_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_xwayland *xwayland =
+		wl_container_of(listener, xwayland, seat_destroy);
+
+	wyo_xwayland_set_seat(xwayland, NULL);
+}
+
+void wyo_xwayland_set_seat(struct wyo_xwayland *xwayland,
+		struct wlr_seat *seat) {
+	if (xwayland->seat) {
+		wl_list_remove(&xwayland->seat_destroy.link);
+	}
+
+	xwayland->seat = seat;
+
+	if (xwayland->xwm) {
+		xwm_set_seat(xwayland->xwm, seat);
+	}
+
+	if (seat == NULL) {
+		return;
+	}
+
+	xwayland->seat_destroy.notify = xwayland_handle_seat_destroy;
+	wl_signal_add(&seat->events.destroy, &xwayland->seat_destroy);
+}
+
+static void safe_close(int fd) {
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
+noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
+		int notify_fd) {
+	if (!set_cloexec(server->x_fd[0], false) ||
+			!set_cloexec(server->x_fd[1], false) ||
+			!set_cloexec(server->wl_fd[1], false)) {
+		fprintf(stderr, "Failed to unset CLOEXEC on FD");
+		_exit(EXIT_FAILURE);
+	}
+	if (server->options.enable_wm && !set_cloexec(server->wm_fd[1], false)) {
+		fprintf(stderr, "Failed to unset CLOEXEC on FD");
+		_exit(EXIT_FAILURE);
+	}
+
+	char *argv[64] = {0};
+	size_t i = 0;
+
+	char listenfd0[16], listenfd1[16], displayfd[16];
+	snprintf(listenfd0, sizeof(listenfd0), "%d", server->x_fd[0]);
+	snprintf(listenfd1, sizeof(listenfd1), "%d", server->x_fd[1]);
+	snprintf(displayfd, sizeof(displayfd), "%d", notify_fd);
+
+	argv[i++] = "Xwayland";
+	argv[i++] = server->display_name;
+	argv[i++] = "-rootless";
+	argv[i++] = "-core";
+
+	argv[i++] = "-terminate";
+#if HAVE_XWAYLAND_TERMINATE_DELAY
+	char terminate_delay[16];
+	if (server->options.terminate_delay > 0) {
+		snprintf(terminate_delay, sizeof(terminate_delay), "%d",
+			server->options.terminate_delay);
+		argv[i++] = terminate_delay;
+	}
+#endif
+
+#if HAVE_XWAYLAND_LISTENFD
+	argv[i++] = "-listenfd";
+	argv[i++] = listenfd0;
+	argv[i++] = "-listenfd";
+	argv[i++] = listenfd1;
+#else
+	argv[i++] = "-listen";
+	argv[i++] = listenfd0;
+	argv[i++] = "-listen";
+	argv[i++] = listenfd1;
+#endif
+	argv[i++] = "-displayfd";
+	argv[i++] = displayfd;
+
+	char wmfd[16];
+	if (server->options.enable_wm) {
+		snprintf(wmfd, sizeof(wmfd), "%d", server->wm_fd[1]);
+		argv[i++] = "-wm";
+		argv[i++] = wmfd;
+	}
+
+#if HAVE_XWAYLAND_NO_TOUCH_POINTER_EMULATION
+	if (server->options.no_touch_pointer_emulation) {
+		argv[i++] = "-noTouchPointerEmulation";
+	}
+#else
+	server->options.no_touch_pointer_emulation = false;
+#endif
+
+#if HAVE_XWAYLAND_FORCE_XRANDR_EMULATION
+	if (server->options.force_xrandr_emulation) {
+		argv[i++] = "-force-xrandr-emulation";
+	}
+#else
+	server->options.force_xrandr_emulation = false;
+#endif
+
+	argv[i++] = NULL;
+
+	assert(i <= sizeof(argv) / sizeof(argv[0]));
+
+	char wayland_socket_str[16];
+	snprintf(wayland_socket_str, sizeof(wayland_socket_str), "%d", server->wl_fd[1]);
+	setenv("WAYLAND_SOCKET", wayland_socket_str, true);
+
+	fprintf(stderr, "Starting Xwayland on :%d", server->display);
+
+	// Closes stdout/stderr depending on log verbosity
+	enum wlr_log_importance verbosity = wlr_log_get_verbosity();
+	int devnull = open("/dev/null", O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+	if (devnull < 0) {
+		wlr_log_errno(WLR_ERROR, "XWayland: failed to open /dev/null");
+		_exit(EXIT_FAILURE);
+	}
+	if (verbosity < WLR_INFO) {
+		dup2(devnull, STDOUT_FILENO);
+	}
+	if (verbosity < WLR_ERROR) {
+		dup2(devnull, STDERR_FILENO);
+	}
+
+	const char *xwayland_path = getenv("WYO_XWAYLAND");
+	if (xwayland_path) {
+		fprintf(stderr, "Using Xwayland binary '%s' due to WYO_XWAYLAND",
+			xwayland_path);
+	} else {
+		xwayland_path = XWAYLAND_PATH;
+	}
+
+	// This returns if and only if the call fails
+	execvp(xwayland_path, argv);
+
+	wlr_log_errno(WLR_ERROR, "failed to exec %s", xwayland_path);
+	close(devnull);
+	_exit(EXIT_FAILURE);
+}
+
+static void server_finish_process(struct wyo_xwayland_server *server) {
+	if (!server || server->display == -1) {
+		return;
+	}
+
+	if (server->x_fd_read_event[0]) {
+		wl_event_source_remove(server->x_fd_read_event[0]);
+		wl_event_source_remove(server->x_fd_read_event[1]);
+
+		server->x_fd_read_event[0] = server->x_fd_read_event[1] = NULL;
+	}
+
+	if (server->client) {
+		wl_list_remove(&server->client_destroy.link);
+		wl_client_destroy(server->client);
+	}
+	if (server->pipe_source) {
+		wl_event_source_remove(server->pipe_source);
+	}
+
+	safe_close(server->wl_fd[0]);
+	safe_close(server->wl_fd[1]);
+	safe_close(server->wm_fd[0]);
+	safe_close(server->wm_fd[1]);
+	memset(server, 0, offsetof(struct wyo_xwayland_server, display));
+	server->wl_fd[0] = server->wl_fd[1] = -1;
+	server->wm_fd[0] = server->wm_fd[1] = -1;
+
+	/* We do not kill the Xwayland process, it dies to broken pipe
+	 * after we close our side of the wm/wl fds. This is more reliable
+	 * than trying to kill something that might no longer be Xwayland.
+	 */
+}
+
+static void server_finish_display(struct wyo_xwayland_server *server) {
+	if (!server) {
+		return;
+	}
+
+	wl_list_remove(&server->display_destroy.link);
+	wl_list_init(&server->display_destroy.link);
+
+	if (server->display == -1) {
+		return;
+	}
+
+	safe_close(server->x_fd[0]);
+	safe_close(server->x_fd[1]);
+	server->x_fd[0] = server->x_fd[1] = -1;
+
+	unlink_display_sockets(server->display);
+	server->display = -1;
+	server->display_name[0] = '\0';
+}
+
+static bool server_start(struct wyo_xwayland_server *server);
+static bool server_start_lazy(struct wyo_xwayland_server *server);
+
+static void handle_client_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland_server *server =
+		wl_container_of(listener, server, client_destroy);
+
+	if (server->pipe_source) {
+		// Xwayland failed to start, let the readiness handler deal with it
+		return;
+	}
+
+	// Don't call client destroy: it's being destroyed already
+	server->client = NULL;
+	wl_list_remove(&server->client_destroy.link);
+
+	server_finish_process(server);
+
+	if (time(NULL) - server->server_start > 5) {
+		if (server->options.lazy) {
+			fprintf(stderr, "Restarting Xwayland (lazy)");
+			server_start_lazy(server);
+		} else  {
+			fprintf(stderr, "Restarting Xwayland");
+			server_start(server);
+		}
+	}
+}
+
+static void handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland_server *server =
+		wl_container_of(listener, server, display_destroy);
+
+	// Don't call client destroy: the display is being destroyed, it's too late
+	if (server->client) {
+		server->client = NULL;
+		wl_list_remove(&server->client_destroy.link);
+	}
+
+	wyo_xwayland_server_destroy(server);
+}
+
+static int xserver_handle_ready(int fd, uint32_t mask, void *data) {
+	struct wyo_xwayland_server *server = data;
+
+	if (mask & WL_EVENT_READABLE) {
+		/* Xwayland writes to the pipe twice, so if we close it too early
+		 * it's possible the second write will fail and Xwayland shuts down.
+		 * Make sure we read until end of line marker to avoid this.
+		 */
+		char buf[64];
+		ssize_t n = read(fd, buf, sizeof(buf));
+		if (n < 0 && errno != EINTR) {
+			/* Clear mask to signal start failure after reaping child */
+			wlr_log_errno(WLR_ERROR, "read from Xwayland display_fd failed");
+			mask = 0;
+		} else if (n <= 0 || buf[n-1] != '\n') {
+			/* Returning 1 here means recheck and call us again if required. */
+			return 1;
+		}
+	}
+
+	while (waitpid(server->pid, NULL, 0) < 0) {
+		if (errno == EINTR) {
+			continue;
+		}
+
+		/* If some application has installed a SIGCHLD handler, they
+		 * may race and waitpid() on our child, which will cause this
+		 * waitpid() to fail. We have a signal from the
+		 * notify pipe that things are ready, so this waitpid() is only
+		 * to prevent zombies, which will have already been reaped by
+		 * the application's SIGCHLD handler.
+		 */
+		if (errno == ECHILD) {
+			break;
+		}
+		wlr_log_errno(WLR_ERROR, "waitpid for Xwayland fork failed");
+		goto error;
+	}
+	/* Xwayland will only write on the fd once it has finished its
+	 * initial setup. Getting an event here without READABLE means
+	 * the server end failed.
+	 */
+	if (!(mask & WL_EVENT_READABLE)) {
+		assert(mask & WL_EVENT_HANGUP);
+		fprintf(stderr, "Xwayland startup failed, not setting up xwm");
+		goto error;
+	}
+	fprintf(stderr, "Xserver is ready");
+
+	close(fd);
+	wl_event_source_remove(server->pipe_source);
+	server->pipe_source = NULL;
+	server->ready = true;
+
+	struct wyo_xwayland_server_ready_event event = {
+		.server = server,
+		.wm_fd = server->wm_fd[0],
+	};
+	wl_signal_emit_mutable(&server->events.ready, &event);
+
+	/* We removed the source, so don't need recheck */
+	return 0;
+
+error:
+	/* clean up */
+	close(fd);
+	server_finish_process(server);
+	server_finish_display(server);
+	return 0;
+}
+
+static bool server_start_display(struct wyo_xwayland_server *server,
+		struct wl_display *wl_display) {
+	server->display_destroy.notify = handle_display_destroy;
+	wl_display_add_destroy_listener(wl_display, &server->display_destroy);
+
+	server->display = open_display_sockets(server->x_fd);
+	if (server->display < 0) {
+		server_finish_display(server);
+		return false;
+	}
+
+	snprintf(server->display_name, sizeof(server->display_name),
+		":%d", server->display);
+	return true;
+}
+
+static bool server_start(struct wyo_xwayland_server *server) {
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, server->wl_fd) != 0) {
+		wlr_log_errno(WLR_ERROR, "socketpair failed");
+		server_finish_process(server);
+		return false;
+	}
+	if (!set_cloexec(server->wl_fd[0], true) ||
+			!set_cloexec(server->wl_fd[1], true)) {
+		fprintf(stderr, "Failed to set O_CLOEXEC on socket");
+		server_finish_process(server);
+		return false;
+	}
+	if (server->options.enable_wm) {
+		if (socketpair(AF_UNIX, SOCK_STREAM, 0, server->wm_fd) != 0) {
+			wlr_log_errno(WLR_ERROR, "socketpair failed");
+			server_finish_process(server);
+			return false;
+		}
+		if (!set_cloexec(server->wm_fd[0], true) ||
+				!set_cloexec(server->wm_fd[1], true)) {
+			fprintf(stderr, "Failed to set O_CLOEXEC on socket");
+			server_finish_process(server);
+			return false;
+		}
+	}
+
+	server->server_start = time(NULL);
+
+	server->client = wl_client_create(server->wl_display, server->wl_fd[0]);
+	if (!server->client) {
+		wlr_log_errno(WLR_ERROR, "wl_client_create failed");
+		server_finish_process(server);
+		return false;
+	}
+
+	server->wl_fd[0] = -1; /* not ours anymore */
+
+	server->client_destroy.notify = handle_client_destroy;
+	wl_client_add_destroy_listener(server->client, &server->client_destroy);
+
+	int notify_fd[2];
+	if (pipe(notify_fd) == -1) {
+		wlr_log_errno(WLR_ERROR, "pipe failed");
+		server_finish_process(server);
+		return false;
+	}
+	if (!set_cloexec(notify_fd[0], true)) {
+		fprintf(stderr, "Failed to set CLOEXEC on FD");
+		close(notify_fd[0]);
+		close(notify_fd[1]);
+		server_finish_process(server);
+		return false;
+	}
+
+	struct wl_event_loop *loop = wl_display_get_event_loop(server->wl_display);
+	server->pipe_source = wl_event_loop_add_fd(loop, notify_fd[0],
+		WL_EVENT_READABLE, xserver_handle_ready, server);
+
+	wl_signal_emit_mutable(&server->events.start, NULL);
+
+	server->pid = fork();
+	if (server->pid < 0) {
+		wlr_log_errno(WLR_ERROR, "fork failed");
+		close(notify_fd[0]);
+		close(notify_fd[1]);
+		server_finish_process(server);
+		return false;
+	} else if (server->pid == 0) {
+		pid_t pid = fork();
+		if (pid < 0) {
+			wlr_log_errno(WLR_ERROR, "second fork failed");
+			_exit(EXIT_FAILURE);
+		} else if (pid == 0) {
+			exec_xwayland(server, notify_fd[1]);
+		}
+
+		_exit(EXIT_SUCCESS);
+	}
+
+	/* close child fds */
+	/* remain managing x sockets for lazy start */
+	close(notify_fd[1]);
+	close(server->wl_fd[1]);
+	safe_close(server->wm_fd[1]);
+	server->wl_fd[1] = server->wm_fd[1] = -1;
+
+	return true;
+}
+
+static int xwayland_socket_connected(int fd, uint32_t mask, void *data) {
+	struct wyo_xwayland_server *server = data;
+
+	wl_event_source_remove(server->x_fd_read_event[0]);
+	wl_event_source_remove(server->x_fd_read_event[1]);
+	server->x_fd_read_event[0] = server->x_fd_read_event[1] = NULL;
+
+	server_start(server);
+
+	return 0;
+}
+
+static bool server_start_lazy(struct wyo_xwayland_server *server) {
+	struct wl_event_loop *loop = wl_display_get_event_loop(server->wl_display);
+
+	if (!(server->x_fd_read_event[0] = wl_event_loop_add_fd(loop, server->x_fd[0],
+				WL_EVENT_READABLE, xwayland_socket_connected, server))) {
+		return false;
+	}
+
+	if (!(server->x_fd_read_event[1] = wl_event_loop_add_fd(loop, server->x_fd[1],
+				WL_EVENT_READABLE, xwayland_socket_connected, server))) {
+		wl_event_source_remove(server->x_fd_read_event[0]);
+		server->x_fd_read_event[0] = NULL;
+		return false;
+	}
+
+	return true;
+}
+
+static void handle_idle(void *data) {
+	struct wyo_xwayland_server *server = data;
+	server->idle_source = NULL;
+	server_start(server);
+}
+
+void wyo_xwayland_server_destroy(struct wyo_xwayland_server *server) {
+	if (!server) {
+		return;
+	}
+
+	if (server->idle_source != NULL) {
+		wl_event_source_remove(server->idle_source);
+	}
+	server_finish_process(server);
+	server_finish_display(server);
+
+	wl_signal_emit_mutable(&server->events.destroy, NULL);
+
+	assert(wl_list_empty(&server->events.start.listener_list));
+	assert(wl_list_empty(&server->events.ready.listener_list));
+	assert(wl_list_empty(&server->events.destroy.listener_list));
+
+	free(server);
+}
+
+struct wyo_xwayland_server *wyo_xwayland_server_create(
+		struct wl_display *wl_display,
+		struct wyo_xwayland_server_options *options) {
+	if (!getenv("WYO_XWAYLAND") && access(XWAYLAND_PATH, X_OK) != 0) {
+		fprintf(stderr, "Cannot find Xwayland binary \"%s\"", XWAYLAND_PATH);
+		return NULL;
+	}
+
+	struct wyo_xwayland_server *server = calloc(1, sizeof(*server));
+	if (!server) {
+		return NULL;
+	}
+
+	server->wl_display = wl_display;
+	server->options = *options;
+
+#if !HAVE_XWAYLAND_TERMINATE_DELAY
+	server->options.terminate_delay = 0;
+#endif
+
+	server->x_fd[0] = server->x_fd[1] = -1;
+	server->wl_fd[0] = server->wl_fd[1] = -1;
+	server->wm_fd[0] = server->wm_fd[1] = -1;
+
+	wl_signal_init(&server->events.start);
+	wl_signal_init(&server->events.ready);
+	wl_signal_init(&server->events.destroy);
+
+	if (!server_start_display(server, wl_display)) {
+		goto error_alloc;
+	}
+
+	if (server->options.lazy) {
+		if (!server_start_lazy(server)) {
+			goto error_display;
+		}
+	} else {
+		struct wl_event_loop *loop = wl_display_get_event_loop(wl_display);
+		server->idle_source = wl_event_loop_add_idle(loop, handle_idle, server);
+		if (server->idle_source == NULL) {
+			goto error_display;
+		}
+	}
+
+	return server;
+
+error_display:
+	server_finish_display(server);
+error_alloc:
+	free(server);
+	return NULL;
+}
+
+#undef _POSIX_C_SOURCE
+#define _XOPEN_SOURCE 700 // for S_ISVTX
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <wlr/util/log.h>
+#include "sockets.h"
+#include "util/fd.h"
+
+static const char lock_fmt[] = "/tmp/.X%d-lock";
+static const char socket_dir[] = "/tmp/.X11-unix";
+static const char socket_fmt[] = "/tmp/.X11-unix/X%d";
+#ifndef __linux__
+static const char socket_fmt2[] = "/tmp/.X11-unix/X%d_";
+#endif
+
+static int open_socket(struct sockaddr_un *addr, size_t path_size) {
+	int fd, rc;
+	socklen_t size = offsetof(struct sockaddr_un, sun_path) + path_size + 1;
+
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0) {
+		wlr_log_errno(WLR_ERROR, "Failed to create socket %c%s",
+			addr->sun_path[0] ? addr->sun_path[0] : '@',
+			addr->sun_path + 1);
+		return -1;
+	}
+	if (!set_cloexec(fd, true)) {
+		close(fd);
+		return -1;
+	}
+
+	if (addr->sun_path[0]) {
+		unlink(addr->sun_path);
+	}
+	if (bind(fd, (struct sockaddr*)addr, size) < 0) {
+		rc = errno;
+		wlr_log_errno(WLR_ERROR, "Failed to bind socket %c%s",
+			addr->sun_path[0] ? addr->sun_path[0] : '@',
+			addr->sun_path + 1);
+		goto cleanup;
+	}
+	if (listen(fd, 1) < 0) {
+		rc = errno;
+		wlr_log_errno(WLR_ERROR, "Failed to listen to socket %c%s",
+			addr->sun_path[0] ? addr->sun_path[0] : '@',
+			addr->sun_path + 1);
+		goto cleanup;
+	}
+
+	return fd;
+
+cleanup:
+	close(fd);
+	if (addr->sun_path[0]) {
+		unlink(addr->sun_path);
+	}
+	errno = rc;
+	return -1;
+}
+
+static bool check_socket_dir(void) {
+	struct stat buf;
+
+	if (lstat(socket_dir, &buf)) {
+		wlr_log_errno(WLR_ERROR, "Failed to stat %s", socket_dir);
+		return false;
+	}
+	if (!(buf.st_mode & S_IFDIR)) {
+		fprintf(stderr, "%s is not a directory", socket_dir);
+		return false;
+	}
+	if (!((buf.st_uid == 0) || (buf.st_uid == getuid()))) {
+		fprintf(stderr, "%s not owned by root or us", socket_dir);
+		return false;
+	}
+	if (!(buf.st_mode & S_ISVTX)) {
+		/* we can deal with no sticky bit... */
+		if ((buf.st_mode & (S_IWGRP | S_IWOTH))) {
+			/* but not if other users can mess with our sockets */
+			fprintf(stderr, "sticky bit not set on %s", socket_dir);
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool open_sockets(int socks[2], int display) {
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	size_t path_size;
+
+	if (mkdir(socket_dir, 0755) == 0) {
+		fprintf(stderr, "Created %s ourselves -- other users will "
+			"be unable to create X11 UNIX sockets of their own",
+			socket_dir);
+	} else if (errno != EEXIST) {
+		wlr_log_errno(WLR_ERROR, "Unable to mkdir %s", socket_dir);
+		return false;
+	} else if (!check_socket_dir()) {
+		return false;
+	}
+
+#ifdef __linux__
+	addr.sun_path[0] = 0;
+	path_size = snprintf(addr.sun_path + 1, sizeof(addr.sun_path) - 1, socket_fmt, display);
+#else
+	path_size = snprintf(addr.sun_path, sizeof(addr.sun_path), socket_fmt2, display);
+#endif
+	socks[0] = open_socket(&addr, path_size);
+	if (socks[0] < 0) {
+		return false;
+	}
+
+	path_size = snprintf(addr.sun_path, sizeof(addr.sun_path), socket_fmt, display);
+	socks[1] = open_socket(&addr, path_size);
+	if (socks[1] < 0) {
+		close(socks[0]);
+		socks[0] = -1;
+		return false;
+	}
+
+	return true;
+}
+
+void unlink_display_sockets(int display) {
+	char sun_path[64];
+
+	snprintf(sun_path, sizeof(sun_path), socket_fmt, display);
+	unlink(sun_path);
+
+#ifndef __linux__
+	snprintf(sun_path, sizeof(sun_path), socket_fmt2, display);
+	unlink(sun_path);
+#endif
+
+	snprintf(sun_path, sizeof(sun_path), lock_fmt, display);
+	unlink(sun_path);
+}
+
+int open_display_sockets(int socks[2]) {
+	int lock_fd, display;
+	char lock_name[64];
+
+	for (display = 0; display <= 32; display++) {
+		snprintf(lock_name, sizeof(lock_name), lock_fmt, display);
+		if ((lock_fd = open(lock_name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0444)) >= 0) {
+			if (!open_sockets(socks, display)) {
+				unlink(lock_name);
+				close(lock_fd);
+				continue;
+			}
+			char pid[12];
+			snprintf(pid, sizeof(pid), "%10d", getpid());
+			if (write(lock_fd, pid, sizeof(pid) - 1) != sizeof(pid) - 1) {
+				unlink(lock_name);
+				close(lock_fd);
+				continue;
+			}
+			close(lock_fd);
+			break;
+		}
+
+		if ((lock_fd = open(lock_name, O_RDONLY | O_CLOEXEC)) < 0) {
+			continue;
+		}
+
+		char pid[12] = { 0 }, *end_pid;
+		ssize_t bytes = read(lock_fd, pid, sizeof(pid) - 1);
+		close(lock_fd);
+
+		if (bytes != sizeof(pid) - 1) {
+			continue;
+		}
+		long int read_pid;
+		read_pid = strtol(pid, &end_pid, 10);
+		if (read_pid < 0 || read_pid > INT32_MAX || end_pid != pid + sizeof(pid) - 2) {
+			continue;
+		}
+		errno = 0;
+		if (kill((pid_t)read_pid, 0) != 0 && errno == ESRCH) {
+			if (unlink(lock_name) != 0) {
+				continue;
+			}
+			// retry
+			display--;
+			continue;
+		}
+	}
+
+	if (display > 32) {
+		fprintf(stderr, "No display available in the first 33");
+		return -1;
+	}
+
+	return display;
+}
+
+#define SHELL_VERSION 1
+
+static void destroy_resource(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct xwayland_shell_v1_interface shell_impl;
+static const struct xwayland_surface_v1_interface xwl_surface_impl;
+
+static void xwl_surface_destroy(struct wyo_xwayland_surface_v1 *xwl_surface) {
+	wl_list_remove(&xwl_surface->link);
+	wl_resource_set_user_data(xwl_surface->resource, NULL); // make inert
+	free(xwl_surface);
+}
+
+/**
+ * Get a struct wyo_xwayland_shell_v1 from a resource.
+ */
+static struct wyo_xwayland_shell_v1 *shell_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&xwayland_shell_v1_interface, &shell_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+/**
+ * Get a struct wyo_xwayland_surface_v1 from a resource.
+ *
+ * Returns NULL if the Xwayland surface is inert.
+ */
+static struct wyo_xwayland_surface_v1 *xwl_surface_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&xwayland_surface_v1_interface, &xwl_surface_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void xwl_surface_role_commit(struct wlr_surface *surface) {
+	struct wyo_xwayland_surface_v1 *xwl_surface = xwl_surface_from_resource(surface->role_resource);
+	if (xwl_surface == NULL) {
+		return;
+	}
+
+	if (xwl_surface->serial != 0 && !xwl_surface->added) {
+		xwl_surface->added = true;
+		wl_signal_emit_mutable(&xwl_surface->shell->events.new_surface,
+			xwl_surface);
+	}
+}
+
+static void xwl_surface_role_destroy(struct wlr_surface *surface) {
+	struct wyo_xwayland_surface_v1 *xwl_surface = xwl_surface_from_resource(surface->role_resource);
+	if (xwl_surface == NULL) {
+		return;
+	}
+
+	xwl_surface_destroy(xwl_surface);
+}
+
+static const struct wlr_surface_role xwl_surface_role = {
+	.name = "xwayland_surface_v1",
+	.commit = xwl_surface_role_commit,
+	.destroy = xwl_surface_role_destroy,
+};
+
+static void xwl_surface_handle_set_serial(struct wl_client *client,
+		struct wl_resource *resource, uint32_t serial_lo, uint32_t serial_hi) {
+	struct wyo_xwayland_surface_v1 *xwl_surface =
+		xwl_surface_from_resource(resource);
+	if (xwl_surface == NULL) {
+		return;
+	}
+
+	if (xwl_surface->serial != 0) {
+		wl_resource_post_error(resource,
+			XWAYLAND_SURFACE_V1_ERROR_ALREADY_ASSOCIATED,
+			"xwayland_surface_v1 is already associated with another X11 serial");
+		return;
+	}
+
+	xwl_surface->serial = ((uint64_t)serial_hi << 32) | serial_lo;
+}
+
+static const struct xwayland_surface_v1_interface xwl_surface_impl = {
+	.destroy = destroy_resource,
+	.set_serial = xwl_surface_handle_set_serial,
+};
+
+static void shell_handle_get_xwayland_surface(struct wl_client *client,
+		struct wl_resource *shell_resource, uint32_t id,
+		struct wl_resource *surface_resource) {
+	struct wyo_xwayland_shell_v1 *shell = shell_from_resource(shell_resource);
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+
+	struct wyo_xwayland_surface_v1 *xwl_surface = calloc(1, sizeof(*xwl_surface));
+	if (xwl_surface == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	if (!wlr_surface_set_role(surface, &xwl_surface_role,
+			shell_resource, XWAYLAND_SHELL_V1_ERROR_ROLE)) {
+		free(xwl_surface);
+		return;
+	}
+
+	xwl_surface->surface = surface;
+	xwl_surface->shell = shell;
+
+	uint32_t version = wl_resource_get_version(shell_resource);
+	xwl_surface->resource = wl_resource_create(client,
+		&xwayland_surface_v1_interface, version, id);
+	if (xwl_surface->resource == NULL) {
+		free(xwl_surface);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(xwl_surface->resource, &xwl_surface_impl,
+		xwl_surface, NULL);
+
+	wl_list_insert(&shell->surfaces, &xwl_surface->link);
+
+	wlr_surface_set_role_object(surface, xwl_surface->resource);
+}
+
+static const struct xwayland_shell_v1_interface shell_impl = {
+	.destroy = destroy_resource,
+	.get_xwayland_surface = shell_handle_get_xwayland_surface,
+};
+
+static void shell_bind(struct wl_client *client, void *data, uint32_t version,
+		uint32_t id) {
+	struct wyo_xwayland_shell_v1 *shell = data;
+
+	if (client != shell->client) {
+		wl_client_post_implementation_error(client,
+			"Permission denied to bind to %s", xwayland_shell_v1_interface.name);
+		return;
+	}
+
+	struct wl_resource *resource = wl_resource_create(client,
+		&xwayland_shell_v1_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &shell_impl, shell, NULL);
+}
+
+static void handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland_shell_v1 *shell =
+		wl_container_of(listener, shell, display_destroy);
+	wyo_xwayland_shell_v1_destroy(shell);
+}
+
+struct wyo_xwayland_shell_v1 *wyo_xwayland_shell_v1_create(
+		struct wl_display *display, uint32_t version) {
+	assert(version <= SHELL_VERSION);
+
+	struct wyo_xwayland_shell_v1 *shell = calloc(1, sizeof(*shell));
+	if (shell == NULL) {
+		return NULL;
+	}
+
+	shell->global = wl_global_create(display, &xwayland_shell_v1_interface,
+		version, shell, shell_bind);
+	if (shell->global == NULL) {
+		free(shell);
+		return NULL;
+	}
+
+	wl_list_init(&shell->surfaces);
+
+	wl_signal_init(&shell->events.new_surface);
+	wl_signal_init(&shell->events.destroy);
+
+	shell->display_destroy.notify = handle_display_destroy;
+	wl_display_add_destroy_listener(display, &shell->display_destroy);
+
+	wl_list_init(&shell->client_destroy.link);
+
+	return shell;
+}
+
+void wyo_xwayland_shell_v1_destroy(struct wyo_xwayland_shell_v1 *shell) {
+	if (shell == NULL) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&shell->events.destroy, NULL);
+
+	assert(wl_list_empty(&shell->events.new_surface.listener_list));
+	assert(wl_list_empty(&shell->events.destroy.listener_list));
+
+	struct wyo_xwayland_surface_v1 *xwl_surface, *tmp;
+	wl_list_for_each_safe(xwl_surface, tmp, &shell->surfaces, link) {
+		xwl_surface_destroy(xwl_surface);
+	}
+
+	wl_list_remove(&shell->display_destroy.link);
+	wl_list_remove(&shell->client_destroy.link);
+	wl_global_destroy(shell->global);
+	free(shell);
+}
+
+static void shell_handle_client_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland_shell_v1 *shell =
+		wl_container_of(listener, shell, client_destroy);
+	wyo_xwayland_shell_v1_set_client(shell, NULL);
+}
+
+void wyo_xwayland_shell_v1_set_client(struct wyo_xwayland_shell_v1 *shell,
+		struct wl_client *client) {
+	wl_list_remove(&shell->client_destroy.link);
+	shell->client = client;
+	if (client != NULL) {
+		shell->client_destroy.notify = shell_handle_client_destroy;
+		wl_client_add_destroy_listener(client, &shell->client_destroy);
+	} else {
+		wl_list_init(&shell->client_destroy.link);
+	}
+}
+
+struct wlr_surface *wyo_xwayland_shell_v1_surface_from_serial(
+		struct wyo_xwayland_shell_v1 *shell, uint64_t serial) {
+	struct wyo_xwayland_surface_v1 *xwl_surface;
+	wl_list_for_each(xwl_surface, &shell->surfaces, link) {
+		if (xwl_surface->serial == serial) {
+			return xwl_surface->surface;
+		}
+	}
+	return NULL;
+}
+
+static const char *const atom_map[ATOM_LAST] = {
+	[WL_SURFACE_ID] = "WL_SURFACE_ID",
+	[WL_SURFACE_SERIAL] = "WL_SURFACE_SERIAL",
+	[WM_DELETE_WINDOW] = "WM_DELETE_WINDOW",
+	[WM_PROTOCOLS] = "WM_PROTOCOLS",
+	[WM_HINTS] = "WM_HINTS",
+	[WM_NORMAL_HINTS] = "WM_NORMAL_HINTS",
+	[WM_SIZE_HINTS] = "WM_SIZE_HINTS",
+	[WM_WINDOW_ROLE] = "WM_WINDOW_ROLE",
+	[MOTIF_WM_HINTS] = "_MOTIF_WM_HINTS",
+	[UTF8_STRING] = "UTF8_STRING",
+	[WM_S0] = "WM_S0",
+	[NET_SUPPORTED] = "_NET_SUPPORTED",
+	[NET_WM_CM_S0] = "_NET_WM_CM_S0",
+	[NET_WM_PID] = "_NET_WM_PID",
+	[NET_WM_NAME] = "_NET_WM_NAME",
+	[NET_WM_STATE] = "_NET_WM_STATE",
+	[NET_WM_STRUT_PARTIAL] = "_NET_WM_STRUT_PARTIAL",
+	[NET_WM_WINDOW_TYPE] = "_NET_WM_WINDOW_TYPE",
+	[NET_WM_ICON] = "_NET_WM_ICON",
+	[WM_TAKE_FOCUS] = "WM_TAKE_FOCUS",
+	[WINDOW] = "WINDOW",
+	[NET_ACTIVE_WINDOW] = "_NET_ACTIVE_WINDOW",
+	[NET_CLOSE_WINDOW] = "_NET_CLOSE_WINDOW",
+	[NET_WM_MOVERESIZE] = "_NET_WM_MOVERESIZE",
+	[NET_SUPPORTING_WM_CHECK] = "_NET_SUPPORTING_WM_CHECK",
+	[NET_WM_STATE_FOCUSED] = "_NET_WM_STATE_FOCUSED",
+	[NET_WM_STATE_MODAL] = "_NET_WM_STATE_MODAL",
+	[NET_WM_STATE_FULLSCREEN] = "_NET_WM_STATE_FULLSCREEN",
+	[NET_WM_STATE_MAXIMIZED_VERT] = "_NET_WM_STATE_MAXIMIZED_VERT",
+	[NET_WM_STATE_MAXIMIZED_HORZ] = "_NET_WM_STATE_MAXIMIZED_HORZ",
+	[NET_WM_STATE_HIDDEN] = "_NET_WM_STATE_HIDDEN",
+	[NET_WM_STATE_STICKY] = "_NET_WM_STATE_STICKY",
+	[NET_WM_STATE_SHADED] = "_NET_WM_STATE_SHADED",
+	[NET_WM_STATE_SKIP_TASKBAR] = "_NET_WM_STATE_SKIP_TASKBAR",
+	[NET_WM_STATE_SKIP_PAGER] = "_NET_WM_STATE_SKIP_PAGER",
+	[NET_WM_STATE_ABOVE] = "_NET_WM_STATE_ABOVE",
+	[NET_WM_STATE_BELOW] = "_NET_WM_STATE_BELOW",
+	[NET_WM_STATE_DEMANDS_ATTENTION] = "_NET_WM_STATE_DEMANDS_ATTENTION",
+	[NET_WM_PING] = "_NET_WM_PING",
+	[WM_CHANGE_STATE] = "WM_CHANGE_STATE",
+	[WM_STATE] = "WM_STATE",
+	[CLIPBOARD] = "CLIPBOARD",
+	[PRIMARY] = "PRIMARY",
+	[WL_SELECTION] = "_WL_SELECTION",
+	[TARGETS] = "TARGETS",
+	[CLIPBOARD_MANAGER] = "CLIPBOARD_MANAGER",
+	[INCR] = "INCR",
+	[TEXT] = "TEXT",
+	[TIMESTAMP] = "TIMESTAMP",
+	[DELETE] = "DELETE",
+	[NET_STARTUP_ID] = "_NET_STARTUP_ID",
+	[NET_STARTUP_INFO] = "_NET_STARTUP_INFO",
+	[NET_STARTUP_INFO_BEGIN] = "_NET_STARTUP_INFO_BEGIN",
+	[NET_WM_WINDOW_OPACITY] = "_NET_WM_WINDOW_OPACITY",
+	[NET_WM_WINDOW_TYPE_NORMAL] = "_NET_WM_WINDOW_TYPE_NORMAL",
+	[NET_WM_WINDOW_TYPE_UTILITY] = "_NET_WM_WINDOW_TYPE_UTILITY",
+	[NET_WM_WINDOW_TYPE_TOOLTIP] = "_NET_WM_WINDOW_TYPE_TOOLTIP",
+	[NET_WM_WINDOW_TYPE_DND] = "_NET_WM_WINDOW_TYPE_DND",
+	[NET_WM_WINDOW_TYPE_DROPDOWN_MENU] = "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
+	[NET_WM_WINDOW_TYPE_POPUP_MENU] = "_NET_WM_WINDOW_TYPE_POPUP_MENU",
+	[NET_WM_WINDOW_TYPE_COMBO] = "_NET_WM_WINDOW_TYPE_COMBO",
+	[NET_WM_WINDOW_TYPE_MENU] = "_NET_WM_WINDOW_TYPE_MENU",
+	[NET_WM_WINDOW_TYPE_NOTIFICATION] = "_NET_WM_WINDOW_TYPE_NOTIFICATION",
+	[NET_WM_WINDOW_TYPE_SPLASH] = "_NET_WM_WINDOW_TYPE_SPLASH",
+	[NET_WM_WINDOW_TYPE_DESKTOP] = "_NET_WM_WINDOW_TYPE_DESKTOP",
+	[NET_WM_WINDOW_TYPE_DOCK] = "_NET_WM_WINDOW_TYPE_DOCK",
+	[NET_WM_WINDOW_TYPE_TOOLBAR] = "_NET_WM_WINDOW_TYPE_TOOLBAR",
+	[NET_WM_WINDOW_TYPE_DIALOG] = "_NET_WM_WINDOW_TYPE_DIALOG",
+	[DND_SELECTION] = "XdndSelection",
+	[DND_AWARE] = "XdndAware",
+	[DND_STATUS] = "XdndStatus",
+	[DND_POSITION] = "XdndPosition",
+	[DND_ENTER] = "XdndEnter",
+	[DND_LEAVE] = "XdndLeave",
+	[DND_DROP] = "XdndDrop",
+	[DND_FINISHED] = "XdndFinished",
+	[DND_PROXY] = "XdndProxy",
+	[DND_TYPE_LIST] = "XdndTypeList",
+	[DND_ACTION_MOVE] = "XdndActionMove",
+	[DND_ACTION_COPY] = "XdndActionCopy",
+	[DND_ACTION_ASK] = "XdndActionAsk",
+	[DND_ACTION_PRIVATE] = "XdndActionPrivate",
+	[NET_CLIENT_LIST] = "_NET_CLIENT_LIST",
+	[NET_CLIENT_LIST_STACKING] = "_NET_CLIENT_LIST_STACKING",
+	[NET_WORKAREA] = "_NET_WORKAREA",
+};
+
+#define STARTUP_INFO_REMOVE_PREFIX "remove: ID="
+struct pending_startup_id {
+	char *msg;
+	size_t len;
+	xcb_window_t window;
+	struct wl_list link;
+};
+
+static const struct wlr_addon_interface surface_addon_impl;
+
+struct wyo_xwayland_surface *wyo_xwayland_surface_try_from_wlr_surface(
+		struct wlr_surface *surface) {
+	struct wlr_addon *addon = wlr_addon_find(&surface->addons, NULL, &surface_addon_impl);
+	if (addon == NULL) {
+		return NULL;
+	}
+	struct wyo_xwayland_surface *xsurface = wl_container_of(addon, xsurface, surface_addon);
+	return xsurface;
+}
+
+// TODO: replace this with hash table?
+static struct wyo_xwayland_surface *lookup_surface(struct wyo_xwm *xwm,
+		xcb_window_t window_id) {
+	struct wyo_xwayland_surface *surface;
+	wl_list_for_each(surface, &xwm->surfaces, link) {
+		if (surface->window_id == window_id) {
+			return surface;
+		}
+	}
+	return NULL;
+}
+
+static int xwayland_surface_handle_ping_timeout(void *data) {
+	struct wyo_xwayland_surface *surface = data;
+
+	wl_signal_emit_mutable(&surface->events.ping_timeout, NULL);
+	surface->pinging = false;
+	return 1;
+}
+
+static void read_surface_client_id(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_res_query_client_ids_cookie_t cookie) {
+	xcb_res_query_client_ids_reply_t *reply = xcb_res_query_client_ids_reply(
+		xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return;
+	}
+
+	uint32_t *pid = NULL;
+	xcb_res_client_id_value_iterator_t iter =
+		xcb_res_query_client_ids_ids_iterator(reply);
+	while (iter.rem > 0) {
+		if (iter.data->spec.mask & XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID &&
+				xcb_res_client_id_value_value_length(iter.data) > 0) {
+			pid = xcb_res_client_id_value_value(iter.data);
+			break;
+		}
+		xcb_res_client_id_value_next(&iter);
+	}
+	if (pid == NULL) {
+		free(reply);
+		return;
+	}
+	xsurface->pid = *pid;
+	free(reply);
+}
+
+static struct wyo_xwayland_surface *xwayland_surface_create(
+		struct wyo_xwm *xwm, xcb_window_t window_id, int16_t x, int16_t y,
+		uint16_t width, uint16_t height, bool override_redirect) {
+	struct wyo_xwayland_surface *surface = calloc(1, sizeof(*surface));
+	if (!surface) {
+		fprintf(stderr, "Could not allocate wlr xwayland surface");
+		return NULL;
+	}
+
+	xcb_get_geometry_cookie_t geometry_cookie =
+		xcb_get_geometry(xwm->xcb_conn, window_id);
+
+	xcb_res_query_client_ids_cookie_t client_id_cookie = { 0 };
+	if (xwm->xres) {
+		xcb_res_client_id_spec_t spec = {
+			.client = window_id,
+			.mask = XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID
+		};
+		client_id_cookie = xcb_res_query_client_ids(xwm->xcb_conn, 1, &spec);
+	}
+
+	uint32_t values[1];
+	values[0] =
+		XCB_EVENT_MASK_FOCUS_CHANGE |
+		XCB_EVENT_MASK_PROPERTY_CHANGE;
+	xcb_change_window_attributes(xwm->xcb_conn, window_id,
+		XCB_CW_EVENT_MASK, values);
+
+	surface->xwm = xwm;
+	surface->window_id = window_id;
+	surface->x = x;
+	surface->y = y;
+	surface->width = width;
+	surface->height = height;
+	surface->override_redirect = override_redirect;
+	surface->opacity = 1.0;
+	wl_list_init(&surface->children);
+	wl_list_init(&surface->stack_link);
+	wl_list_init(&surface->parent_link);
+	wl_list_init(&surface->unpaired_link);
+
+	wl_signal_init(&surface->events.destroy);
+	wl_signal_init(&surface->events.request_configure);
+	wl_signal_init(&surface->events.request_move);
+	wl_signal_init(&surface->events.request_resize);
+	wl_signal_init(&surface->events.request_minimize);
+	wl_signal_init(&surface->events.request_maximize);
+	wl_signal_init(&surface->events.request_fullscreen);
+	wl_signal_init(&surface->events.request_activate);
+	wl_signal_init(&surface->events.request_close);
+	wl_signal_init(&surface->events.request_sticky);
+	wl_signal_init(&surface->events.request_shaded);
+	wl_signal_init(&surface->events.request_skip_taskbar);
+	wl_signal_init(&surface->events.request_skip_pager);
+	wl_signal_init(&surface->events.request_above);
+	wl_signal_init(&surface->events.request_below);
+	wl_signal_init(&surface->events.request_demands_attention);
+	wl_signal_init(&surface->events.associate);
+	wl_signal_init(&surface->events.dissociate);
+	wl_signal_init(&surface->events.set_class);
+	wl_signal_init(&surface->events.set_role);
+	wl_signal_init(&surface->events.set_title);
+	wl_signal_init(&surface->events.set_parent);
+	wl_signal_init(&surface->events.set_startup_id);
+	wl_signal_init(&surface->events.set_window_type);
+	wl_signal_init(&surface->events.set_hints);
+	wl_signal_init(&surface->events.set_size_hints);
+	wl_signal_init(&surface->events.set_decorations);
+	wl_signal_init(&surface->events.set_strut_partial);
+	wl_signal_init(&surface->events.set_override_redirect);
+	wl_signal_init(&surface->events.set_geometry);
+	wl_signal_init(&surface->events.set_opacity);
+	wl_signal_init(&surface->events.set_icon);
+	wl_signal_init(&surface->events.focus_in);
+	wl_signal_init(&surface->events.grab_focus);
+	wl_signal_init(&surface->events.map_request);
+	wl_signal_init(&surface->events.ping_timeout);
+
+	xcb_get_geometry_reply_t *geometry_reply =
+		xcb_get_geometry_reply(xwm->xcb_conn, geometry_cookie, NULL);
+	if (geometry_reply != NULL) {
+		surface->has_alpha = geometry_reply->depth == 32;
+	}
+	free(geometry_reply);
+
+	struct wl_display *display = xwm->xwayland->wl_display;
+	struct wl_event_loop *loop = wl_display_get_event_loop(display);
+	surface->ping_timer = wl_event_loop_add_timer(loop,
+		xwayland_surface_handle_ping_timeout, surface);
+	if (surface->ping_timer == NULL) {
+		free(surface);
+		fprintf(stderr, "Could not add timer to event loop");
+		return NULL;
+	}
+
+	wl_list_insert(&xwm->surfaces, &surface->link);
+
+	if (xwm->xres) {
+		read_surface_client_id(xwm, surface, client_id_cookie);
+	}
+
+	wl_signal_emit_mutable(&xwm->xwayland->events.new_surface, surface);
+
+	return surface;
+}
+
+static void xwm_set_net_active_window(struct wyo_xwm *xwm,
+		xcb_window_t window) {
+	xcb_change_property(xwm->xcb_conn, XCB_PROP_MODE_REPLACE,
+			xwm->screen->root, xwm->atoms[NET_ACTIVE_WINDOW],
+			xwm->atoms[WINDOW], 32, 1, &window);
+}
+
+/*
+ * Wrapper for xcb_send_event, which ensures that the event data is 32 byte big.
+ */
+xcb_void_cookie_t xwm_send_event_with_size(xcb_connection_t *c,
+		uint8_t propagate, xcb_window_t destination,
+		uint32_t event_mask, const void *event, uint32_t length) {
+	if (length == 32) {
+		return xcb_send_event(c, propagate, destination, event_mask, event);
+	} else if (length < 32) {
+		char buf[32];
+		memcpy(buf, event, length);
+		memset(buf + length, 0, 32 - length);
+		return xcb_send_event(c, propagate, destination, event_mask, buf);
+	} else {
+		assert(false && "Event too long");
+	}
+}
+
+static void xwm_send_wm_message(struct wyo_xwayland_surface *surface,
+		xcb_client_message_data_t *data, uint32_t event_mask) {
+	struct wyo_xwm *xwm = surface->xwm;
+
+	xcb_client_message_event_t event = {
+		.response_type = XCB_CLIENT_MESSAGE,
+		.format = 32,
+		.sequence = 0,
+		.window = surface->window_id,
+		.type = xwm->atoms[WM_PROTOCOLS],
+		.data = *data,
+	};
+
+	xwm_send_event_with_size(xwm->xcb_conn,
+		0, // propagate
+		surface->window_id,
+		event_mask,
+		&event,
+		sizeof(event));
+	xwm_schedule_flush(xwm);
+}
+
+static void xwm_set_net_client_list(struct wyo_xwm *xwm) {
+	// FIXME: _NET_CLIENT_LIST is expected to be ordered by map time, but the
+	// order of surfaces in `xwm->surfaces` is by creation time. The order of
+	// windows _NET_CLIENT_LIST exposed by wlroots is wrong.
+
+	size_t mapped_surfaces = 0;
+	struct wyo_xwayland_surface *surface;
+	wl_list_for_each(surface, &xwm->surfaces, link) {
+		if (surface->surface != NULL && surface->surface->mapped) {
+			mapped_surfaces++;
+		}
+	}
+
+	xcb_window_t *windows = NULL;
+	if (mapped_surfaces > 0) {
+		windows = malloc(sizeof(*windows) * mapped_surfaces);
+		if (!windows) {
+			return;
+		}
+
+		size_t index = 0;
+		wl_list_for_each(surface, &xwm->surfaces, link) {
+			if (surface->surface != NULL && surface->surface->mapped) {
+				windows[index++] = surface->window_id;
+			}
+		}
+	}
+
+	xcb_change_property(xwm->xcb_conn, XCB_PROP_MODE_REPLACE,
+			xwm->screen->root, xwm->atoms[NET_CLIENT_LIST],
+			XCB_ATOM_WINDOW, 32, mapped_surfaces, windows);
+	free(windows);
+}
+
+static void xwm_set_net_client_list_stacking(struct wyo_xwm *xwm) {
+	size_t num_surfaces = wl_list_length(&xwm->surfaces_in_stack_order);
+	xcb_window_t *windows = malloc(sizeof(xcb_window_t) * num_surfaces);
+	if (!windows) {
+		return;
+	}
+
+	size_t i = 0;
+	struct wyo_xwayland_surface *xsurface;
+	wl_list_for_each(xsurface, &xwm->surfaces_in_stack_order, stack_link) {
+		windows[i++] = xsurface->window_id;
+	}
+
+	xcb_change_property(xwm->xcb_conn, XCB_PROP_MODE_REPLACE, xwm->screen->root,
+			xwm->atoms[NET_CLIENT_LIST_STACKING], XCB_ATOM_WINDOW, 32, num_surfaces,
+			windows);
+	free(windows);
+}
+
+static void xsurface_set_net_wm_state(struct wyo_xwayland_surface *xsurface);
+
+// Gives input (keyboard) focus to a window.
+// Normally followed by xwm_set_focused_window().
+static void xwm_focus_window(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface) {
+
+	// We handle cases where focus_surface == xsurface because we
+	// want to be able to deny FocusIn events.
+	if (!xsurface) {
+		// XCB_POINTER_ROOT is described in xcb documentation but isn't
+		// actually defined in the headers. It's distinct from XCB_NONE
+		// (which disables keyboard input entirely and causes issues
+		// with keyboard grabs for e.g. popups).
+		xcb_set_input_focus_checked(xwm->xcb_conn,
+			XCB_INPUT_FOCUS_POINTER_ROOT,
+			1L /*XCB_POINTER_ROOT*/, XCB_CURRENT_TIME);
+		return;
+	}
+
+	if (xsurface->override_redirect) {
+		return;
+	}
+
+	xcb_client_message_data_t message_data = { 0 };
+	message_data.data32[0] = xwm->atoms[WM_TAKE_FOCUS];
+	message_data.data32[1] = XCB_TIME_CURRENT_TIME;
+
+	if (xsurface->hints && !xsurface->hints->input) {
+		// if the surface doesn't allow the focus request, we will send him
+		// only the take focus event. It will get the focus by itself.
+		xwm_send_wm_message(xsurface, &message_data, XCB_EVENT_MASK_NO_EVENT);
+	} else {
+		xwm_send_wm_message(xsurface, &message_data, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT);
+
+		xcb_void_cookie_t cookie = xcb_set_input_focus(xwm->xcb_conn,
+			XCB_INPUT_FOCUS_POINTER_ROOT, xsurface->window_id, XCB_CURRENT_TIME);
+		xwm->last_focus_seq = cookie.sequence;
+	}
+}
+
+// Updates _NET_ACTIVE_WINDOW and _NET_WM_STATE when focus changes.
+static void xwm_set_focused_window(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface) {
+	struct wyo_xwayland_surface *unfocus_surface = xwm->focus_surface;
+
+	if (xsurface && xsurface->override_redirect) {
+		return;
+	}
+
+	xwm->focus_surface = xsurface;
+	// cancel any pending focus offer
+	xwm->offered_focus = xsurface;
+
+	if (xsurface == unfocus_surface) {
+		return;
+	}
+
+	if (unfocus_surface) {
+		xsurface_set_net_wm_state(unfocus_surface);
+	}
+
+	if (xsurface) {
+		xsurface_set_net_wm_state(xsurface);
+		xwm_set_net_active_window(xwm, xsurface->window_id);
+	} else {
+		xwm_set_net_active_window(xwm, xwm->no_focus_window);
+	}
+}
+
+void wyo_xwayland_surface_offer_focus(struct wyo_xwayland_surface *xsurface) {
+	if (!xsurface || xsurface->override_redirect) {
+		return;
+	}
+
+	struct wyo_xwm *xwm = xsurface->xwm;
+	if (!xwm_atoms_contains(xwm, xsurface->protocols,
+			xsurface->protocols_len, WM_TAKE_FOCUS)) {
+		return;
+	}
+
+	xwm->offered_focus = xsurface;
+
+	xcb_client_message_data_t message_data = { 0 };
+	message_data.data32[0] = xwm->atoms[WM_TAKE_FOCUS];
+	message_data.data32[1] = XCB_TIME_CURRENT_TIME;
+	xwm_send_wm_message(xsurface, &message_data, XCB_EVENT_MASK_NO_EVENT);
+
+	xcb_flush(xwm->xcb_conn);
+}
+
+static void xwm_surface_activate(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface) {
+	if (xsurface && xsurface->override_redirect) {
+		return;
+	}
+
+	if (xsurface != xwm->focus_surface && xsurface != xwm->offered_focus) {
+		xwm_focus_window(xwm, xsurface);
+	}
+
+	xwm_set_focused_window(xwm, xsurface);
+	xwm_schedule_flush(xwm);
+}
+
+static void xsurface_set_net_wm_state(struct wyo_xwayland_surface *xsurface) {
+	struct wyo_xwm *xwm = xsurface->xwm;
+
+	// EWMH says _NET_WM_STATE should be unset if the window is withdrawn
+	if (xsurface->withdrawn) {
+		xcb_delete_property(xwm->xcb_conn,
+			xsurface->window_id,
+			xwm->atoms[NET_WM_STATE]);
+		return;
+	}
+
+	uint32_t property[13];
+	size_t i = 0;
+	if (xsurface->modal) {
+		property[i++] = xwm->atoms[NET_WM_STATE_MODAL];
+	}
+	if (xsurface->fullscreen) {
+		property[i++] = xwm->atoms[NET_WM_STATE_FULLSCREEN];
+	}
+	if (xsurface->maximized_vert) {
+		property[i++] = xwm->atoms[NET_WM_STATE_MAXIMIZED_VERT];
+	}
+	if (xsurface->maximized_horz) {
+		property[i++] = xwm->atoms[NET_WM_STATE_MAXIMIZED_HORZ];
+	}
+	if (xsurface->minimized) {
+		property[i++] = xwm->atoms[NET_WM_STATE_HIDDEN];
+	}
+	if (xsurface->sticky) {
+		property[i++] = xwm->atoms[NET_WM_STATE_STICKY];
+	}
+	if (xsurface->shaded) {
+		property[i++] = xwm->atoms[NET_WM_STATE_SHADED];
+	}
+	if (xsurface->skip_taskbar) {
+		property[i++] = xwm->atoms[NET_WM_STATE_SKIP_TASKBAR];
+	}
+	if (xsurface->skip_pager) {
+		property[i++] = xwm->atoms[NET_WM_STATE_SKIP_PAGER];
+	}
+	if (xsurface->above) {
+		property[i++] = xwm->atoms[NET_WM_STATE_ABOVE];
+	}
+	if (xsurface->below) {
+		property[i++] = xwm->atoms[NET_WM_STATE_BELOW];
+	}
+	if (xsurface->demands_attention) {
+		property[i++] = xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION];
+	}
+	if (xsurface == xwm->focus_surface) {
+		property[i++] = xwm->atoms[NET_WM_STATE_FOCUSED];
+	}
+	assert(i <= sizeof(property) / sizeof(property[0]));
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xsurface->window_id,
+		xwm->atoms[NET_WM_STATE],
+		XCB_ATOM_ATOM,
+		32, // format
+		i, property);
+}
+
+static void xwayland_surface_dissociate(struct wyo_xwayland_surface *xsurface) {
+	if (xsurface->surface != NULL) {
+		wlr_surface_unmap(xsurface->surface);
+		wl_signal_emit_mutable(&xsurface->events.dissociate, NULL);
+
+		wl_list_remove(&xsurface->surface_commit.link);
+		wl_list_remove(&xsurface->surface_map.link);
+		wl_list_remove(&xsurface->surface_unmap.link);
+		wlr_addon_finish(&xsurface->surface_addon);
+		xsurface->surface = NULL;
+	}
+
+	// Make sure we're not on the unpaired surface list or we
+	// could be assigned a surface during surface creation that
+	// was mapped before this unmap request.
+	wl_list_remove(&xsurface->unpaired_link);
+	wl_list_init(&xsurface->unpaired_link);
+	xsurface->surface_id = 0;
+	xsurface->serial = 0;
+
+	wl_list_remove(&xsurface->stack_link);
+	wl_list_init(&xsurface->stack_link);
+	xwm_set_net_client_list_stacking(xsurface->xwm);
+}
+
+static void xwayland_surface_destroy(struct wyo_xwayland_surface *xsurface) {
+	xwayland_surface_dissociate(xsurface);
+
+	wl_signal_emit_mutable(&xsurface->events.destroy, NULL);
+
+	assert(wl_list_empty(&xsurface->events.destroy.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_configure.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_move.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_resize.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_minimize.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_maximize.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_fullscreen.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_activate.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_close.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_sticky.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_shaded.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_skip_taskbar.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_skip_pager.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_above.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_below.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_demands_attention.listener_list));
+	assert(wl_list_empty(&xsurface->events.associate.listener_list));
+	assert(wl_list_empty(&xsurface->events.dissociate.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_class.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_role.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_title.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_parent.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_startup_id.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_window_type.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_hints.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_size_hints.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_decorations.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_strut_partial.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_override_redirect.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_geometry.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_opacity.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_icon.listener_list));
+	assert(wl_list_empty(&xsurface->events.focus_in.listener_list));
+	assert(wl_list_empty(&xsurface->events.grab_focus.listener_list));
+	assert(wl_list_empty(&xsurface->events.map_request.listener_list));
+	assert(wl_list_empty(&xsurface->events.ping_timeout.listener_list));
+
+	if (xsurface == xsurface->xwm->focus_surface) {
+		xwm_surface_activate(xsurface->xwm, NULL);
+	}
+	if (xsurface == xsurface->xwm->offered_focus) {
+		xsurface->xwm->offered_focus = NULL;
+	}
+
+	wl_list_remove(&xsurface->link);
+	wl_list_remove(&xsurface->parent_link);
+
+	struct wyo_xwayland_surface *child, *next;
+	wl_list_for_each_safe(child, next, &xsurface->children, parent_link) {
+		wl_list_remove(&child->parent_link);
+		wl_list_init(&child->parent_link);
+		child->parent = NULL;
+		wl_signal_emit_mutable(&child->events.set_parent, NULL);
+	}
+
+	wl_list_remove(&xsurface->unpaired_link);
+
+	wl_event_source_remove(xsurface->ping_timer);
+
+	free(xsurface->wm_name);
+	free(xsurface->net_wm_name);
+	free(xsurface->class);
+	free(xsurface->instance);
+	free(xsurface->role);
+	free(xsurface->window_type);
+	free(xsurface->protocols);
+	free(xsurface->startup_id);
+	free(xsurface->hints);
+	free(xsurface->size_hints);
+	free(xsurface->strut_partial);
+	free(xsurface);
+}
+
+static void read_surface_class(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *surface, xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_STRING && reply->type != xwm->atoms[UTF8_STRING] &&
+			reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid WM_CLASS property type");
+		return;
+	}
+
+	size_t len = xcb_get_property_value_length(reply);
+	const char *class = xcb_get_property_value(reply);
+
+	// Unpack two sequentially stored strings: instance, class
+	size_t instance_len = strnlen(class, len);
+	free(surface->instance);
+	if (len > 0 && instance_len < len) {
+		surface->instance = strndup(class, instance_len);
+		class += instance_len + 1;
+		len -= instance_len + 1;
+	} else {
+		surface->instance = NULL;
+	}
+	free(surface->class);
+	if (len > 0) {
+		surface->class = strndup(class, len);
+	} else {
+		surface->class = NULL;
+	}
+
+	wl_signal_emit_mutable(&surface->events.set_class, NULL);
+}
+
+static void read_surface_startup_id(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_STRING && reply->type != xwm->atoms[UTF8_STRING] &&
+			reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid NET_STARTUP_ID property type");
+		return;
+	}
+
+	size_t len = xcb_get_property_value_length(reply);
+	const char *startup_id = xcb_get_property_value(reply);
+
+	free(xsurface->startup_id);
+	if (len > 0) {
+		xsurface->startup_id = strndup(startup_id, len);
+	} else {
+		xsurface->startup_id = NULL;
+	}
+
+	fprintf(stderr, "XCB_ATOM_NET_STARTUP_ID: %s",
+		xsurface->startup_id ? xsurface->startup_id: "(null)");
+	wl_signal_emit_mutable(&xsurface->events.set_startup_id, NULL);
+}
+
+static void read_surface_opacity(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type == XCB_ATOM_NONE) {
+		xsurface->opacity = 1.0;
+		wl_signal_emit_mutable(&xsurface->events.set_opacity, NULL);
+		return;
+	}
+
+	if (reply->type != XCB_ATOM_CARDINAL || reply->format != 32 ||
+			xcb_get_property_value_length(reply) != sizeof(uint32_t)) {
+		fprintf(stderr, "Invalid NET_WINDOW_OPACITY property type");
+		return;
+	}
+
+	const uint32_t *val = xcb_get_property_value(reply);
+	xsurface->opacity = (double)*val / UINT32_MAX;
+	wl_signal_emit_mutable(&xsurface->events.set_opacity, NULL);
+}
+
+static void read_surface_role(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_STRING && reply->type != xwm->atoms[UTF8_STRING] &&
+			reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid WM_WINDOW_ROLE property type");
+		return;
+	}
+
+	size_t len = xcb_get_property_value_length(reply);
+	const char *role = xcb_get_property_value(reply);
+
+	free(xsurface->role);
+	if (len > 0) {
+		xsurface->role = strndup(role, len);
+	} else {
+		xsurface->role = NULL;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_role, NULL);
+}
+
+static void read_surface_title(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface, xcb_atom_t property,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_STRING && reply->type != xwm->atoms[UTF8_STRING] &&
+			reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid WM_NAME/NET_WM_NAME property type");
+		return;
+	}
+
+	size_t len = xcb_get_property_value_length(reply);
+	const char *title_buffer = xcb_get_property_value(reply);
+	char *title = NULL;
+	if (len > 0) {
+		title = strndup(title_buffer, len);
+	}
+
+	if (property == XCB_ATOM_WM_NAME) {
+		free(xsurface->wm_name);
+		xsurface->wm_name = title;
+	} else if (property == xwm->atoms[NET_WM_NAME]) {
+		free(xsurface->net_wm_name);
+		xsurface->net_wm_name = title;
+	} else {
+		abort(); // unreachable
+	}
+
+	// Prefer _NET_WM_NAME over WM_NAME if available
+	if (xsurface->net_wm_name != NULL) {
+		xsurface->title = xsurface->net_wm_name;
+	} else if (xsurface->wm_name != NULL) {
+		xsurface->title = xsurface->wm_name;
+	} else {
+		xsurface->title = NULL;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_title, NULL);
+}
+
+static bool has_parent(struct wyo_xwayland_surface *parent,
+		struct wyo_xwayland_surface *child) {
+	while (parent) {
+		if (child == parent) {
+			return true;
+		}
+
+		parent = parent->parent;
+	}
+
+	return false;
+}
+
+static void read_surface_parent(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_WINDOW && reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid WM_TRANSIENT_FOR property type");
+		return;
+	}
+
+	struct wyo_xwayland_surface *found_parent = NULL;
+	if (reply->type != XCB_ATOM_NONE) {
+		if (xcb_get_property_value_length(reply) != sizeof(xcb_window_t)) {
+			fprintf(stderr, "Invalid WM_TRANSIENT_FOR property length");
+			return;
+		}
+		const xcb_window_t *xid = xcb_get_property_value(reply);
+		found_parent = lookup_surface(xwm, *xid);
+		if (!has_parent(found_parent, xsurface)) {
+			xsurface->parent = found_parent;
+		} else {
+			fprintf(stderr, "%p with %p would create a loop", xsurface,
+						found_parent);
+		}
+	} else {
+		xsurface->parent = NULL;
+	}
+
+	wl_list_remove(&xsurface->parent_link);
+	if (xsurface->parent != NULL) {
+		wl_list_insert(&xsurface->parent->children, &xsurface->parent_link);
+	} else {
+		wl_list_init(&xsurface->parent_link);
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_parent, NULL);
+}
+
+static void read_surface_window_type(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_ATOM && reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid NET_WM_WINDOW_TYPE property type");
+		return;
+	}
+
+	const xcb_atom_t *atoms = xcb_get_property_value(reply);
+	size_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
+	size_t atoms_size = sizeof(atoms[0]) * atoms_len;
+
+	free(xsurface->window_type);
+	if (atoms_len > 0) {
+		xsurface->window_type = malloc(atoms_size);
+		if (xsurface->window_type == NULL) {
+			return;
+		}
+		memcpy(xsurface->window_type, atoms, atoms_size);
+	} else {
+		xsurface->window_type = NULL;
+	}
+	xsurface->window_type_len = atoms_len;
+
+	wl_signal_emit_mutable(&xsurface->events.set_window_type, NULL);
+}
+
+static void read_surface_protocols(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_ATOM && reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid WM_PROTOCOLS property type");
+		return;
+	}
+
+	const xcb_atom_t *atoms = xcb_get_property_value(reply);
+	size_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
+	size_t atoms_size = sizeof(atoms[0]) * atoms_len;
+
+	free(xsurface->protocols);
+	if (atoms_len > 0) {
+		xsurface->protocols = malloc(atoms_size);
+		if (xsurface->protocols == NULL) {
+			return;
+		}
+		memcpy(xsurface->protocols, atoms, atoms_size);
+	} else {
+		xsurface->protocols = NULL;
+	}
+	xsurface->protocols_len = atoms_len;
+}
+
+static void read_surface_hints(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	// According to the docs, reply->type == xwm->atoms[WM_HINTS]
+	// In practice, reply->type == XCB_ATOM_ATOM
+	if (reply->type != xwm->atoms[WM_HINTS] && reply->type != XCB_ATOM_ATOM &&
+			reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid WM_HINTS property type");
+		return;
+	}
+
+	free(xsurface->hints);
+	if (xcb_get_property_value_length(reply) > 0) {
+		xsurface->hints = calloc(1, sizeof(*xsurface->hints));
+		if (xsurface->hints == NULL) {
+			return;
+		}
+		xcb_icccm_get_wm_hints_from_reply(xsurface->hints, reply);
+
+		if (!(xsurface->hints->flags & XCB_ICCCM_WM_HINT_INPUT)) {
+			// The client didn't specify whether it wants input.
+			// Assume it does.
+			xsurface->hints->input = true;
+		}
+	} else {
+		xsurface->hints = NULL;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_hints, NULL);
+}
+
+static void read_surface_normal_hints(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != xwm->atoms[WM_SIZE_HINTS] && reply->type != XCB_ATOM_NONE) {
+		fprintf(stderr, "Invalid WM_NORMAL_HINTS property type");
+		return;
+	}
+
+	free(xsurface->size_hints);
+	xsurface->size_hints = NULL;
+
+	if (xcb_get_property_value_length(reply) == 0) {
+		return;
+	}
+
+	xsurface->size_hints = calloc(1, sizeof(*xsurface->size_hints));
+	if (xsurface->size_hints == NULL) {
+		return;
+	}
+	xcb_icccm_get_wm_size_hints_from_reply(xsurface->size_hints, reply);
+
+	int32_t flags = xsurface->size_hints->flags;
+	bool has_min_size_hints = (flags & XCB_ICCCM_SIZE_HINT_P_MIN_SIZE) != 0;
+	bool has_base_size_hints = (flags & XCB_ICCCM_SIZE_HINT_BASE_SIZE) != 0;
+	/* ICCCM says that if absent, min size is equal to base size and vice versa */
+	if (!has_min_size_hints && !has_base_size_hints) {
+		xsurface->size_hints->min_width = -1;
+		xsurface->size_hints->min_height = -1;
+		xsurface->size_hints->base_width = -1;
+		xsurface->size_hints->base_height = -1;
+	} else if (!has_base_size_hints) {
+		xsurface->size_hints->base_width = xsurface->size_hints->min_width;
+		xsurface->size_hints->base_height = xsurface->size_hints->min_height;
+	} else if (!has_min_size_hints) {
+		xsurface->size_hints->min_width = xsurface->size_hints->base_width;
+		xsurface->size_hints->min_height = xsurface->size_hints->base_height;
+	}
+
+	if ((flags & XCB_ICCCM_SIZE_HINT_P_MAX_SIZE) == 0) {
+		xsurface->size_hints->max_width = -1;
+		xsurface->size_hints->max_height = -1;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_size_hints, NULL);
+}
+
+#define MWM_HINTS_FLAGS_FIELD 0
+#define MWM_HINTS_DECORATIONS_FIELD 2
+
+#define MWM_HINTS_DECORATIONS (1 << 1)
+
+#define MWM_DECOR_ALL (1 << 0)
+#define MWM_DECOR_BORDER (1 << 1)
+#define MWM_DECOR_TITLE (1 << 3)
+
+static void read_surface_motif_hints(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (xcb_get_property_value_length(reply) == 0) {
+		xsurface->decorations = 0;
+		wl_signal_emit_mutable(&xsurface->events.set_decorations, NULL);
+		return;
+	}
+
+	const uint32_t *motif_hints = xcb_get_property_value(reply);
+	int motif_hints_len = xcb_get_property_value_length(reply) / sizeof(motif_hints[0]);
+	if (motif_hints_len < 5) {
+		fprintf(stderr, "Invalid MOTIF_WM_HINTS property type");
+		return;
+	}
+
+	if (motif_hints[MWM_HINTS_FLAGS_FIELD] & MWM_HINTS_DECORATIONS) {
+		xsurface->decorations = WYO_XWAYLAND_SURFACE_DECORATIONS_ALL;
+		uint32_t decorations = motif_hints[MWM_HINTS_DECORATIONS_FIELD];
+		if ((decorations & MWM_DECOR_ALL) == 0) {
+			if ((decorations & MWM_DECOR_BORDER) == 0) {
+				xsurface->decorations |=
+					WYO_XWAYLAND_SURFACE_DECORATIONS_NO_BORDER;
+			}
+			if ((decorations & MWM_DECOR_TITLE) == 0) {
+				xsurface->decorations |=
+					WYO_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE;
+			}
+		}
+		wl_signal_emit_mutable(&xsurface->events.set_decorations, NULL);
+	}
+}
+
+static void read_surface_strut_partial(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	free(xsurface->strut_partial);
+	xsurface->strut_partial = NULL;
+
+	if (reply->type == XCB_ATOM_NONE) {
+		wl_signal_emit_mutable(&xsurface->events.set_strut_partial, NULL);
+		return;
+	}
+
+	if (reply->type != XCB_ATOM_CARDINAL || reply->format != 32 ||
+			xcb_get_property_value_length(reply) !=
+			sizeof(xcb_ewmh_wm_strut_partial_t)) {
+		fprintf(stderr, "Invalid NET_WM_STRUT_PARTIAL property type");
+		return;
+	}
+
+	xsurface->strut_partial = calloc(1, sizeof(*xsurface->strut_partial));
+	if (xsurface->strut_partial == NULL) {
+		return;
+	}
+	xcb_ewmh_get_wm_strut_partial_from_reply(xsurface->strut_partial, reply);
+	wl_signal_emit_mutable(&xsurface->events.set_strut_partial, NULL);
+}
+
+static void read_surface_net_wm_state(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	xsurface->fullscreen = 0;
+	const xcb_atom_t *atoms = xcb_get_property_value(reply);
+	uint32_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
+	for (uint32_t i = 0; i < atoms_len; i++) {
+		if (atoms[i] == xwm->atoms[NET_WM_STATE_MODAL]) {
+			xsurface->modal = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_FULLSCREEN]) {
+			xsurface->fullscreen = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_MAXIMIZED_VERT]) {
+			xsurface->maximized_vert = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_MAXIMIZED_HORZ]) {
+			xsurface->maximized_horz = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_HIDDEN]) {
+			xsurface->minimized = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_STICKY]) {
+			xsurface->sticky = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_SHADED]) {
+			xsurface->shaded = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_SKIP_TASKBAR]) {
+			xsurface->skip_taskbar = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_SKIP_PAGER]) {
+			xsurface->skip_pager = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_ABOVE]) {
+			xsurface->above = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_BELOW]) {
+			xsurface->below = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION]) {
+			xsurface->demands_attention = true;
+		}
+	}
+}
+
+char *xwm_get_atom_name(struct wyo_xwm *xwm, xcb_atom_t atom) {
+	xcb_get_atom_name_cookie_t name_cookie =
+		xcb_get_atom_name(xwm->xcb_conn, atom);
+	xcb_get_atom_name_reply_t *name_reply =
+		xcb_get_atom_name_reply(xwm->xcb_conn, name_cookie, NULL);
+	if (name_reply == NULL) {
+		return NULL;
+	}
+	size_t len = xcb_get_atom_name_name_length(name_reply);
+	char *buf = xcb_get_atom_name_name(name_reply); // not a C string
+	char *name = strndup(buf, len);
+	free(name_reply);
+	return name;
+}
+
+static void read_surface_property(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface, xcb_atom_t property,
+		xcb_get_property_reply_t *reply) {
+	if (property == XCB_ATOM_WM_CLASS) {
+		read_surface_class(xwm, xsurface, reply);
+	} else if (property == XCB_ATOM_WM_NAME ||
+			property == xwm->atoms[NET_WM_NAME]) {
+		read_surface_title(xwm, xsurface, property, reply);
+	} else if (property == XCB_ATOM_WM_TRANSIENT_FOR) {
+		read_surface_parent(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_PID]) {
+		// intentionally ignored
+	} else if (property == xwm->atoms[NET_WM_WINDOW_TYPE]) {
+		read_surface_window_type(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_ICON]) {
+		wl_signal_emit_mutable(&xsurface->events.set_icon, NULL);
+	} else if (property == xwm->atoms[WM_PROTOCOLS]) {
+		read_surface_protocols(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_STATE]) {
+		read_surface_net_wm_state(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[WM_HINTS]) {
+		read_surface_hints(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[WM_NORMAL_HINTS]) {
+		read_surface_normal_hints(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[MOTIF_WM_HINTS]) {
+		read_surface_motif_hints(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_STRUT_PARTIAL]) {
+		read_surface_strut_partial(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[WM_WINDOW_ROLE]) {
+		read_surface_role(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_STARTUP_ID]) {
+		read_surface_startup_id(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_WINDOW_OPACITY]) {
+		read_surface_opacity(xwm, xsurface, reply);
+	} else if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+		char *prop_name = xwm_get_atom_name(xwm, property);
+		fprintf(stderr, "unhandled X11 property %" PRIu32 " (%s) for window %" PRIu32,
+			property, prop_name ? prop_name : "(null)", xsurface->window_id);
+		free(prop_name);
+	}
+}
+
+static void xwayland_surface_handle_commit(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland_surface *xsurface = wl_container_of(listener, xsurface, surface_commit);
+	if (wlr_surface_has_buffer(xsurface->surface)) {
+		wlr_surface_map(xsurface->surface);
+	}
+}
+
+static void xwayland_surface_handle_map(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland_surface *xsurface = wl_container_of(listener, xsurface, surface_map);
+	xwm_set_net_client_list(xsurface->xwm);
+}
+
+static void xwayland_surface_handle_unmap(struct wl_listener *listener, void *data) {
+	struct wyo_xwayland_surface *xsurface = wl_container_of(listener, xsurface, surface_unmap);
+	xwm_set_net_client_list(xsurface->xwm);
+}
+
+static void xwayland_surface_handle_addon_destroy(struct wlr_addon *addon) {
+	struct wyo_xwayland_surface *xsurface = wl_container_of(addon, xsurface, surface_addon);
+	xwayland_surface_dissociate(xsurface);
+}
+
+static const struct wlr_addon_interface surface_addon_impl = {
+	.name = "wyo_xwayland_surface",
+	.destroy = xwayland_surface_handle_addon_destroy,
+};
+
+bool wyo_xwayland_surface_fetch_icon(
+		const struct wyo_xwayland_surface *xsurface,
+		xcb_ewmh_get_wm_icon_reply_t *icon_reply) {
+	struct wyo_xwm *xwm = xsurface->xwm;
+
+	xcb_get_property_cookie_t cookie = xcb_get_property(xwm->xcb_conn, 0,
+		xsurface->window_id, xwm->atoms[NET_WM_ICON], XCB_ATOM_CARDINAL,
+		0, UINT32_MAX);
+	xcb_get_property_reply_t *reply =
+		xcb_get_property_reply(xwm->xcb_conn, cookie, NULL);
+	if (!reply) {
+		return false;
+	}
+
+	if (!xcb_ewmh_get_wm_icon_from_reply(icon_reply, reply)) {
+		free(reply);
+		return false;
+	}
+
+	return true;
+}
+
+static xcb_get_property_cookie_t get_property(struct wyo_xwm *xwm,
+		xcb_window_t window_id, xcb_atom_t atom) {
+	uint32_t len = 2048;
+	if (atom == xwm->atoms[NET_WM_ICON]) {
+		/* Compositors need to fetch icon data wyo_xwayland_surface_fetch_icon() */
+		len = 0;
+	}
+	return xcb_get_property(xwm->xcb_conn, 0, window_id, atom, XCB_ATOM_ANY, 0, len);
+}
+
+static void xwayland_surface_associate(struct wyo_xwm *xwm,
+		struct wyo_xwayland_surface *xsurface, struct wlr_surface *surface) {
+	assert(xsurface->surface == NULL);
+
+	wl_list_remove(&xsurface->unpaired_link);
+	wl_list_init(&xsurface->unpaired_link);
+	xsurface->surface_id = 0;
+
+	xsurface->surface = surface;
+	wlr_addon_init(&xsurface->surface_addon, &surface->addons, NULL, &surface_addon_impl);
+
+	xsurface->surface_commit.notify = xwayland_surface_handle_commit;
+	wl_signal_add(&surface->events.commit, &xsurface->surface_commit);
+
+	xsurface->surface_map.notify = xwayland_surface_handle_map;
+	wl_signal_add(&surface->events.map, &xsurface->surface_map);
+
+	xsurface->surface_unmap.notify = xwayland_surface_handle_unmap;
+	wl_signal_add(&surface->events.unmap, &xsurface->surface_unmap);
+
+	// read all surface properties
+	const xcb_atom_t props[] = {
+		XCB_ATOM_WM_CLASS,
+		XCB_ATOM_WM_NAME,
+		XCB_ATOM_WM_TRANSIENT_FOR,
+		xwm->atoms[WM_PROTOCOLS],
+		xwm->atoms[WM_HINTS],
+		xwm->atoms[WM_NORMAL_HINTS],
+		xwm->atoms[MOTIF_WM_HINTS],
+		xwm->atoms[NET_STARTUP_ID],
+		xwm->atoms[NET_WM_STATE],
+		xwm->atoms[NET_WM_STRUT_PARTIAL],
+		xwm->atoms[NET_WM_WINDOW_TYPE],
+		xwm->atoms[NET_WM_NAME],
+		xwm->atoms[NET_WM_ICON],
+	};
+
+	xcb_get_property_cookie_t cookies[sizeof(props) / sizeof(props[0])] = {0};
+	for (size_t i = 0; i < sizeof(props) / sizeof(props[0]); i++) {
+		cookies[i] = get_property(xwm, xsurface->window_id, props[i]);
+	}
+
+	for (size_t i = 0; i < sizeof(props) / sizeof(props[0]); i++) {
+		xcb_get_property_reply_t *reply =
+			xcb_get_property_reply(xwm->xcb_conn, cookies[i], NULL);
+		if (reply == NULL) {
+			fprintf(stderr, "Failed to get window property");
+			continue;
+		}
+		read_surface_property(xwm, xsurface, props[i], reply);
+		free(reply);
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.associate, NULL);
+}
+
+static void xwm_handle_create_notify(struct wyo_xwm *xwm,
+		xcb_create_notify_event_t *ev) {
+	if (ev->window == xwm->window ||
+			ev->window == xwm->primary_selection.window ||
+			ev->window == xwm->clipboard_selection.window ||
+			ev->window == xwm->dnd_selection.window) {
+		return;
+	}
+
+	xwayland_surface_create(xwm, ev->window, ev->x, ev->y,
+		ev->width, ev->height, ev->override_redirect);
+}
+
+static void xwm_handle_destroy_notify(struct wyo_xwm *xwm,
+		xcb_destroy_notify_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		return;
+	}
+	xwayland_surface_destroy(xsurface);
+	xwm_handle_selection_destroy_notify(xwm, ev);
+}
+
+static void xwm_handle_configure_request(struct wyo_xwm *xwm,
+		xcb_configure_request_event_t *ev) {
+	struct wyo_xwayland_surface *surface = lookup_surface(xwm, ev->window);
+	if (surface == NULL) {
+		return;
+	}
+
+	// TODO: handle ev->{parent,sibling}?
+
+	uint16_t mask = ev->value_mask;
+	uint16_t geo_mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+		XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT;
+	if ((mask & geo_mask) == 0) {
+		return;
+	}
+
+	struct wyo_xwayland_surface_configure_event wlr_event = {
+		.surface = surface,
+		.x = mask & XCB_CONFIG_WINDOW_X ? ev->x : surface->x,
+		.y = mask & XCB_CONFIG_WINDOW_Y ? ev->y : surface->y,
+		.width = mask & XCB_CONFIG_WINDOW_WIDTH ? ev->width : surface->width,
+		.height = mask & XCB_CONFIG_WINDOW_HEIGHT ? ev->height : surface->height,
+		.mask = mask,
+	};
+
+	wl_signal_emit_mutable(&surface->events.request_configure, &wlr_event);
+}
+
+static void xwm_update_override_redirect(struct wyo_xwayland_surface *xsurface,
+		bool override_redirect) {
+	if (xsurface->override_redirect == override_redirect) {
+		return;
+	}
+	xsurface->override_redirect = override_redirect;
+
+	if (override_redirect) {
+		wl_list_remove(&xsurface->stack_link);
+		wl_list_init(&xsurface->stack_link);
+		xwm_set_net_client_list_stacking(xsurface->xwm);
+	} else if (xsurface->surface != NULL && xsurface->surface->mapped) {
+		wyo_xwayland_surface_restack(xsurface, NULL, XCB_STACK_MODE_BELOW);
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_override_redirect, NULL);
+}
+
+static void xwm_handle_configure_notify(struct wyo_xwm *xwm,
+		xcb_configure_notify_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (!xsurface) {
+		return;
+	}
+
+	bool geometry_changed =
+		(xsurface->x != ev->x || xsurface->y != ev->y ||
+		 xsurface->width != ev->width || xsurface->height != ev->height);
+
+	if (geometry_changed) {
+		xsurface->x = ev->x;
+		xsurface->y = ev->y;
+		xsurface->width = ev->width;
+		xsurface->height = ev->height;
+	}
+
+	xwm_update_override_redirect(xsurface, ev->override_redirect);
+
+	if (geometry_changed) {
+		wl_signal_emit_mutable(&xsurface->events.set_geometry, NULL);
+	}
+}
+
+static void xsurface_set_wm_state(struct wyo_xwayland_surface *xsurface) {
+	struct wyo_xwm *xwm = xsurface->xwm;
+	uint32_t property[] = { XCB_ICCCM_WM_STATE_NORMAL, XCB_WINDOW_NONE };
+
+	if (xsurface->withdrawn) {
+		property[0] = XCB_ICCCM_WM_STATE_WITHDRAWN;
+	} else if (xsurface->minimized) {
+		property[0] = XCB_ICCCM_WM_STATE_ICONIC;
+	} else {
+		property[0] = XCB_ICCCM_WM_STATE_NORMAL;
+	}
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xsurface->window_id,
+		xwm->atoms[WM_STATE],
+		xwm->atoms[WM_STATE],
+		32, // format
+		sizeof(property) / sizeof(property[0]), property);
+}
+
+void wyo_xwayland_surface_restack(struct wyo_xwayland_surface *xsurface,
+		struct wyo_xwayland_surface *sibling, enum xcb_stack_mode_t mode) {
+	struct wyo_xwm *xwm = xsurface->xwm;
+	uint32_t values[2];
+	size_t idx = 0;
+	uint32_t flags = XCB_CONFIG_WINDOW_STACK_MODE;
+
+	assert(!xsurface->override_redirect);
+
+	// X11 clients expect their override_redirect windows to stay on top.
+	// Avoid interfering by restacking above the topmost managed surface.
+	if (mode == XCB_STACK_MODE_ABOVE && !sibling) {
+		sibling = wl_container_of(xwm->surfaces_in_stack_order.prev, sibling, stack_link);
+	}
+
+	if (sibling == xsurface) {
+		return;
+	}
+
+	if (sibling != NULL) {
+		values[idx++] = sibling->window_id;
+		flags |= XCB_CONFIG_WINDOW_SIBLING;
+	}
+	values[idx++] = mode;
+
+	xcb_configure_window(xwm->xcb_conn, xsurface->window_id, flags, values);
+
+	wl_list_remove(&xsurface->stack_link);
+
+	struct wl_list *node;
+	if (mode == XCB_STACK_MODE_ABOVE) {
+		node = &sibling->stack_link;
+	} else if (mode == XCB_STACK_MODE_BELOW) {
+		if (sibling) {
+			node = sibling->stack_link.prev;
+		} else {
+			node = &xwm->surfaces_in_stack_order;
+		}
+	} else {
+		// Not implementing XCB_STACK_MODE_TOP_IF | XCB_STACK_MODE_BOTTOM_IF |
+		// XCB_STACK_MODE_OPPOSITE.
+		abort();
+	}
+
+	wl_list_insert(node, &xsurface->stack_link);
+	xwm_set_net_client_list_stacking(xwm);
+	xwm_schedule_flush(xwm);
+}
+
+static void xwm_handle_map_request(struct wyo_xwm *xwm,
+		xcb_map_request_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (!xsurface) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.map_request, NULL);
+	xcb_map_window(xwm->xcb_conn, ev->window);
+}
+
+static void xwm_handle_map_notify(struct wyo_xwm *xwm,
+		xcb_map_notify_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (!xsurface) {
+		return;
+	}
+
+	xwm_update_override_redirect(xsurface, ev->override_redirect);
+
+	if (!xsurface->override_redirect) {
+		wyo_xwayland_surface_set_withdrawn(xsurface, false);
+		wyo_xwayland_surface_restack(xsurface, NULL, XCB_STACK_MODE_BELOW);
+	}
+}
+
+static void xwm_handle_unmap_notify(struct wyo_xwm *xwm,
+		xcb_unmap_notify_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		return;
+	}
+
+	xwayland_surface_dissociate(xsurface);
+
+	if (!xsurface->override_redirect) {
+		wyo_xwayland_surface_set_withdrawn(xsurface, true);
+	}
+}
+
+static void xwm_handle_property_notify(struct wyo_xwm *xwm,
+		xcb_property_notify_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		return;
+	}
+
+	xcb_get_property_cookie_t cookie = get_property(xwm, xsurface->window_id, ev->atom);
+	xcb_get_property_reply_t *reply =
+		xcb_get_property_reply(xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		fprintf(stderr, "Failed to get window property");
+		return;
+	}
+
+	read_surface_property(xwm, xsurface, ev->atom, reply);
+	free(reply);
+}
+
+static void xwm_handle_surface_id_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		fprintf(stderr,
+			"Received client message WL_SURFACE_ID but no X11 window %u",
+			ev->window);
+		return;
+	}
+	if (xsurface->surface != NULL) {
+		fprintf(stderr, "Received multiple client messages WL_SURFACE_ID "
+			"for an already-associated X11 window %u", ev->window);
+		return;
+	}
+
+	uint32_t id = ev->data.data32[0];
+
+	// Because the X11 and Wayland connections are separate sockets, the
+	// WL_SURFACE_ID and wl_compositor.create_surface messages may be received
+	// in any order.
+	struct wl_resource *resource =
+		wl_client_get_object(xwm->xwayland->server->client, id);
+	if (resource) {
+		if (wl_resource_get_interface(resource) != &wl_surface_interface) {
+			fprintf(stderr, "Received client message WL_SURFACE_ID "
+				"for X11 window %u but Wayland object is not a wl_surface",
+				ev->window);
+			return;
+		}
+
+		struct wlr_surface *surface = wlr_surface_from_resource(resource);
+		xwayland_surface_associate(xwm, xsurface, surface);
+	} else {
+		xsurface->surface_id = id;
+		wl_list_remove(&xsurface->unpaired_link);
+		wl_list_insert(&xwm->unpaired_surfaces, &xsurface->unpaired_link);
+	}
+}
+
+static void xwm_handle_surface_serial_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		fprintf(stderr,
+			"Received client message WL_SURFACE_SERIAL but no X11 window %u",
+			ev->window);
+		return;
+	}
+	if (xsurface->serial != 0) {
+		fprintf(stderr, "Received multiple client messages WL_SURFACE_SERIAL "
+			"for the same X11 window %u", ev->window);
+		return;
+	}
+
+	uint32_t serial_lo = ev->data.data32[0];
+	uint32_t serial_hi = ev->data.data32[1];
+	xsurface->serial = ((uint64_t)serial_hi << 32) | serial_lo;
+
+	struct wlr_surface *surface = wyo_xwayland_shell_v1_surface_from_serial(
+		xwm->xwayland->shell_v1, xsurface->serial);
+	if (surface != NULL) {
+		xwayland_surface_associate(xwm, xsurface, surface);
+	} else {
+		wl_list_remove(&xsurface->unpaired_link);
+		wl_list_insert(&xwm->unpaired_surfaces, &xsurface->unpaired_link);
+	}
+}
+
+#define _NET_WM_MOVERESIZE_SIZE_TOPLEFT 0
+#define _NET_WM_MOVERESIZE_SIZE_TOP 1
+#define _NET_WM_MOVERESIZE_SIZE_TOPRIGHT 2
+#define _NET_WM_MOVERESIZE_SIZE_RIGHT 3
+#define _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT 4
+#define _NET_WM_MOVERESIZE_SIZE_BOTTOM 5
+#define _NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT 6
+#define _NET_WM_MOVERESIZE_SIZE_LEFT 7
+#define _NET_WM_MOVERESIZE_MOVE 8  // movement only
+#define _NET_WM_MOVERESIZE_SIZE_KEYBOARD 9  // size via keyboard
+#define _NET_WM_MOVERESIZE_MOVE_KEYBOARD 10  // move via keyboard
+#define _NET_WM_MOVERESIZE_CANCEL 11  // cancel operation
+
+static enum wlr_edges net_wm_edges_to_wlr(uint32_t net_wm_edges) {
+	switch(net_wm_edges) {
+	case _NET_WM_MOVERESIZE_SIZE_TOPLEFT:
+		return WLR_EDGE_TOP | WLR_EDGE_LEFT;
+	case _NET_WM_MOVERESIZE_SIZE_TOP:
+		return WLR_EDGE_TOP;
+	case _NET_WM_MOVERESIZE_SIZE_TOPRIGHT:
+		return WLR_EDGE_TOP | WLR_EDGE_RIGHT;
+	case _NET_WM_MOVERESIZE_SIZE_RIGHT:
+		return WLR_EDGE_RIGHT;
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT:
+		return WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT;
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOM:
+		return WLR_EDGE_BOTTOM;
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT:
+		return WLR_EDGE_BOTTOM | WLR_EDGE_LEFT;
+	case _NET_WM_MOVERESIZE_SIZE_LEFT:
+		return WLR_EDGE_LEFT;
+	default:
+		return WLR_EDGE_NONE;
+	}
+}
+
+static void xwm_handle_net_wm_moveresize_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	if (!xsurface) {
+		return;
+	}
+
+	int detail = ev->data.data32[2];
+	switch (detail) {
+	case _NET_WM_MOVERESIZE_MOVE:
+		wl_signal_emit_mutable(&xsurface->events.request_move, NULL);
+		break;
+	case _NET_WM_MOVERESIZE_SIZE_TOPLEFT:
+	case _NET_WM_MOVERESIZE_SIZE_TOP:
+	case _NET_WM_MOVERESIZE_SIZE_TOPRIGHT:
+	case _NET_WM_MOVERESIZE_SIZE_RIGHT:
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT:
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOM:
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT:
+	case _NET_WM_MOVERESIZE_SIZE_LEFT:;
+		struct wyo_xwayland_resize_event resize_event = {
+			.surface = xsurface,
+			.edges = net_wm_edges_to_wlr(detail),
+		};
+		wl_signal_emit_mutable(&xsurface->events.request_resize, &resize_event);
+		break;
+	case _NET_WM_MOVERESIZE_CANCEL:
+		// handled by the compositor
+		break;
+	}
+}
+
+#define _NET_WM_STATE_REMOVE 0
+#define _NET_WM_STATE_ADD 1
+#define _NET_WM_STATE_TOGGLE 2
+
+static bool update_state(int action, bool *state) {
+	int new_state, changed;
+
+	switch (action) {
+	case _NET_WM_STATE_REMOVE:
+		new_state = false;
+		break;
+	case _NET_WM_STATE_ADD:
+		new_state = true;
+		break;
+	case _NET_WM_STATE_TOGGLE:
+		new_state = !*state;
+		break;
+	default:
+		return false;
+	}
+
+	changed = (*state != new_state);
+	*state = new_state;
+
+	return changed;
+}
+
+static void xwm_handle_net_wm_state_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *client_message) {
+	struct wyo_xwayland_surface *xsurface =
+		lookup_surface(xwm, client_message->window);
+	if (!xsurface) {
+		return;
+	}
+	if (client_message->format != 32) {
+		return;
+	}
+
+	bool fullscreen = xsurface->fullscreen;
+	bool maximized_vert = xsurface->maximized_vert;
+	bool maximized_horz = xsurface->maximized_horz;
+	bool minimized = xsurface->minimized;
+	bool sticky = xsurface->sticky;
+	bool shaded = xsurface->shaded;
+	bool skip_taskbar = xsurface->skip_taskbar;
+	bool skip_pager = xsurface->skip_pager;
+	bool above = xsurface->above;
+	bool below = xsurface->below;
+	bool demands_attention = xsurface->demands_attention;
+
+	uint32_t action = client_message->data.data32[0];
+	for (size_t i = 0; i < 2; ++i) {
+		xcb_atom_t property = client_message->data.data32[1 + i];
+
+		bool changed = false;
+		if (property == xwm->atoms[NET_WM_STATE_MODAL]) {
+			changed = update_state(action, &xsurface->modal);
+		} else if (property == xwm->atoms[NET_WM_STATE_FULLSCREEN]) {
+			changed = update_state(action, &xsurface->fullscreen);
+		} else if (property == xwm->atoms[NET_WM_STATE_MAXIMIZED_VERT]) {
+			changed = update_state(action, &xsurface->maximized_vert);
+		} else if (property == xwm->atoms[NET_WM_STATE_MAXIMIZED_HORZ]) {
+			changed = update_state(action, &xsurface->maximized_horz);
+		} else if (property == xwm->atoms[NET_WM_STATE_HIDDEN]) {
+			changed = update_state(action, &xsurface->minimized);
+		} else if (property == xwm->atoms[NET_WM_STATE_STICKY]) {
+			changed = update_state(action, &xsurface->sticky);
+		} else if (property == xwm->atoms[NET_WM_STATE_SHADED]) {
+			changed = update_state(action, &xsurface->shaded);
+		} else if (property == xwm->atoms[NET_WM_STATE_SKIP_TASKBAR]) {
+			changed = update_state(action, &xsurface->skip_taskbar);
+		} else if (property == xwm->atoms[NET_WM_STATE_SKIP_PAGER]) {
+			changed = update_state(action, &xsurface->skip_pager);
+		} else if (property == xwm->atoms[NET_WM_STATE_ABOVE]) {
+			changed = update_state(action, &xsurface->above);
+		} else if (property == xwm->atoms[NET_WM_STATE_BELOW]) {
+			changed = update_state(action, &xsurface->below);
+		} else if (property == xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION]) {
+			changed = update_state(action, &xsurface->demands_attention);
+		} else if (property != XCB_ATOM_NONE && wlr_log_get_verbosity() >= WLR_DEBUG) {
+			char *prop_name = xwm_get_atom_name(xwm, property);
+			fprintf(stderr, "Unhandled NET_WM_STATE property change "
+				"%"PRIu32" (%s)", property, prop_name ? prop_name : "(null)");
+			free(prop_name);
+		}
+
+		if (changed) {
+			xsurface_set_net_wm_state(xsurface);
+		}
+	}
+	// client_message->data.data32[3] is the source indication
+	// all other values are set to 0
+
+	if (fullscreen != xsurface->fullscreen) {
+		wl_signal_emit_mutable(&xsurface->events.request_fullscreen, NULL);
+	}
+
+	if (maximized_vert != xsurface->maximized_vert
+			|| maximized_horz != xsurface->maximized_horz) {
+		wl_signal_emit_mutable(&xsurface->events.request_maximize, NULL);
+	}
+
+	if (minimized != xsurface->minimized) {
+		struct wyo_xwayland_minimize_event minimize_event = {
+			.surface = xsurface,
+			.minimize = xsurface->minimized,
+		};
+		wl_signal_emit_mutable(&xsurface->events.request_minimize, &minimize_event);
+	}
+
+	if (sticky != xsurface->sticky) {
+		wl_signal_emit_mutable(&xsurface->events.request_sticky, NULL);
+	}
+
+	if (shaded != xsurface->shaded) {
+		wl_signal_emit_mutable(&xsurface->events.request_shaded, NULL);
+	}
+
+	if (skip_taskbar != xsurface->skip_taskbar) {
+		wl_signal_emit_mutable(&xsurface->events.request_skip_taskbar, NULL);
+	}
+
+	if (skip_pager != xsurface->skip_pager) {
+		wl_signal_emit_mutable(&xsurface->events.request_skip_pager, NULL);
+	}
+
+	if (above != xsurface->above) {
+		wl_signal_emit_mutable(&xsurface->events.request_above, NULL);
+	}
+
+	if (below != xsurface->below) {
+		wl_signal_emit_mutable(&xsurface->events.request_below, NULL);
+	}
+
+	if (demands_attention != xsurface->demands_attention) {
+		wl_signal_emit_mutable(&xsurface->events.request_demands_attention, NULL);
+	}
+}
+
+static void xwm_handle_wm_protocols_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	xcb_atom_t type = ev->data.data32[0];
+
+	if (type == xwm->atoms[NET_WM_PING]) {
+		xcb_window_t window_id = ev->data.data32[2];
+
+		struct wyo_xwayland_surface *surface = lookup_surface(xwm, window_id);
+		if (surface == NULL) {
+			return;
+		}
+
+		if (!surface->pinging) {
+			return;
+		}
+
+		wl_event_source_timer_update(surface->ping_timer, 0);
+		surface->pinging = false;
+	} else if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+		char *type_name = xwm_get_atom_name(xwm, type);
+		fprintf(stderr, "unhandled WM_PROTOCOLS client message %" PRIu32 " (%s)",
+			type, type_name ? type_name : "(null)");
+		free(type_name);
+	}
+}
+
+static void xwm_handle_net_active_window_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wyo_xwayland_surface *surface = lookup_surface(xwm, ev->window);
+	if (surface == NULL) {
+		return;
+	}
+	wl_signal_emit_mutable(&surface->events.request_activate, NULL);
+}
+
+static void xwm_handle_net_close_window_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wyo_xwayland_surface *surface = lookup_surface(xwm, ev->window);
+	if (surface == NULL) {
+		return;
+	}
+	wl_signal_emit_mutable(&surface->events.request_close, NULL);
+}
+
+static void pending_startup_id_destroy(struct pending_startup_id *pending) {
+	wl_list_remove(&pending->link);
+	free(pending->msg);
+	free(pending);
+}
+
+static void xwm_handle_net_startup_info_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct pending_startup_id *pending, *curr = NULL;
+	wl_list_for_each(pending, &xwm->pending_startup_ids, link) {
+		if (pending->window == ev->window) {
+			curr = pending;
+			break;
+		}
+	}
+
+	char *start;
+	size_t buf_len = sizeof(ev->data);
+	if (curr) {
+		char *msg = realloc(curr->msg, curr->len + buf_len);
+		if (!msg) {
+			pending_startup_id_destroy(curr);
+			return;
+		}
+		curr->msg = msg;
+		start = curr->msg + curr->len;
+		curr->len += buf_len;
+	} else {
+		curr = calloc(1, sizeof(*curr));
+		if (!curr)
+			return;
+		curr->window = ev->window;
+		curr->msg = malloc(buf_len);
+		if (!curr->msg) {
+			free(curr);
+			return;
+		}
+		start = curr->msg;
+		curr->len = buf_len;
+		wl_list_insert(&xwm->pending_startup_ids, &curr->link);
+	}
+
+	char *id = NULL;
+	const char *data = (const char *)ev->data.data8;
+	for (size_t i = 0; i < buf_len; i++) {
+		start[i] = data[i];
+		if (start[i] == '\0') {
+			if (strncmp(curr->msg, STARTUP_INFO_REMOVE_PREFIX,
+					strlen(STARTUP_INFO_REMOVE_PREFIX)) == 0 &&
+					strlen(curr->msg) > strlen(STARTUP_INFO_REMOVE_PREFIX)) {
+				id = curr->msg + strlen(STARTUP_INFO_REMOVE_PREFIX);
+				break;
+			} else {
+				fprintf(stderr, "Unhandled message '%s'\n", curr->msg);
+				pending_startup_id_destroy(curr);
+				return;
+			}
+		}
+	}
+
+	if (id) {
+		struct wyo_xwayland_remove_startup_info_event data = { id, ev->window };
+		fprintf(stderr, "Got startup id: %s", id);
+		wl_signal_emit_mutable(&xwm->xwayland->events.remove_startup_info, &data);
+		pending_startup_id_destroy(curr);
+	}
+}
+
+static void xwm_handle_wm_change_state_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
+	uint32_t detail = ev->data.data32[0];
+
+	if (xsurface == NULL) {
+		return;
+	}
+
+	bool minimize;
+	if (detail == XCB_ICCCM_WM_STATE_ICONIC) {
+		minimize = true;
+	} else if (detail == XCB_ICCCM_WM_STATE_NORMAL) {
+		minimize = false;
+	} else {
+		fprintf(stderr, "unhandled wm_change_state event %u", detail);
+		return;
+	}
+
+	struct wyo_xwayland_minimize_event minimize_event = {
+		.surface = xsurface,
+		.minimize = minimize,
+	};
+	wl_signal_emit_mutable(&xsurface->events.request_minimize, &minimize_event);
+}
+
+static void xwm_handle_client_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	if (ev->type == xwm->atoms[WL_SURFACE_ID]) {
+		xwm_handle_surface_id_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[WL_SURFACE_SERIAL]) {
+		xwm_handle_surface_serial_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_WM_STATE]) {
+		xwm_handle_net_wm_state_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_WM_MOVERESIZE]) {
+		xwm_handle_net_wm_moveresize_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[WM_PROTOCOLS]) {
+		xwm_handle_wm_protocols_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_ACTIVE_WINDOW]) {
+		xwm_handle_net_active_window_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_CLOSE_WINDOW]) {
+		xwm_handle_net_close_window_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_STARTUP_INFO] ||
+			ev->type == xwm->atoms[NET_STARTUP_INFO_BEGIN]) {
+		xwm_handle_net_startup_info_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[WM_CHANGE_STATE]) {
+		xwm_handle_wm_change_state_message(xwm, ev);
+	} else if (!xwm_handle_selection_client_message(xwm, ev) &&
+			wlr_log_get_verbosity() >= WLR_DEBUG) {
+		char *type_name = xwm_get_atom_name(xwm, ev->type);
+		fprintf(stderr, "unhandled x11 client message %" PRIu32 " (%s)", ev->type,
+			type_name ? type_name : "(null)");
+		free(type_name);
+	}
+}
+
+static bool validate_focus_serial(uint16_t last_focus_seq, uint16_t event_seq) {
+	uint16_t rev_dist = event_seq - last_focus_seq;
+	if (rev_dist >= UINT16_MAX / 2) {
+		// Probably overflow or too old
+		return false;
+	}
+
+	return true;
+}
+
+static void xwm_handle_focus_in(struct wyo_xwm *xwm,
+		xcb_focus_in_event_t *ev) {
+	// Ignore pointer focus change events
+	if (ev->detail == XCB_NOTIFY_DETAIL_POINTER) {
+		return;
+	}
+
+	// Do not interfere with keyboard grabs, but notify the
+	// compositor. Note that many legitimate X11 applications use
+	// keyboard grabs to "steal" focus for e.g. popup menus.
+	struct wyo_xwayland_surface *xsurface = lookup_surface(xwm, ev->event);
+	if (ev->mode == XCB_NOTIFY_MODE_GRAB) {
+		if (xsurface) {
+			wl_signal_emit_mutable(&xsurface->events.grab_focus, NULL);
+		}
+		return;
+	}
+	if (ev->mode == XCB_NOTIFY_MODE_UNGRAB) {
+		/* Do we need an ungrab_focus event? */
+		return;
+	}
+
+	// Ignore any out-of-date FocusIn event (older than the last
+	// known WM-initiated focus change) to avoid race conditions.
+	// https://github.com/swaywm/wlroots/issues/2324
+	if (!validate_focus_serial(xwm->last_focus_seq, ev->sequence)) {
+		return;
+	}
+
+	// Allow focus changes between surfaces belonging to the same
+	// application. Steam for example relies on this:
+	// https://github.com/swaywm/sway/issues/1865
+	if (xsurface && ((xwm->focus_surface && xsurface->pid == xwm->focus_surface->pid) ||
+			(xwm->offered_focus && xsurface->pid == xwm->offered_focus->pid))) {
+		xwm_set_focused_window(xwm, xsurface);
+		wl_signal_emit_mutable(&xsurface->events.focus_in, NULL);
+	} else {
+		// Try to prevent clients from changing focus between
+		// applications, by refocusing the previous surface.
+		xwm_focus_window(xwm, xwm->focus_surface);
+	}
+}
+
+static void xwm_handle_xcb_error(struct wyo_xwm *xwm, xcb_value_error_t *ev) {
+#if HAVE_XCB_ERRORS
+	const char *major_name =
+		xcb_errors_get_name_for_major_code(xwm->errors_context,
+			ev->major_opcode);
+	if (!major_name) {
+		fprintf(stderr, "xcb error happened, but could not get major name");
+		goto log_raw;
+	}
+
+	const char *minor_name =
+		xcb_errors_get_name_for_minor_code(xwm->errors_context,
+			ev->major_opcode, ev->minor_opcode);
+
+	const char *extension;
+	const char *error_name =
+		xcb_errors_get_name_for_error(xwm->errors_context,
+			ev->error_code, &extension);
+	if (!error_name) {
+		fprintf(stderr, "xcb error happened, but could not get error name");
+		goto log_raw;
+	}
+
+	fprintf(stderr, "xcb error: op %s (%s), code %s (%s), sequence %"PRIu16", value %"PRIu32,
+		major_name, minor_name ? minor_name : "no minor",
+		error_name, extension ? extension : "no extension",
+		ev->sequence, ev->bad_value);
+
+	return;
+log_raw:
+#endif
+	fprintf(stderr,
+		"xcb error: op %"PRIu8":%"PRIu16", code %"PRIu8", sequence %"PRIu16", value %"PRIu32,
+		ev->major_opcode, ev->minor_opcode, ev->error_code,
+		ev->sequence, ev->bad_value);
+
+}
+
+static void xwm_handle_unhandled_event(struct wyo_xwm *xwm, xcb_generic_event_t *ev) {
+#if HAVE_XCB_ERRORS
+	const char *extension;
+	const char *event_name =
+		xcb_errors_get_name_for_xcb_event(xwm->errors_context,
+			ev, &extension);
+	if (!event_name) {
+		fprintf(stderr, "no name for unhandled event: %u",
+			ev->response_type);
+		return;
+	}
+
+	fprintf(stderr, "unhandled X11 event: %s (%u)", event_name, ev->response_type);
+#else
+	fprintf(stderr, "unhandled X11 event: %u", ev->response_type);
+#endif
+}
+
+static int read_x11_events(struct wyo_xwm *xwm) {
+	int count = 0;
+
+	xcb_generic_event_t *event;
+	while ((event = xcb_poll_for_event(xwm->xcb_conn))) {
+		count++;
+
+		if (xwm->xwayland->user_event_handler &&
+				xwm->xwayland->user_event_handler(xwm->xwayland, event)) {
+			free(event);
+			continue;
+		}
+
+		if (xwm_handle_selection_event(xwm, event)) {
+			free(event);
+			continue;
+		}
+
+		switch (event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) {
+		case XCB_CREATE_NOTIFY:
+			xwm_handle_create_notify(xwm, (xcb_create_notify_event_t *)event);
+			break;
+		case XCB_DESTROY_NOTIFY:
+			xwm_handle_destroy_notify(xwm, (xcb_destroy_notify_event_t *)event);
+			break;
+		case XCB_CONFIGURE_REQUEST:
+			xwm_handle_configure_request(xwm,
+				(xcb_configure_request_event_t *)event);
+			break;
+		case XCB_CONFIGURE_NOTIFY:
+			xwm_handle_configure_notify(xwm,
+				(xcb_configure_notify_event_t *)event);
+			break;
+		case XCB_MAP_REQUEST:
+			xwm_handle_map_request(xwm, (xcb_map_request_event_t *)event);
+			break;
+		case XCB_MAP_NOTIFY:
+			xwm_handle_map_notify(xwm, (xcb_map_notify_event_t *)event);
+			break;
+		case XCB_UNMAP_NOTIFY:
+			xwm_handle_unmap_notify(xwm, (xcb_unmap_notify_event_t *)event);
+			break;
+		case XCB_PROPERTY_NOTIFY:
+			xwm_handle_property_notify(xwm,
+				(xcb_property_notify_event_t *)event);
+			break;
+		case XCB_CLIENT_MESSAGE:
+			xwm_handle_client_message(xwm, (xcb_client_message_event_t *)event);
+			break;
+		case XCB_FOCUS_IN:
+			xwm_handle_focus_in(xwm, (xcb_focus_in_event_t *)event);
+			break;
+		case 0:
+			xwm_handle_xcb_error(xwm, (xcb_value_error_t *)event);
+			break;
+		default:
+			xwm_handle_unhandled_event(xwm, event);
+			break;
+		}
+		free(event);
+	}
+
+	return count;
+}
+
+static int x11_event_handler(int fd, uint32_t mask, void *data) {
+	struct wyo_xwm *xwm = data;
+
+	if ((mask & WL_EVENT_HANGUP) || (mask & WL_EVENT_ERROR)) {
+		xwm_destroy(xwm);
+		return 0;
+	}
+
+	int count = 0;
+	if (mask & WL_EVENT_READABLE) {
+		count = read_x11_events(xwm);
+		if (count) {
+			xwm_schedule_flush(xwm);
+		}
+	}
+
+	if (mask & WL_EVENT_WRITABLE) {
+		// xcb_flush() always blocks until it's written all pending requests,
+		// but it's the only thing we have
+		xcb_flush(xwm->xcb_conn);
+		wl_event_source_fd_update(xwm->event_source, WL_EVENT_READABLE);
+	}
+
+	return count;
+}
+
+static void handle_compositor_new_surface(struct wl_listener *listener,
+		void *data) {
+	struct wyo_xwm *xwm =
+		wl_container_of(listener, xwm, compositor_new_surface);
+	struct wlr_surface *surface = data;
+
+	struct wl_client *client = wl_resource_get_client(surface->resource);
+	if (client != xwm->xwayland->server->client) {
+		return;
+	}
+
+	fprintf(stderr, "New xwayland surface: %p", surface);
+
+	uint32_t surface_id = wl_resource_get_id(surface->resource);
+	struct wyo_xwayland_surface *xsurface;
+	wl_list_for_each(xsurface, &xwm->unpaired_surfaces, unpaired_link) {
+		if (xsurface->surface_id == surface_id) {
+			xwayland_surface_associate(xwm, xsurface, surface);
+			xwm_schedule_flush(xwm);
+			return;
+		}
+	}
+}
+
+static void handle_compositor_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_xwm *xwm =
+		wl_container_of(listener, xwm, compositor_destroy);
+	wl_list_remove(&xwm->compositor_new_surface.link);
+	wl_list_remove(&xwm->compositor_destroy.link);
+	wl_list_init(&xwm->compositor_new_surface.link);
+	wl_list_init(&xwm->compositor_destroy.link);
+}
+
+static void handle_shell_v1_new_surface(struct wl_listener *listener,
+		void *data) {
+	struct wyo_xwm *xwm = wl_container_of(listener, xwm, shell_v1_new_surface);
+	struct wyo_xwayland_surface_v1 *shell_surface = data;
+
+	struct wyo_xwayland_surface *xsurface;
+	wl_list_for_each(xsurface, &xwm->unpaired_surfaces, unpaired_link) {
+		if (xsurface->serial == shell_surface->serial) {
+			xwayland_surface_associate(xwm, xsurface, shell_surface->surface);
+			return;
+		}
+	}
+}
+
+static void handle_shell_v1_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_xwm *xwm =
+		wl_container_of(listener, xwm, shell_v1_destroy);
+	wl_list_remove(&xwm->shell_v1_new_surface.link);
+	wl_list_remove(&xwm->shell_v1_destroy.link);
+	wl_list_init(&xwm->shell_v1_new_surface.link);
+	wl_list_init(&xwm->shell_v1_destroy.link);
+}
+
+void wyo_xwayland_surface_activate(struct wyo_xwayland_surface *xsurface,
+		bool activated) {
+	struct wyo_xwayland_surface *focused = xsurface->xwm->focus_surface;
+	if (activated) {
+		xwm_surface_activate(xsurface->xwm, xsurface);
+	} else if (focused == xsurface) {
+		xwm_surface_activate(xsurface->xwm, NULL);
+	}
+}
+
+void wyo_xwayland_surface_configure(struct wyo_xwayland_surface *xsurface,
+		int16_t x, int16_t y, uint16_t width, uint16_t height) {
+	int old_w = xsurface->width;
+	int old_h = xsurface->height;
+
+	xsurface->x = x;
+	xsurface->y = y;
+	xsurface->width = width;
+	xsurface->height = height;
+
+	struct wyo_xwm *xwm = xsurface->xwm;
+	uint32_t mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+		XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT |
+		XCB_CONFIG_WINDOW_BORDER_WIDTH;
+	uint32_t values[] = {x, y, width, height, 0};
+	xcb_configure_window(xwm->xcb_conn, xsurface->window_id, mask, values);
+
+	// If the window size did not change, then we cannot rely on
+	// the X server to generate a ConfigureNotify event. Instead,
+	// we are supposed to send a synthetic event. See ICCCM part
+	// 4.1.5. But we ignore override-redirect windows as ICCCM does
+	// not apply to them.
+	if (width == old_w && height == old_h && !xsurface->override_redirect) {
+		xcb_configure_notify_event_t configure_notify = {
+			.response_type = XCB_CONFIGURE_NOTIFY,
+			.event = xsurface->window_id,
+			.window = xsurface->window_id,
+			.x = x,
+			.y = y,
+			.width = width,
+			.height = height,
+		};
+
+		xwm_send_event_with_size(xwm->xcb_conn, 0, xsurface->window_id,
+			XCB_EVENT_MASK_STRUCTURE_NOTIFY,
+			&configure_notify,
+			sizeof(configure_notify));
+	}
+
+	xwm_schedule_flush(xwm);
+}
+
+void wyo_xwayland_surface_close(struct wyo_xwayland_surface *xsurface) {
+	struct wyo_xwm *xwm = xsurface->xwm;
+
+	bool supports_delete = false;
+	for (size_t i = 0; i < xsurface->protocols_len; i++) {
+		if (xsurface->protocols[i] == xwm->atoms[WM_DELETE_WINDOW]) {
+			supports_delete = true;
+			break;
+		}
+	}
+
+	if (supports_delete) {
+		xcb_client_message_data_t message_data = {0};
+		message_data.data32[0] = xwm->atoms[WM_DELETE_WINDOW];
+		message_data.data32[1] = XCB_CURRENT_TIME;
+		xwm_send_wm_message(xsurface, &message_data, XCB_EVENT_MASK_NO_EVENT);
+	} else {
+		xcb_kill_client(xwm->xcb_conn, xsurface->window_id);
+		xwm_schedule_flush(xwm);
+	}
+}
+
+void xwm_destroy(struct wyo_xwm *xwm) {
+	if (!xwm) {
+		return;
+	}
+
+	xwm_selection_finish(&xwm->clipboard_selection);
+	xwm_selection_finish(&xwm->primary_selection);
+	xwm_selection_finish(&xwm->dnd_selection);
+
+	xwm_seat_unlink_drag_handlers(xwm);
+
+	if (xwm->seat) {
+		if (xwm->seat->selection_source &&
+				data_source_is_xwayland(xwm->seat->selection_source)) {
+			wlr_seat_set_selection(xwm->seat, NULL,
+				wl_display_next_serial(xwm->xwayland->wl_display));
+		}
+
+		if (xwm->seat->primary_selection_source &&
+				primary_selection_source_is_xwayland(
+					xwm->seat->primary_selection_source)) {
+			wlr_seat_set_primary_selection(xwm->seat, NULL,
+				wl_display_next_serial(xwm->xwayland->wl_display));
+		}
+
+		wyo_xwayland_set_seat(xwm->xwayland, NULL);
+	}
+
+	if (xwm->cursor) {
+		xcb_free_cursor(xwm->xcb_conn, xwm->cursor);
+	}
+	if (xwm->colormap) {
+		xcb_free_colormap(xwm->xcb_conn, xwm->colormap);
+	}
+	if (xwm->no_focus_window) {
+		xcb_destroy_window(xwm->xcb_conn, xwm->no_focus_window);
+	}
+	if (xwm->window) {
+		xcb_destroy_window(xwm->xcb_conn, xwm->window);
+	}
+	if (xwm->event_source) {
+		wl_event_source_remove(xwm->event_source);
+	}
+#if HAVE_XCB_ERRORS
+	if (xwm->errors_context) {
+		xcb_errors_context_free(xwm->errors_context);
+	}
+#endif
+	struct wyo_xwayland_surface *xsurface, *tmp;
+	wl_list_for_each_safe(xsurface, tmp, &xwm->surfaces, link) {
+		xwayland_surface_destroy(xsurface);
+	}
+	wl_list_for_each_safe(xsurface, tmp, &xwm->unpaired_surfaces, unpaired_link) {
+		xwayland_surface_destroy(xsurface);
+	}
+	wl_list_remove(&xwm->compositor_new_surface.link);
+	wl_list_remove(&xwm->compositor_destroy.link);
+	wl_list_remove(&xwm->shell_v1_new_surface.link);
+	wl_list_remove(&xwm->shell_v1_destroy.link);
+	xcb_disconnect(xwm->xcb_conn);
+
+	struct pending_startup_id *pending, *next;
+	wl_list_for_each_safe(pending, next, &xwm->pending_startup_ids, link) {
+		pending_startup_id_destroy(pending);
+	}
+
+	xwm->xwayland->xwm = NULL;
+	free(xwm);
+}
+
+static void xwm_get_resources(struct wyo_xwm *xwm) {
+	xcb_prefetch_extension_data(xwm->xcb_conn, &xcb_xfixes_id);
+	xcb_prefetch_extension_data(xwm->xcb_conn, &xcb_composite_id);
+	xcb_prefetch_extension_data(xwm->xcb_conn, &xcb_res_id);
+
+	size_t i;
+	xcb_intern_atom_cookie_t cookies[ATOM_LAST];
+
+	for (i = 0; i < ATOM_LAST; i++) {
+		cookies[i] =
+			xcb_intern_atom(xwm->xcb_conn, 0, strlen(atom_map[i]), atom_map[i]);
+	}
+	for (i = 0; i < ATOM_LAST; i++) {
+		xcb_generic_error_t *error;
+		xcb_intern_atom_reply_t *reply =
+			xcb_intern_atom_reply(xwm->xcb_conn, cookies[i], &error);
+		if (reply && !error) {
+			xwm->atoms[i] = reply->atom;
+		}
+		free(reply);
+
+		if (error) {
+			fprintf(stderr, "could not resolve atom %s, x11 error code %d",
+				atom_map[i], error->error_code);
+			free(error);
+			return;
+		}
+	}
+
+	xwm->xfixes = xcb_get_extension_data(xwm->xcb_conn, &xcb_xfixes_id);
+
+	if (!xwm->xfixes || !xwm->xfixes->present) {
+		fprintf(stderr, "xfixes not available");
+	}
+
+	xcb_xfixes_query_version_cookie_t xfixes_cookie;
+	xcb_xfixes_query_version_reply_t *xfixes_reply;
+	xfixes_cookie =
+		xcb_xfixes_query_version(xwm->xcb_conn, XCB_XFIXES_MAJOR_VERSION,
+			XCB_XFIXES_MINOR_VERSION);
+	xfixes_reply =
+		xcb_xfixes_query_version_reply(xwm->xcb_conn, xfixes_cookie, NULL);
+
+	fprintf(stderr, "xfixes version: %" PRIu32 ".%" PRIu32,
+		xfixes_reply->major_version, xfixes_reply->minor_version);
+	xwm->xfixes_major_version = xfixes_reply->major_version;
+
+	free(xfixes_reply);
+
+	const xcb_query_extension_reply_t *xres =
+		xcb_get_extension_data(xwm->xcb_conn, &xcb_res_id);
+	if (!xres || !xres->present) {
+		return;
+	}
+
+	xcb_res_query_version_cookie_t xres_cookie =
+		xcb_res_query_version(xwm->xcb_conn, XCB_RES_MAJOR_VERSION,
+			XCB_RES_MINOR_VERSION);
+	xcb_res_query_version_reply_t *xres_reply =
+		xcb_res_query_version_reply(xwm->xcb_conn, xres_cookie, NULL);
+	if (xres_reply == NULL) {
+		return;
+	}
+
+	fprintf(stderr, "xres version: %" PRIu32 ".%" PRIu32,
+		xres_reply->server_major, xres_reply->server_minor);
+	if (xres_reply->server_major > 1 ||
+			(xres_reply->server_major == 1 && xres_reply->server_minor >= 2)) {
+		xwm->xres = xres;
+	}
+	free(xres_reply);
+}
+
+static void xwm_create_wm_window(struct wyo_xwm *xwm) {
+	static const char name[] = "wlroots wm";
+
+	xwm->window = xcb_generate_id(xwm->xcb_conn);
+
+	xcb_create_window(xwm->xcb_conn,
+		XCB_COPY_FROM_PARENT,
+		xwm->window,
+		xwm->screen->root,
+		0, 0,
+		10, 10,
+		0,
+		XCB_WINDOW_CLASS_INPUT_OUTPUT,
+		xwm->screen->root_visual,
+		0, NULL);
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xwm->window,
+		xwm->atoms[NET_WM_NAME],
+		xwm->atoms[UTF8_STRING],
+		8, // format
+		strlen(name), name);
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xwm->screen->root,
+		xwm->atoms[NET_SUPPORTING_WM_CHECK],
+		XCB_ATOM_WINDOW,
+		32, // format
+		1, &xwm->window);
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xwm->window,
+		xwm->atoms[NET_SUPPORTING_WM_CHECK],
+		XCB_ATOM_WINDOW,
+		32, // format
+		1, &xwm->window);
+
+	xcb_set_selection_owner(xwm->xcb_conn,
+		xwm->window,
+		xwm->atoms[WM_S0],
+		XCB_CURRENT_TIME);
+
+	xcb_set_selection_owner(xwm->xcb_conn,
+		xwm->window,
+		xwm->atoms[NET_WM_CM_S0],
+		XCB_CURRENT_TIME);
+}
+
+static void xwm_create_no_focus_window(struct wyo_xwm *xwm) {
+	xwm->no_focus_window = xcb_generate_id(xwm->xcb_conn);
+
+	uint32_t values[2] = {
+		1,
+		XCB_EVENT_MASK_KEY_PRESS |
+			XCB_EVENT_MASK_KEY_RELEASE |
+			XCB_EVENT_MASK_FOCUS_CHANGE
+	};
+	xcb_create_window(xwm->xcb_conn,
+		XCB_COPY_FROM_PARENT,
+		xwm->no_focus_window,
+		xwm->screen->root,
+		-100, -100,
+		1, 1,
+		0,
+		XCB_WINDOW_CLASS_COPY_FROM_PARENT,
+		XCB_COPY_FROM_PARENT,
+		XCB_CW_OVERRIDE_REDIRECT |
+			XCB_CW_EVENT_MASK,
+		values);
+
+	xcb_map_window(xwm->xcb_conn, xwm->no_focus_window);
+}
+
+// TODO use me to support 32 bit color somehow
+static void xwm_get_visual_and_colormap(struct wyo_xwm *xwm) {
+	xcb_depth_iterator_t d_iter;
+	xcb_visualtype_iterator_t vt_iter;
+	xcb_visualtype_t *visualtype;
+
+	d_iter = xcb_screen_allowed_depths_iterator(xwm->screen);
+	visualtype = NULL;
+	while (d_iter.rem > 0) {
+		if (d_iter.data->depth == 32) {
+			vt_iter = xcb_depth_visuals_iterator(d_iter.data);
+			visualtype = vt_iter.data;
+			break;
+		}
+
+		xcb_depth_next(&d_iter);
+	}
+
+	if (visualtype == NULL) {
+		fprintf(stderr, "No 32 bit visualtype\n");
+		return;
+	}
+
+	xwm->visual_id = visualtype->visual_id;
+	xwm->colormap = xcb_generate_id(xwm->xcb_conn);
+	xcb_create_colormap(xwm->xcb_conn,
+		XCB_COLORMAP_ALLOC_NONE,
+		xwm->colormap,
+		xwm->screen->root,
+		xwm->visual_id);
+}
+
+static void xwm_get_render_format(struct wyo_xwm *xwm) {
+	xcb_render_query_pict_formats_cookie_t cookie =
+		xcb_render_query_pict_formats(xwm->xcb_conn);
+	xcb_render_query_pict_formats_reply_t *reply =
+		xcb_render_query_pict_formats_reply(xwm->xcb_conn, cookie, NULL);
+	if (!reply) {
+		fprintf(stderr, "Did not get any reply from xcb_render_query_pict_formats");
+		return;
+	}
+	xcb_render_pictforminfo_iterator_t iter =
+		xcb_render_query_pict_formats_formats_iterator(reply);
+	xcb_render_pictforminfo_t *format = NULL;
+	while (iter.rem > 0) {
+		if (iter.data->depth == 32) {
+			format = iter.data;
+			break;
+		}
+
+		xcb_render_pictforminfo_next(&iter);
+	}
+
+	if (format == NULL) {
+		fprintf(stderr, "No 32 bit render format");
+		free(reply);
+		return;
+	}
+
+	xwm->render_format_id = format->id;
+	free(reply);
+}
+
+void xwm_set_cursor(struct wyo_xwm *xwm, struct wlr_buffer *buffer,
+		int32_t hotspot_x, int32_t hotspot_y) {
+	if (!xwm->render_format_id) {
+		fprintf(stderr, "Cannot set xwm cursor: no render format available");
+		return;
+	}
+	if (xwm->cursor) {
+		xcb_free_cursor(xwm->xcb_conn, xwm->cursor);
+	}
+
+	void *pixels = NULL;
+	uint32_t format = DRM_FORMAT_INVALID;
+	size_t stride = 0;
+	if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+			&pixels, &format, &stride)) {
+		return;
+	}
+
+	if (format != DRM_FORMAT_ARGB8888) {
+		wlr_buffer_end_data_ptr_access(buffer);
+		fprintf(stderr, "Only ARGB8888 is supported for Xwayland cursors");
+		return;
+	}
+	int depth = 32;
+
+	xcb_pixmap_t pix = xcb_generate_id(xwm->xcb_conn);
+	xcb_create_pixmap(xwm->xcb_conn, depth, pix, xwm->screen->root, buffer->width,
+		buffer->height);
+
+	xcb_render_picture_t pic = xcb_generate_id(xwm->xcb_conn);
+	xcb_render_create_picture(xwm->xcb_conn, pic, pix, xwm->render_format_id,
+		0, 0);
+
+	xcb_gcontext_t gc = xcb_generate_id(xwm->xcb_conn);
+	xcb_create_gc(xwm->xcb_conn, gc, pix, 0, NULL);
+
+	xcb_put_image(xwm->xcb_conn, XCB_IMAGE_FORMAT_Z_PIXMAP, pix, gc,
+		buffer->width, buffer->height, 0, 0, 0, depth, stride * buffer->height,
+		pixels);
+	xcb_free_gc(xwm->xcb_conn, gc);
+
+	wlr_buffer_end_data_ptr_access(buffer);
+
+	xwm->cursor = xcb_generate_id(xwm->xcb_conn);
+	xcb_render_create_cursor(xwm->xcb_conn, xwm->cursor, pic, hotspot_x,
+		hotspot_y);
+	xcb_free_pixmap(xwm->xcb_conn, pix);
+	xcb_render_free_picture(xwm->xcb_conn, pic);
+
+	uint32_t values[] = {xwm->cursor};
+	xcb_change_window_attributes(xwm->xcb_conn, xwm->screen->root,
+		XCB_CW_CURSOR, values);
+	xwm_schedule_flush(xwm);
+}
+
+struct wyo_xwm *xwm_create(struct wyo_xwayland *xwayland, int wm_fd) {
+	struct wyo_xwm *xwm = calloc(1, sizeof(*xwm));
+	if (xwm == NULL) {
+		close(wm_fd);
+		return NULL;
+	}
+
+	xwm->xwayland = xwayland;
+	wl_list_init(&xwm->surfaces);
+	wl_list_init(&xwm->surfaces_in_stack_order);
+	wl_list_init(&xwm->unpaired_surfaces);
+	wl_list_init(&xwm->pending_startup_ids);
+	wl_list_init(&xwm->seat_drag_source_destroy.link);
+	wl_list_init(&xwm->drag_focus_destroy.link);
+	wl_list_init(&xwm->drop_focus_destroy.link);
+
+	xwm->ping_timeout = 10000;
+
+	// xcb_connect_to_fd takes ownership of the FD regardless of success/failure
+	xwm->xcb_conn = xcb_connect_to_fd(wm_fd, NULL);
+
+	int rc = xcb_connection_has_error(xwm->xcb_conn);
+	if (rc) {
+		fprintf(stderr, "xcb connect failed: %d", rc);
+		xcb_disconnect(xwm->xcb_conn);
+		free(xwm);
+		return NULL;
+	}
+
+#if HAVE_XCB_ERRORS
+	if (xcb_errors_context_new(xwm->xcb_conn, &xwm->errors_context)) {
+		fprintf(stderr, "Could not allocate error context");
+		xwm_destroy(xwm);
+		return NULL;
+	}
+#endif
+
+	xcb_screen_iterator_t screen_iterator =
+		xcb_setup_roots_iterator(xcb_get_setup(xwm->xcb_conn));
+	xwm->screen = screen_iterator.data;
+
+	struct wl_event_loop *event_loop =
+		wl_display_get_event_loop(xwayland->wl_display);
+	xwm->event_source = wl_event_loop_add_fd(event_loop, wm_fd,
+		WL_EVENT_READABLE, x11_event_handler, xwm);
+	wl_event_source_check(xwm->event_source);
+
+	xwm_get_resources(xwm);
+	xwm_get_visual_and_colormap(xwm);
+	xwm_get_render_format(xwm);
+
+	uint32_t values[] = {
+		XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY |
+			XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT |
+			XCB_EVENT_MASK_PROPERTY_CHANGE,
+	};
+	xcb_change_window_attributes(xwm->xcb_conn,
+		xwm->screen->root,
+		XCB_CW_EVENT_MASK,
+		values);
+
+	xcb_composite_redirect_subwindows(xwm->xcb_conn,
+		xwm->screen->root,
+		XCB_COMPOSITE_REDIRECT_MANUAL);
+
+	xcb_atom_t supported[] = {
+		xwm->atoms[NET_WM_STATE],
+		xwm->atoms[NET_ACTIVE_WINDOW],
+		xwm->atoms[NET_CLOSE_WINDOW],
+		xwm->atoms[NET_WM_MOVERESIZE],
+		xwm->atoms[NET_WM_STATE_FOCUSED],
+		xwm->atoms[NET_WM_STATE_MODAL],
+		xwm->atoms[NET_WM_STATE_FULLSCREEN],
+		xwm->atoms[NET_WM_STATE_MAXIMIZED_VERT],
+		xwm->atoms[NET_WM_STATE_MAXIMIZED_HORZ],
+		xwm->atoms[NET_WM_STATE_HIDDEN],
+		xwm->atoms[NET_WM_STATE_STICKY],
+		xwm->atoms[NET_WM_STATE_SHADED],
+		xwm->atoms[NET_WM_STATE_SKIP_TASKBAR],
+		xwm->atoms[NET_WM_STATE_SKIP_PAGER],
+		xwm->atoms[NET_WM_STATE_ABOVE],
+		xwm->atoms[NET_WM_STATE_BELOW],
+		xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION],
+		xwm->atoms[NET_CLIENT_LIST],
+		xwm->atoms[NET_CLIENT_LIST_STACKING],
+	};
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xwm->screen->root,
+		xwm->atoms[NET_SUPPORTED],
+		XCB_ATOM_ATOM,
+		32,
+		sizeof(supported)/sizeof(*supported),
+		supported);
+
+	if (xwm->xwayland->server->options.terminate_delay > 0 &&
+			xwm->xfixes_major_version >= 6) {
+		xcb_xfixes_set_client_disconnect_mode(xwm->xcb_conn,
+			XCB_XFIXES_CLIENT_DISCONNECT_FLAGS_TERMINATE);
+	}
+
+	xcb_flush(xwm->xcb_conn);
+
+	xwm_set_net_active_window(xwm, XCB_WINDOW_NONE);
+
+	xwm_selection_init(&xwm->clipboard_selection, xwm, xwm->atoms[CLIPBOARD]);
+	xwm_selection_init(&xwm->primary_selection, xwm, xwm->atoms[PRIMARY]);
+	xwm_selection_init(&xwm->dnd_selection, xwm, xwm->atoms[DND_SELECTION]);
+
+	xwm->compositor_new_surface.notify = handle_compositor_new_surface;
+	wl_signal_add(&xwayland->compositor->events.new_surface,
+		&xwm->compositor_new_surface);
+	xwm->compositor_destroy.notify = handle_compositor_destroy;
+	wl_signal_add(&xwayland->compositor->events.destroy,
+		&xwm->compositor_destroy);
+
+	xwm->shell_v1_new_surface.notify = handle_shell_v1_new_surface;
+	wl_signal_add(&xwayland->shell_v1->events.new_surface,
+		&xwm->shell_v1_new_surface);
+	xwm->shell_v1_destroy.notify = handle_shell_v1_destroy;
+	wl_signal_add(&xwayland->shell_v1->events.destroy,
+		&xwm->shell_v1_destroy);
+
+	xwm_create_wm_window(xwm);
+	xwm_create_no_focus_window(xwm);
+
+	xcb_flush(xwm->xcb_conn);
+
+	return xwm;
+}
+
+void wyo_xwayland_surface_set_withdrawn(struct wyo_xwayland_surface *surface,
+		bool withdrawn) {
+	surface->withdrawn = withdrawn;
+	xsurface_set_wm_state(surface);
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_minimized(struct wyo_xwayland_surface *surface,
+		bool minimized) {
+	surface->minimized = minimized;
+	xsurface_set_wm_state(surface);
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_maximized(struct wyo_xwayland_surface *surface,
+		bool maximized_horz, bool maximized_vert) {
+	surface->maximized_horz = maximized_horz;
+	surface->maximized_vert = maximized_vert;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_fullscreen(struct wyo_xwayland_surface *surface,
+		bool fullscreen) {
+	surface->fullscreen = fullscreen;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_sticky(struct wyo_xwayland_surface *surface, bool sticky) {
+	surface->sticky = sticky;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_shaded(struct wyo_xwayland_surface *surface, bool shaded) {
+	surface->shaded = shaded;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_skip_taskbar(struct wyo_xwayland_surface *surface,
+		bool skip_taskbar) {
+	surface->skip_taskbar = skip_taskbar;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_skip_pager(struct wyo_xwayland_surface *surface,
+		bool skip_pager) {
+	surface->skip_pager = skip_pager;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_above(struct wyo_xwayland_surface *surface, bool above) {
+	surface->above = above;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_below(struct wyo_xwayland_surface *surface, bool below) {
+	surface->below = below;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wyo_xwayland_surface_set_demands_attention(struct wyo_xwayland_surface *surface,
+		bool demands_attention) {
+	surface->demands_attention = demands_attention;
+	xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+bool xwm_atoms_contains(struct wyo_xwm *xwm, xcb_atom_t *atoms,
+		size_t num_atoms, enum atom_name needle) {
+	xcb_atom_t atom = xwm->atoms[needle];
+
+	for (size_t i = 0; i < num_atoms; ++i) {
+		if (atom == atoms[i]) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void wyo_xwayland_surface_ping(struct wyo_xwayland_surface *surface) {
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = surface->xwm->atoms[NET_WM_PING];
+	data.data32[1] = XCB_CURRENT_TIME;
+	data.data32[2] = surface->window_id;
+
+	xwm_send_wm_message(surface, &data, XCB_EVENT_MASK_NO_EVENT);
+
+	wl_event_source_timer_update(surface->ping_timer,
+		surface->xwm->ping_timeout);
+	surface->pinging = true;
+}
+
+bool wyo_xwayland_surface_has_window_type(
+		const struct wyo_xwayland_surface *xsurface,
+		enum wyo_xwayland_net_wm_window_type window_type) {
+	static const enum atom_name atom_names[] = {
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_DESKTOP]       = NET_WM_WINDOW_TYPE_DESKTOP,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_DOCK]          = NET_WM_WINDOW_TYPE_DOCK,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR]       = NET_WM_WINDOW_TYPE_TOOLBAR,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_MENU]          = NET_WM_WINDOW_TYPE_MENU,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY]       = NET_WM_WINDOW_TYPE_UTILITY,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH]        = NET_WM_WINDOW_TYPE_SPLASH,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG]        = NET_WM_WINDOW_TYPE_DIALOG,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU] = NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU]    = NET_WM_WINDOW_TYPE_POPUP_MENU,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP]       = NET_WM_WINDOW_TYPE_TOOLTIP,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_NOTIFICATION]  = NET_WM_WINDOW_TYPE_NOTIFICATION,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO]         = NET_WM_WINDOW_TYPE_COMBO,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_DND]           = NET_WM_WINDOW_TYPE_DND,
+		[WYO_XWAYLAND_NET_WM_WINDOW_TYPE_NORMAL]        = NET_WM_WINDOW_TYPE_NORMAL,
+	};
+
+	if (window_type >= 0 && window_type < sizeof(atom_names) / sizeof(atom_names[0])) {
+		return xwm_atoms_contains(xsurface->xwm, xsurface->window_type,
+			xsurface->window_type_len, atom_names[window_type]);
+	}
+
+	return false;
+}
+
+bool wyo_xwayland_surface_override_redirect_wants_focus(
+		const struct wyo_xwayland_surface *xsurface) {
+	static const enum atom_name needles[] = {
+		NET_WM_WINDOW_TYPE_COMBO,
+		NET_WM_WINDOW_TYPE_DND,
+		NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+		NET_WM_WINDOW_TYPE_MENU,
+		NET_WM_WINDOW_TYPE_NOTIFICATION,
+		NET_WM_WINDOW_TYPE_POPUP_MENU,
+		NET_WM_WINDOW_TYPE_SPLASH,
+		NET_WM_WINDOW_TYPE_DESKTOP,
+		NET_WM_WINDOW_TYPE_TOOLTIP,
+		NET_WM_WINDOW_TYPE_UTILITY,
+	};
+
+	for (size_t i = 0; i < sizeof(needles) / sizeof(needles[0]); ++i) {
+		if (xwm_atoms_contains(xsurface->xwm, xsurface->window_type,
+				xsurface->window_type_len, needles[i])) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+enum wyo_xwayland_icccm_input_model wyo_xwayland_surface_icccm_input_model(
+		const struct wyo_xwayland_surface *xsurface) {
+	bool take_focus = xwm_atoms_contains(xsurface->xwm,
+		xsurface->protocols, xsurface->protocols_len,
+		WM_TAKE_FOCUS);
+
+	if (!xsurface->hints || xsurface->hints->input) {
+		if (take_focus) {
+			return WLR_ICCCM_INPUT_MODEL_LOCAL;
+		}
+		return WLR_ICCCM_INPUT_MODEL_PASSIVE;
+	} else {
+		if (take_focus) {
+			return WLR_ICCCM_INPUT_MODEL_GLOBAL;
+		}
+	}
+	return WLR_ICCCM_INPUT_MODEL_NONE;
+}
+
+void wyo_xwayland_set_workareas(struct wyo_xwayland *wyo_xwayland,
+		const struct wlr_box *workareas, size_t num_workareas) {
+	uint32_t *data = malloc(4 * sizeof(uint32_t) * num_workareas);
+	if (!data) {
+		return;
+	}
+
+	for (size_t i = 0; i < num_workareas; i++) {
+		data[4 * i] = workareas[i].x;
+		data[4 * i + 1] = workareas[i].y;
+		data[4 * i + 2] = workareas[i].width;
+		data[4 * i + 3] = workareas[i].height;
+	}
+
+	struct wyo_xwm *xwm = wyo_xwayland->xwm;
+	xcb_change_property(xwm->xcb_conn, XCB_PROP_MODE_REPLACE,
+			xwm->screen->root, xwm->atoms[NET_WORKAREA],
+			XCB_ATOM_CARDINAL, 32, 4 * num_workareas, data);
+	free(data);
+}
+
+xcb_connection_t *wyo_xwayland_get_xwm_connection(
+	struct wyo_xwayland *wyo_xwayland) {
+	return wyo_xwayland->xwm ? wyo_xwayland->xwm->xcb_conn : NULL;
+}
+
+void xwm_schedule_flush(struct wyo_xwm *xwm) {
+	struct pollfd pollfd = {
+		.fd = xcb_get_file_descriptor(xwm->xcb_conn),
+		.events = POLLOUT,
+	};
+	if (poll(&pollfd, 1, 0) < 0) {
+		fprintf(stderr, "poll() failed");
+		return;
+	}
+
+	// If we can write immediately, do so
+	if (pollfd.revents & POLLOUT) {
+		xcb_flush(xwm->xcb_conn);
+		return;
+	}
+
+	wl_event_source_fd_update(xwm->event_source, WL_EVENT_READABLE | WL_EVENT_WRITABLE);
+}
+
+void xwm_selection_transfer_remove_event_source(
+		struct wyo_xwm_selection_transfer *transfer) {
+	if (transfer->event_source != NULL) {
+		wl_event_source_remove(transfer->event_source);
+		transfer->event_source = NULL;
+	}
+}
+
+void xwm_selection_transfer_close_wl_client_fd(
+		struct wyo_xwm_selection_transfer *transfer) {
+	if (transfer->wl_client_fd >= 0) {
+		close(transfer->wl_client_fd);
+		transfer->wl_client_fd = -1;
+	}
+}
+
+void xwm_selection_transfer_destroy_property_reply(
+		struct wyo_xwm_selection_transfer *transfer) {
+	free(transfer->property_reply);
+	transfer->property_reply = NULL;
+}
+
+void xwm_selection_transfer_init(struct wyo_xwm_selection_transfer *transfer,
+		struct wyo_xwm_selection *selection) {
+	*transfer = (struct wyo_xwm_selection_transfer){
+		.selection = selection,
+		.wl_client_fd = -1,
+	};
+}
+
+void xwm_selection_transfer_destroy(
+		struct wyo_xwm_selection_transfer *transfer) {
+	if (!transfer) {
+		return;
+	}
+
+	xwm_selection_transfer_destroy_property_reply(transfer);
+	xwm_selection_transfer_remove_event_source(transfer);
+	xwm_selection_transfer_close_wl_client_fd(transfer);
+
+	if (transfer->incoming_window) {
+		struct wyo_xwm *xwm = transfer->selection->xwm;
+		xcb_destroy_window(xwm->xcb_conn, transfer->incoming_window);
+		xwm_schedule_flush(xwm);
+	}
+
+	wl_list_remove(&transfer->link);
+	free(transfer);
+}
+
+xcb_atom_t xwm_mime_type_to_atom(struct wyo_xwm *xwm, char *mime_type) {
+	if (strcmp(mime_type, "text/plain;charset=utf-8") == 0) {
+		return xwm->atoms[UTF8_STRING];
+	} else if (strcmp(mime_type, "text/plain") == 0) {
+		return xwm->atoms[TEXT];
+	}
+
+	xcb_intern_atom_cookie_t cookie =
+		xcb_intern_atom(xwm->xcb_conn, 0, strlen(mime_type), mime_type);
+	xcb_intern_atom_reply_t *reply =
+		xcb_intern_atom_reply(xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return XCB_ATOM_NONE;
+	}
+	xcb_atom_t atom = reply->atom;
+	free(reply);
+	return atom;
+}
+
+char *xwm_mime_type_from_atom(struct wyo_xwm *xwm, xcb_atom_t atom) {
+	if (atom == xwm->atoms[UTF8_STRING]) {
+		return strdup("text/plain;charset=utf-8");
+	} else if (atom == xwm->atoms[TEXT]) {
+		return strdup("text/plain");
+	} else {
+		return xwm_get_atom_name(xwm, atom);
+	}
+}
+
+struct wyo_xwm_selection *xwm_get_selection(struct wyo_xwm *xwm,
+		xcb_atom_t selection_atom) {
+	if (selection_atom == xwm->atoms[CLIPBOARD]) {
+		return &xwm->clipboard_selection;
+	} else if (selection_atom == xwm->atoms[PRIMARY]) {
+		return &xwm->primary_selection;
+	} else if (selection_atom == xwm->atoms[DND_SELECTION]) {
+		return &xwm->dnd_selection;
+	} else {
+		return NULL;
+	}
+}
+
+static int xwm_handle_selection_property_notify(struct wyo_xwm *xwm,
+		xcb_property_notify_event_t *event) {
+	struct wyo_xwm_selection *selections[] = {
+		&xwm->clipboard_selection,
+		&xwm->primary_selection,
+		&xwm->dnd_selection,
+	};
+
+	for (size_t i = 0; i < sizeof(selections)/sizeof(selections[0]); ++i) {
+		struct wyo_xwm_selection *selection = selections[i];
+
+		if (event->state == XCB_PROPERTY_NEW_VALUE &&
+				event->atom == xwm->atoms[WL_SELECTION]) {
+			struct wyo_xwm_selection_transfer *transfer =
+				xwm_selection_find_incoming_transfer_by_window(selection,
+						event->window);
+			if (transfer) {
+				if (transfer->incr) {
+					xwm_get_incr_chunk(transfer);
+				}
+
+				return 1;
+			}
+		}
+
+		struct wyo_xwm_selection_transfer *outgoing;
+		wl_list_for_each(outgoing, &selection->outgoing, link) {
+			if (event->window == outgoing->request.requestor) {
+				if (event->state == XCB_PROPERTY_DELETE &&
+						event->atom == outgoing->request.property &&
+						outgoing->incr) {
+					xwm_send_incr_chunk(outgoing);
+				}
+				return 1;
+			}
+		}
+	}
+
+	return 0;
+}
+
+int xwm_handle_selection_event(struct wyo_xwm *xwm,
+		xcb_generic_event_t *event) {
+	if (xwm->seat == NULL) {
+		fprintf(stderr, "not handling selection events: "
+			"no seat assigned to xwayland");
+		return 0;
+	}
+
+	switch (event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) {
+	case XCB_SELECTION_NOTIFY:
+		xwm_handle_selection_notify(xwm, (xcb_selection_notify_event_t *)event);
+		return 1;
+	case XCB_PROPERTY_NOTIFY:
+		return xwm_handle_selection_property_notify(xwm,
+			(xcb_property_notify_event_t *)event);
+	case XCB_SELECTION_REQUEST:
+		xwm_handle_selection_request(xwm,
+			(xcb_selection_request_event_t *)event);
+		return 1;
+	}
+
+	switch (event->response_type - xwm->xfixes->first_event) {
+	case XCB_XFIXES_SELECTION_NOTIFY:
+		// an X11 window has copied something to the clipboard
+		return xwm_handle_xfixes_selection_notify(xwm,
+			(xcb_xfixes_selection_notify_event_t *)event);
+	}
+
+	return 0;
+}
+
+void xwm_selection_init(struct wyo_xwm_selection *selection,
+		struct wyo_xwm *xwm, xcb_atom_t atom) {
+	*selection = (struct wyo_xwm_selection){
+		.xwm = xwm,
+		.atom = atom,
+		.window = xcb_generate_id(xwm->xcb_conn),
+	};
+	wl_list_init(&selection->incoming);
+	wl_list_init(&selection->outgoing);
+
+	if (atom == xwm->atoms[DND_SELECTION]) {
+		xcb_create_window(
+			xwm->xcb_conn,
+			XCB_COPY_FROM_PARENT,
+			selection->window,
+			xwm->screen->root,
+			0, 0,
+			8192, 8192,
+			0,
+			XCB_WINDOW_CLASS_INPUT_ONLY,
+			xwm->screen->root_visual,
+			XCB_CW_EVENT_MASK,
+			(uint32_t[]){
+				XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE
+			}
+		);
+
+		xcb_change_property(
+			xwm->xcb_conn,
+			XCB_PROP_MODE_REPLACE,
+			selection->window,
+			xwm->atoms[DND_AWARE],
+			XCB_ATOM_ATOM,
+			32, // format
+			1,
+			&(uint32_t){XDND_VERSION}
+		);
+	} else {
+		xcb_create_window(
+			xwm->xcb_conn,
+			XCB_COPY_FROM_PARENT,
+			selection->window,
+			xwm->screen->root,
+			0, 0,
+			10, 10,
+			0,
+			XCB_WINDOW_CLASS_INPUT_OUTPUT,
+			xwm->screen->root_visual,
+			XCB_CW_EVENT_MASK,
+			(uint32_t[]){
+				XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE
+			}
+		);
+
+		if (atom == xwm->atoms[CLIPBOARD]) {
+			xcb_set_selection_owner(xwm->xcb_conn, selection->window,
+				xwm->atoms[CLIPBOARD_MANAGER], XCB_TIME_CURRENT_TIME);
+		} else {
+			assert(atom == xwm->atoms[PRIMARY]);
+		}
+	}
+
+	uint32_t mask =
+		XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
+		XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
+		XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE;
+	xcb_xfixes_select_selection_input(xwm->xcb_conn, selection->window,
+		selection->atom, mask);
+}
+
+void xwm_selection_finish(struct wyo_xwm_selection *selection) {
+	if (!selection) {
+		return;
+	}
+
+	struct wyo_xwm_selection_transfer *outgoing, *tmp;
+	wl_list_for_each_safe(outgoing, tmp, &selection->outgoing, link) {
+		fprintf(stderr, "destroyed pending transfer %p", outgoing);
+		xwm_selection_transfer_destroy_outgoing(outgoing);
+	}
+
+	struct wyo_xwm_selection_transfer *incoming;
+	wl_list_for_each_safe(incoming, tmp, &selection->incoming, link) {
+		xwm_selection_transfer_destroy(incoming);
+	}
+
+	xcb_destroy_window(selection->xwm->xcb_conn, selection->window);
+}
+
+static void xwm_selection_set_owner(struct wyo_xwm_selection *selection,
+		bool set) {
+	if (set) {
+		xcb_set_selection_owner(selection->xwm->xcb_conn,
+			selection->window,
+			selection->atom,
+			XCB_TIME_CURRENT_TIME);
+		xwm_schedule_flush(selection->xwm);
+	} else {
+		if (selection->owner == selection->window) {
+			xcb_set_selection_owner(selection->xwm->xcb_conn,
+				XCB_WINDOW_NONE,
+				selection->atom,
+				selection->timestamp);
+			xwm_schedule_flush(selection->xwm);
+		}
+	}
+}
+
+static void handle_seat_set_selection(struct wl_listener *listener,
+		void *data) {
+	struct wlr_seat *seat = data;
+	struct wyo_xwm *xwm =
+		wl_container_of(listener, xwm, seat_set_selection);
+	struct wlr_data_source *source = seat->selection_source;
+
+	if (source != NULL && data_source_is_xwayland(source)) {
+		return;
+	}
+
+	xwm_selection_set_owner(&xwm->clipboard_selection, source != NULL);
+}
+
+static void handle_seat_set_primary_selection(struct wl_listener *listener,
+		void *data) {
+	struct wlr_seat *seat = data;
+	struct wyo_xwm *xwm =
+		wl_container_of(listener, xwm, seat_set_primary_selection);
+	struct wlr_primary_selection_source *source =
+		seat->primary_selection_source;
+
+	if (source != NULL && primary_selection_source_is_xwayland(source)) {
+		return;
+	}
+
+	xwm_selection_set_owner(&xwm->primary_selection, source != NULL);
+}
+
+static void seat_handle_start_drag(struct wl_listener *listener, void *data) {
+	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_start_drag);
+	struct wlr_drag *drag = data;
+
+	xwm_selection_set_owner(&xwm->dnd_selection, drag != NULL);
+	xwm_seat_handle_start_drag(xwm, drag);
+}
+
+void xwm_set_seat(struct wyo_xwm *xwm, struct wlr_seat *seat) {
+	if (xwm->seat != NULL) {
+		wl_list_remove(&xwm->seat_set_selection.link);
+		wl_list_remove(&xwm->seat_set_primary_selection.link);
+		wl_list_remove(&xwm->seat_start_drag.link);
+		xwm->seat = NULL;
+	}
+
+	if (seat == NULL) {
+		return;
+	}
+
+	xwm->seat = seat;
+
+	wl_signal_add(&seat->events.set_selection, &xwm->seat_set_selection);
+	xwm->seat_set_selection.notify = handle_seat_set_selection;
+	wl_signal_add(&seat->events.set_primary_selection,
+		&xwm->seat_set_primary_selection);
+	xwm->seat_set_primary_selection.notify = handle_seat_set_primary_selection;
+	wl_signal_add(&seat->events.start_drag, &xwm->seat_start_drag);
+	xwm->seat_start_drag.notify = seat_handle_start_drag;
+
+	handle_seat_set_selection(&xwm->seat_set_selection, seat);
+	handle_seat_set_primary_selection(&xwm->seat_set_primary_selection, seat);
+}
+
+static struct wyo_xwm_selection_transfer *
+xwm_selection_transfer_create_incoming(struct wyo_xwm_selection *selection) {
+	struct wyo_xwm_selection_transfer *transfer = calloc(1, sizeof(*transfer));
+	if (!transfer) {
+		return NULL;
+	}
+
+	xwm_selection_transfer_init(transfer, selection);
+
+	wl_list_insert(&selection->incoming, &transfer->link);
+
+	struct wyo_xwm *xwm = selection->xwm;
+	transfer->incoming_window = xcb_generate_id(xwm->xcb_conn);
+	xcb_create_window(
+		xwm->xcb_conn,
+		XCB_COPY_FROM_PARENT,
+		transfer->incoming_window,
+		xwm->screen->root,
+		0, 0,
+		10, 10,
+		0,
+		XCB_WINDOW_CLASS_INPUT_OUTPUT,
+		xwm->screen->root_visual,
+		XCB_CW_EVENT_MASK, (uint32_t[]){
+			XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE
+		}
+	);
+	xwm_schedule_flush(xwm);
+
+	return transfer;
+}
+
+struct wyo_xwm_selection_transfer *
+xwm_selection_find_incoming_transfer_by_window(
+		struct wyo_xwm_selection *selection, xcb_window_t window) {
+	struct wyo_xwm_selection_transfer *transfer;
+	wl_list_for_each(transfer, &selection->incoming, link) {
+		if (transfer->incoming_window == window) {
+			return transfer;
+		}
+	}
+
+	return NULL;
+}
+
+static bool xwm_selection_transfer_get_incoming_selection_property(
+		struct wyo_xwm_selection_transfer *transfer, bool delete) {
+	struct wyo_xwm *xwm = transfer->selection->xwm;
+
+	xcb_get_property_cookie_t cookie = xcb_get_property(
+		xwm->xcb_conn,
+		delete,
+		transfer->incoming_window,
+		xwm->atoms[WL_SELECTION],
+		XCB_GET_PROPERTY_TYPE_ANY,
+		0, // offset
+		0x1fffffff // length
+	);
+
+	transfer->property_start = 0;
+	transfer->property_reply =
+		xcb_get_property_reply(xwm->xcb_conn, cookie, NULL);
+
+	if (!transfer->property_reply) {
+		fprintf(stderr, "cannot get selection property");
+		return false;
+	}
+
+	return true;
+}
+
+static void xwm_notify_ready_for_next_incr_chunk(
+		struct wyo_xwm_selection_transfer *transfer) {
+	struct wyo_xwm *xwm = transfer->selection->xwm;
+	assert(transfer->incr);
+
+	fprintf(stderr, "deleting property");
+	xcb_delete_property(xwm->xcb_conn, transfer->incoming_window,
+		xwm->atoms[WL_SELECTION]);
+	xwm_schedule_flush(xwm);
+
+	xwm_selection_transfer_remove_event_source(transfer);
+	xwm_selection_transfer_destroy_property_reply(transfer);
+}
+
+/**
+ * Write the X11 selection to a Wayland client. Returns a nonzero value if the
+ * Wayland client might become writeable again in the future.
+ */
+static int write_selection_property_to_wl_client(int fd, uint32_t mask,
+		void *data) {
+	struct wyo_xwm_selection_transfer *transfer = data;
+
+	const char *property = xcb_get_property_value(transfer->property_reply);
+	int remainder = xcb_get_property_value_length(transfer->property_reply) -
+		transfer->property_start;
+
+	ssize_t len = write(fd, property + transfer->property_start, remainder);
+	if (len == -1) {
+		wlr_log_errno(WLR_ERROR, "write error to target fd %d", fd);
+		xwm_selection_transfer_destroy(transfer);
+		return 0;
+	}
+
+	fprintf(stderr,
+		"wrote %zd (total %zd, remaining %d) of %d bytes to fd %d",
+		len, transfer->property_start + len, remainder,
+		xcb_get_property_value_length(transfer->property_reply), fd);
+
+	if (len < remainder) {
+		transfer->property_start += len;
+		return 1;
+	} else if (transfer->incr) {
+		xwm_notify_ready_for_next_incr_chunk(transfer);
+	} else {
+		fprintf(stderr, "transfer complete");
+		xwm_selection_transfer_destroy(transfer);
+	}
+
+	return 0;
+}
+
+static void xwm_write_selection_property_to_wl_client(
+		struct wyo_xwm_selection_transfer *transfer) {
+	if (transfer->incr && transfer->wl_client_fd < 0) {
+		// Wayland client closed its pipe prematurely before the X11 client finished
+		// its incremental transfer. Continue draining the X11 client.
+		xwm_notify_ready_for_next_incr_chunk(transfer);
+		return;
+	}
+
+	bool wl_client_finished_consuming = !write_selection_property_to_wl_client(
+			transfer->wl_client_fd, WL_EVENT_WRITABLE, transfer);
+	if (!wl_client_finished_consuming) {
+		// Wrote out part of the property to the Wayland client, but the client was
+		// unable to accept all of it. Schedule an event to asynchronously complete
+		// the transfer.
+		struct wl_event_loop *loop =
+			wl_display_get_event_loop(transfer->selection->xwm->xwayland->wl_display);
+		transfer->event_source = wl_event_loop_add_fd(loop,
+			transfer->wl_client_fd, WL_EVENT_WRITABLE,
+			write_selection_property_to_wl_client, transfer);
+	}
+}
+
+void xwm_get_incr_chunk(struct wyo_xwm_selection_transfer *transfer) {
+	fprintf(stderr, "xwm_get_incr_chunk");
+
+	if (transfer->property_reply) {
+		fprintf(stderr, "X11 client offered a new property before we deleted");
+		return;
+	}
+
+	if (!xwm_selection_transfer_get_incoming_selection_property(transfer, false)) {
+		return;
+	}
+
+	if (xcb_get_property_value_length(transfer->property_reply) > 0) {
+		xwm_write_selection_property_to_wl_client(transfer);
+	} else {
+		fprintf(stderr, "incremental transfer complete");
+		xwm_selection_transfer_destroy(transfer);
+	}
+}
+
+static void xwm_selection_transfer_get_data(
+		struct wyo_xwm_selection_transfer *transfer) {
+	struct wyo_xwm *xwm = transfer->selection->xwm;
+
+	if (!xwm_selection_transfer_get_incoming_selection_property(transfer, true)) {
+		return;
+	}
+
+	if (transfer->property_reply->type == xwm->atoms[INCR]) {
+		transfer->incr = true;
+		xwm_selection_transfer_destroy_property_reply(transfer);
+	} else {
+		// Reply's ownership is transferred to wm, which is responsible for freeing
+		// it.
+		xwm_write_selection_property_to_wl_client(transfer);
+	}
+}
+
+static void source_send(struct wyo_xwm_selection *selection,
+		struct wl_array *mime_types, struct wl_array *mime_types_atoms,
+		const char *requested_mime_type, int fd) {
+	struct wyo_xwm *xwm = selection->xwm;
+
+	xcb_atom_t *atoms = mime_types_atoms->data;
+	bool found = false;
+	xcb_atom_t mime_type_atom;
+	char **mime_type_ptr;
+	size_t i = 0;
+	wl_array_for_each(mime_type_ptr, mime_types) {
+		char *mime_type = *mime_type_ptr;
+		if (strcmp(mime_type, requested_mime_type) == 0) {
+			found = true;
+			mime_type_atom = atoms[i];
+			break;
+		}
+		++i;
+	}
+	if (!found) {
+		fprintf(stderr, "Cannot send X11 selection to Wayland: "
+			"unsupported MIME type");
+		close(fd);
+		return;
+	}
+
+	struct wyo_xwm_selection_transfer *transfer =
+		xwm_selection_transfer_create_incoming(selection);
+	if (!transfer) {
+		fprintf(stderr, "Cannot create transfer");
+		close(fd);
+		return;
+	}
+
+	xcb_convert_selection(xwm->xcb_conn,
+		transfer->incoming_window,
+		selection->atom,
+		mime_type_atom,
+		xwm->atoms[WL_SELECTION],
+		XCB_TIME_CURRENT_TIME);
+
+	xwm_schedule_flush(xwm);
+
+	fcntl(fd, F_SETFL, O_WRONLY | O_NONBLOCK);
+	transfer->wl_client_fd = fd;
+}
+
+struct x11_data_source {
+	struct wlr_data_source base;
+	struct wyo_xwm_selection *selection;
+	struct wl_array mime_types_atoms;
+};
+
+static const struct wlr_data_source_impl data_source_impl;
+
+bool data_source_is_xwayland(
+		struct wlr_data_source *wlr_source) {
+	return wlr_source->impl == &data_source_impl;
+}
+
+static struct x11_data_source *data_source_from_wlr_data_source(
+		struct wlr_data_source *wlr_source) {
+	assert(data_source_is_xwayland(wlr_source));
+	struct x11_data_source *source = wl_container_of(wlr_source, source, base);
+	return source;
+}
+
+static void data_source_send(struct wlr_data_source *wlr_source,
+		const char *mime_type, int32_t fd) {
+	struct x11_data_source *source =
+		data_source_from_wlr_data_source(wlr_source);
+	struct wyo_xwm_selection *selection = source->selection;
+
+	source_send(selection, &wlr_source->mime_types, &source->mime_types_atoms,
+		mime_type, fd);
+}
+
+static void data_source_destroy(struct wlr_data_source *wlr_source) {
+	struct x11_data_source *source =
+		data_source_from_wlr_data_source(wlr_source);
+	wl_array_release(&source->mime_types_atoms);
+	free(source);
+}
+
+static const struct wlr_data_source_impl data_source_impl = {
+	.send = data_source_send,
+	.destroy = data_source_destroy,
+};
+
+struct x11_primary_selection_source {
+	struct wlr_primary_selection_source base;
+	struct wyo_xwm_selection *selection;
+	struct wl_array mime_types_atoms;
+};
+
+static const struct wlr_primary_selection_source_impl
+	primary_selection_source_impl;
+
+bool primary_selection_source_is_xwayland(
+		struct wlr_primary_selection_source *wlr_source) {
+	return wlr_source->impl == &primary_selection_source_impl;
+}
+
+static void primary_selection_source_send(
+		struct wlr_primary_selection_source *wlr_source,
+		const char *mime_type, int fd) {
+	struct x11_primary_selection_source *source = wl_container_of(wlr_source, source, base);
+	struct wyo_xwm_selection *selection = source->selection;
+
+	source_send(selection, &wlr_source->mime_types, &source->mime_types_atoms,
+		mime_type, fd);
+}
+
+static void primary_selection_source_destroy(
+		struct wlr_primary_selection_source *wlr_source) {
+	struct x11_primary_selection_source *source = wl_container_of(wlr_source, source, base);
+	wl_array_release(&source->mime_types_atoms);
+	free(source);
+}
+
+static const struct wlr_primary_selection_source_impl
+		primary_selection_source_impl = {
+	.send = primary_selection_source_send,
+	.destroy = primary_selection_source_destroy,
+};
+
+static bool source_get_targets(struct wyo_xwm_selection *selection,
+		struct wl_array *mime_types, struct wl_array *mime_types_atoms) {
+	struct wyo_xwm *xwm = selection->xwm;
+
+	xcb_get_property_cookie_t cookie = xcb_get_property(xwm->xcb_conn,
+		1, // delete
+		selection->window,
+		xwm->atoms[WL_SELECTION],
+		XCB_GET_PROPERTY_TYPE_ANY,
+		0, // offset
+		4096 // length
+	);
+
+	xcb_get_property_reply_t *reply =
+		xcb_get_property_reply(xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return false;
+	}
+
+	if (reply->type != XCB_ATOM_ATOM) {
+		free(reply);
+		return false;
+	}
+
+	const xcb_atom_t *value = xcb_get_property_value(reply);
+	uint32_t value_len = xcb_get_property_value_length(reply) / sizeof(value[0]);
+	for (uint32_t i = 0; i < value_len; i++) {
+		char *mime_type = NULL;
+
+		if (value[i] == xwm->atoms[UTF8_STRING]) {
+			mime_type = strdup("text/plain;charset=utf-8");
+		} else if (value[i] == xwm->atoms[TEXT]) {
+			mime_type = strdup("text/plain");
+		} else if (value[i] != xwm->atoms[TARGETS] &&
+				value[i] != xwm->atoms[TIMESTAMP]) {
+			xcb_get_atom_name_cookie_t name_cookie =
+				xcb_get_atom_name(xwm->xcb_conn, value[i]);
+			xcb_get_atom_name_reply_t *name_reply =
+				xcb_get_atom_name_reply(xwm->xcb_conn, name_cookie, NULL);
+			if (name_reply == NULL) {
+				continue;
+			}
+			size_t len = xcb_get_atom_name_name_length(name_reply);
+			char *name = xcb_get_atom_name_name(name_reply); // not a C string
+			if (memchr(name, '/', len) != NULL) {
+				mime_type = malloc((len + 1) * sizeof(char));
+				if (mime_type == NULL) {
+					free(name_reply);
+					continue;
+				}
+				memcpy(mime_type, name, len);
+				mime_type[len] = '\0';
+			}
+			free(name_reply);
+		}
+
+		if (mime_type != NULL) {
+			char **mime_type_ptr =
+				wl_array_add(mime_types, sizeof(*mime_type_ptr));
+			if (mime_type_ptr == NULL) {
+				free(mime_type);
+				break;
+			}
+
+			xcb_atom_t *atom_ptr =
+				wl_array_add(mime_types_atoms, sizeof(*atom_ptr));
+			if (atom_ptr == NULL) {
+				mime_types->size -= sizeof(*mime_type_ptr);
+				free(mime_type);
+				break;
+			}
+			*mime_type_ptr = mime_type;
+			*atom_ptr = value[i];
+		}
+	}
+
+	free(reply);
+	return true;
+}
+
+static void xwm_selection_get_targets(struct wyo_xwm_selection *selection) {
+	// set the wayland selection to the X11 selection
+	struct wyo_xwm *xwm = selection->xwm;
+
+	if (selection == &xwm->clipboard_selection) {
+		struct x11_data_source *source = calloc(1, sizeof(*source));
+		if (source == NULL) {
+			return;
+		}
+		wlr_data_source_init(&source->base, &data_source_impl);
+
+		source->selection = selection;
+		wl_array_init(&source->mime_types_atoms);
+
+		bool ok = source_get_targets(selection, &source->base.mime_types,
+			&source->mime_types_atoms);
+		if (ok) {
+			wlr_seat_request_set_selection(xwm->seat, NULL, &source->base,
+				wl_display_next_serial(xwm->xwayland->wl_display));
+		} else {
+			wlr_data_source_destroy(&source->base);
+		}
+	} else if (selection == &xwm->primary_selection) {
+		struct x11_primary_selection_source *source = calloc(1, sizeof(*source));
+		if (source == NULL) {
+			return;
+		}
+		wlr_primary_selection_source_init(&source->base,
+			&primary_selection_source_impl);
+
+		source->selection = selection;
+		wl_array_init(&source->mime_types_atoms);
+
+		bool ok = source_get_targets(selection, &source->base.mime_types,
+			&source->mime_types_atoms);
+		if (ok) {
+			wlr_seat_set_primary_selection(xwm->seat, &source->base,
+				wl_display_next_serial(xwm->xwayland->wl_display));
+		} else {
+			wlr_primary_selection_source_destroy(&source->base);
+		}
+	} else if (selection == &xwm->dnd_selection) {
+		// TODO
+	}
+}
+
+void xwm_handle_selection_notify(struct wyo_xwm *xwm,
+		xcb_selection_notify_event_t *event) {
+	fprintf(stderr, "XCB_SELECTION_NOTIFY (selection=%u, property=%u, target=%u)",
+		event->selection, event->property,
+		event->target);
+
+	struct wyo_xwm_selection *selection =
+		xwm_get_selection(xwm, event->selection);
+	if (selection == NULL) {
+		return;
+	}
+
+	struct wyo_xwm_selection_transfer *transfer =
+		xwm_selection_find_incoming_transfer_by_window(selection, event->requestor);
+
+	if (event->property == XCB_ATOM_NONE) {
+		if (transfer) {
+			fprintf(stderr, "convert selection failed");
+			xwm_selection_transfer_destroy(transfer);
+		}
+	} else if (event->target == xwm->atoms[TARGETS]) {
+		// No xwayland surface focused, deny access to clipboard
+		if (xwm->focus_surface == NULL) {
+			fprintf(stderr, "denying write access to clipboard: "
+				"no xwayland surface focused");
+			return;
+		}
+
+		// This sets the Wayland clipboard (by calling wlr_seat_set_selection)
+		xwm_selection_get_targets(selection);
+	} else if (transfer) {
+		xwm_selection_transfer_get_data(transfer);
+	}
+}
+
+int xwm_handle_xfixes_selection_notify(struct wyo_xwm *xwm,
+		xcb_xfixes_selection_notify_event_t *event) {
+	fprintf(stderr, "XCB_XFIXES_SELECTION_NOTIFY (selection=%u, owner=%u)",
+		event->selection, event->owner);
+
+	struct wyo_xwm_selection *selection =
+		xwm_get_selection(xwm, event->selection);
+	if (selection == NULL) {
+		return 0;
+	}
+
+	if (event->owner == XCB_WINDOW_NONE) {
+		if (selection->owner != selection->window) {
+			// A real X client selection went away, not our proxy selection
+			if (selection == &xwm->clipboard_selection) {
+				wlr_seat_request_set_selection(xwm->seat, NULL, NULL,
+					wl_display_next_serial(xwm->xwayland->wl_display));
+			} else if (selection == &xwm->primary_selection) {
+				wlr_seat_request_set_primary_selection(xwm->seat, NULL, NULL,
+					wl_display_next_serial(xwm->xwayland->wl_display));
+			} else if (selection == &xwm->dnd_selection) {
+				// TODO: DND
+			} else {
+				fprintf(stderr, "X11 selection has been cleared, but cannot "
+					"clear Wayland selection");
+			}
+		}
+
+		selection->owner = XCB_WINDOW_NONE;
+		return 1;
+	}
+
+	if (selection->owner == selection->window &&
+			event->owner != selection->owner) {
+		fprintf(stderr, "proxy window lost selection ownership");
+	}
+
+	selection->owner = event->owner;
+
+	if (selection->owner == selection->window) {
+		// We have to use XCB_TIME_CURRENT_TIME when we claim the selection, so
+		// grab the actual timestamp here so we can answer TIMESTAMP conversion
+		// requests correctly.
+		selection->timestamp = event->timestamp;
+		return 1;
+	}
+
+	// doing this will give a selection notify where we actually handle the sync
+	xcb_convert_selection(
+		xwm->xcb_conn,
+		selection->window,
+		selection->atom,
+		xwm->atoms[TARGETS],
+		xwm->atoms[WL_SELECTION],
+		event->timestamp
+	);
+	xwm_schedule_flush(xwm);
+
+	return 1;
+}
+
+static void xwm_selection_send_notify(struct wyo_xwm *xwm,
+		xcb_selection_request_event_t *req, bool success) {
+	xcb_selection_notify_event_t selection_notify = {
+		.response_type = XCB_SELECTION_NOTIFY,
+		.sequence = 0,
+		.time = req->time,
+		.requestor = req->requestor,
+		.selection = req->selection,
+		.target = req->target,
+		.property = success ? req->property : XCB_ATOM_NONE,
+	};
+
+	fprintf(stderr, "SendEvent destination=%" PRIu32 " SelectionNotify(31) time=%" PRIu32
+		" requestor=%" PRIu32 " selection=%" PRIu32 " target=%" PRIu32 " property=%" PRIu32,
+		req->requestor, req->time, req->requestor, req->selection, req->target,
+		selection_notify.property);
+	xwm_send_event_with_size(xwm->xcb_conn,
+		0, // propagate
+		req->requestor,
+		XCB_EVENT_MASK_NO_EVENT,
+		&selection_notify,
+		sizeof(selection_notify));
+	xwm_schedule_flush(xwm);
+}
+
+static int xwm_selection_flush_source_data(
+		struct wyo_xwm_selection_transfer *transfer) {
+	xcb_change_property(transfer->selection->xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		transfer->request.requestor,
+		transfer->request.property,
+		transfer->request.target,
+		8, // format
+		transfer->source_data.size,
+		transfer->source_data.data);
+	xwm_schedule_flush(transfer->selection->xwm);
+	transfer->property_set = true;
+	size_t length = transfer->source_data.size;
+	transfer->source_data.size = 0;
+	return length;
+}
+
+static void xwm_selection_transfer_start_outgoing(
+		struct wyo_xwm_selection_transfer *transfer);
+
+void xwm_selection_transfer_destroy_outgoing(
+		struct wyo_xwm_selection_transfer *transfer) {
+	wl_list_remove(&transfer->link);
+	fprintf(stderr, "Destroying transfer %p", transfer);
+
+	xwm_selection_transfer_remove_event_source(transfer);
+	xwm_selection_transfer_close_wl_client_fd(transfer);
+	wl_array_release(&transfer->source_data);
+	free(transfer);
+}
+
+static int xwm_data_source_read(int fd, uint32_t mask, void *data) {
+	struct wyo_xwm_selection_transfer *transfer = data;
+	struct wyo_xwm *xwm = transfer->selection->xwm;
+
+	void *p;
+	size_t current = transfer->source_data.size;
+	if (transfer->source_data.size < INCR_CHUNK_SIZE) {
+		p = wl_array_add(&transfer->source_data, INCR_CHUNK_SIZE);
+		if (p == NULL) {
+			fprintf(stderr, "Could not allocate selection source_data");
+			goto error_out;
+		}
+	} else {
+		p = (char *)transfer->source_data.data + transfer->source_data.size;
+	}
+
+	size_t available = transfer->source_data.alloc - current;
+	ssize_t len = read(fd, p, available);
+	if (len == -1) {
+		wlr_log_errno(WLR_ERROR, "read error from data source");
+		goto error_out;
+	}
+
+	fprintf(stderr, "read %zd bytes (available %zu, mask 0x%x)", len,
+		available, mask);
+
+	transfer->source_data.size = current + len;
+	if (transfer->source_data.size >= INCR_CHUNK_SIZE) {
+		if (!transfer->incr) {
+			fprintf(stderr, "got %zu bytes, starting incr",
+				transfer->source_data.size);
+
+			size_t incr_chunk_size = INCR_CHUNK_SIZE;
+			xcb_change_property(xwm->xcb_conn,
+				XCB_PROP_MODE_REPLACE,
+				transfer->request.requestor,
+				transfer->request.property,
+				xwm->atoms[INCR],
+				32, /* format */
+				1, &incr_chunk_size);
+			transfer->incr = true;
+			transfer->property_set = true;
+			transfer->flush_property_on_delete = true;
+			xwm_selection_transfer_remove_event_source(transfer);
+			xwm_selection_send_notify(xwm, &transfer->request, true);
+		} else if (transfer->property_set) {
+			fprintf(stderr, "got %zu bytes, waiting for property delete",
+				transfer->source_data.size);
+
+			transfer->flush_property_on_delete = true;
+			xwm_selection_transfer_remove_event_source(transfer);
+		} else {
+			fprintf(stderr, "got %zu bytes, property deleted, setting new "
+				"property", transfer->source_data.size);
+			xwm_selection_flush_source_data(transfer);
+		}
+	} else if (len == 0 && !transfer->incr) {
+		fprintf(stderr, "non-incr transfer complete");
+		xwm_selection_flush_source_data(transfer);
+		xwm_selection_send_notify(xwm, &transfer->request, true);
+		xwm_selection_transfer_destroy_outgoing(transfer);
+	} else if (len == 0 && transfer->incr) {
+		fprintf(stderr, "incr transfer complete");
+
+		transfer->flush_property_on_delete = true;
+		if (transfer->property_set) {
+			fprintf(stderr, "got %zu bytes, waiting for property delete",
+				transfer->source_data.size);
+		} else {
+			fprintf(stderr, "got %zu bytes, property deleted, setting new "
+				"property", transfer->source_data.size);
+			xwm_selection_flush_source_data(transfer);
+		}
+		xwm_selection_transfer_remove_event_source(transfer);
+		xwm_selection_transfer_close_wl_client_fd(transfer);
+	} else {
+		fprintf(stderr, "nothing happened, buffered the bytes");
+	}
+
+	return 1;
+
+error_out:
+	xwm_selection_send_notify(xwm, &transfer->request, false);
+	xwm_selection_transfer_destroy_outgoing(transfer);
+	return 0;
+}
+
+void xwm_send_incr_chunk(struct wyo_xwm_selection_transfer *transfer) {
+	fprintf(stderr, "property deleted");
+
+	transfer->property_set = false;
+	if (transfer->flush_property_on_delete) {
+		fprintf(stderr, "setting new property, %zu bytes",
+			transfer->source_data.size);
+		transfer->flush_property_on_delete = false;
+		int length = xwm_selection_flush_source_data(transfer);
+
+		if (transfer->wl_client_fd >= 0) {
+			xwm_selection_transfer_start_outgoing(transfer);
+		} else if (length > 0) {
+			/* Transfer is all done, but queue a flush for
+			 * the delete of the last chunk so we can set
+			 * the 0 sized property to signal the end of
+			 * the transfer. */
+			transfer->flush_property_on_delete = true;
+			wl_array_release(&transfer->source_data);
+			wl_array_init(&transfer->source_data);
+		} else {
+			xwm_selection_transfer_destroy_outgoing(transfer);
+		}
+	}
+}
+
+static void xwm_selection_source_send(struct wyo_xwm_selection *selection,
+		const char *mime_type, int32_t fd) {
+	if (selection == &selection->xwm->clipboard_selection) {
+		struct wlr_data_source *source =
+			selection->xwm->seat->selection_source;
+		if (source != NULL) {
+			wlr_data_source_send(source, mime_type, fd);
+			return;
+		}
+	} else if (selection == &selection->xwm->primary_selection) {
+		struct wlr_primary_selection_source *source =
+			selection->xwm->seat->primary_selection_source;
+		if (source != NULL) {
+			wlr_primary_selection_source_send(source, mime_type, fd);
+			return;
+		}
+	} else if (selection == &selection->xwm->dnd_selection) {
+		struct wlr_data_source *source =
+			selection->xwm->seat->drag_source;
+		if (source != NULL) {
+			wlr_data_source_send(source, mime_type, fd);
+			return;
+		}
+	}
+
+	fprintf(stderr, "not sending selection: no selection source available");
+}
+
+static void xwm_selection_transfer_start_outgoing(
+		struct wyo_xwm_selection_transfer *transfer) {
+	struct wyo_xwm *xwm = transfer->selection->xwm;
+	struct wl_event_loop *loop =
+		wl_display_get_event_loop(xwm->xwayland->wl_display);
+	fprintf(stderr, "Starting transfer %p", transfer);
+	transfer->event_source = wl_event_loop_add_fd(loop, transfer->wl_client_fd,
+		WL_EVENT_READABLE, xwm_data_source_read, transfer);
+}
+
+static struct wl_array *xwm_selection_source_get_mime_types(
+		struct wyo_xwm_selection *selection) {
+	if (selection == &selection->xwm->clipboard_selection) {
+		struct wlr_data_source *source =
+			selection->xwm->seat->selection_source;
+		if (source != NULL) {
+			return &source->mime_types;
+		}
+	} else if (selection == &selection->xwm->primary_selection) {
+		struct wlr_primary_selection_source *source =
+			selection->xwm->seat->primary_selection_source;
+		if (source != NULL) {
+			return &source->mime_types;
+		}
+	} else if (selection == &selection->xwm->dnd_selection) {
+		struct wlr_data_source *source =
+			selection->xwm->seat->drag_source;
+		if (source != NULL) {
+			return &source->mime_types;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * Read the Wayland selection and send it to an Xwayland client.
+ */
+static bool xwm_selection_send_data(struct wyo_xwm_selection *selection,
+		xcb_selection_request_event_t *req, const char *mime_type) {
+	// Check MIME type
+	struct wl_array *mime_types =
+		xwm_selection_source_get_mime_types(selection);
+	if (mime_types == NULL) {
+		fprintf(stderr, "not sending selection: no MIME type list available");
+		return false;
+	}
+
+	bool found = false;
+	char **mime_type_ptr;
+	wl_array_for_each(mime_type_ptr, mime_types) {
+		char *t = *mime_type_ptr;
+		if (strcmp(t, mime_type) == 0) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		fprintf(stderr, "not sending selection: "
+			"requested an unsupported MIME type %s", mime_type);
+		return false;
+	}
+
+	struct wyo_xwm_selection_transfer *transfer = calloc(1, sizeof(*transfer));
+	if (transfer == NULL) {
+		fprintf(stderr, "Allocation failed");
+		return false;
+	}
+
+	xwm_selection_transfer_init(transfer, selection);
+	transfer->request = *req;
+	wl_array_init(&transfer->source_data);
+
+	int p[2];
+	if (pipe(p) == -1) {
+		wlr_log_errno(WLR_ERROR, "pipe() failed");
+		wl_array_release(&transfer->source_data);
+		free(transfer);
+		return false;
+	}
+
+	fcntl(p[0], F_SETFD, FD_CLOEXEC);
+	fcntl(p[0], F_SETFL, O_NONBLOCK);
+	fcntl(p[1], F_SETFD, FD_CLOEXEC);
+	fcntl(p[1], F_SETFL, O_NONBLOCK);
+
+	transfer->wl_client_fd = p[0];
+
+	fprintf(stderr, "Sending Wayland selection %u to Xwayland window with "
+		"MIME type %s, target %u, transfer %p", req->target, mime_type,
+		req->target, transfer);
+	xwm_selection_source_send(selection, mime_type, p[1]);
+
+	// It seems that if we ever try to reply to a selection request after
+	// another has been sent by the same requestor, the requestor never reads
+	// from it. It appears to only ever read from the latest, so purge stale
+	// transfers to prevent clipboard hangs.
+	struct wyo_xwm_selection_transfer *outgoing, *tmp;
+	wl_list_for_each_safe(outgoing, tmp, &selection->outgoing, link) {
+		if (transfer->request.requestor == outgoing->request.requestor) {
+			fprintf(stderr, "Destroying stale transfer %p", outgoing);
+			xwm_selection_send_notify(selection->xwm, &outgoing->request, false);
+			xwm_selection_transfer_destroy_outgoing(outgoing);
+		} else {
+			fprintf(stderr, "Transfer %p still running", outgoing);
+		}
+	}
+
+	wl_list_insert(&selection->outgoing, &transfer->link);
+
+	xwm_selection_transfer_start_outgoing(transfer);
+
+	return true;
+}
+
+static void xwm_selection_send_targets(struct wyo_xwm_selection *selection,
+		xcb_selection_request_event_t *req) {
+	struct wyo_xwm *xwm = selection->xwm;
+
+	struct wl_array *mime_types =
+		xwm_selection_source_get_mime_types(selection);
+	if (mime_types == NULL) {
+		fprintf(stderr, "not sending selection targets: "
+			"no selection source available");
+		xwm_selection_send_notify(selection->xwm, req, false);
+		return;
+	}
+
+	size_t n = 2 + mime_types->size / sizeof(char *);
+	xcb_atom_t *targets = malloc(n * sizeof(targets[0]));
+	if (targets == NULL) {
+		fprintf(stderr, "Allocation failure");
+		return;
+	}
+	targets[0] = xwm->atoms[TIMESTAMP];
+	targets[1] = xwm->atoms[TARGETS];
+
+	size_t i = 0;
+	char **mime_type_ptr;
+	wl_array_for_each(mime_type_ptr, mime_types) {
+		char *mime_type = *mime_type_ptr;
+		targets[2+i] = xwm_mime_type_to_atom(xwm, mime_type);
+		++i;
+	}
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		req->requestor,
+		req->property,
+		XCB_ATOM_ATOM,
+		32, // format
+		n, targets);
+
+	free(targets);
+
+	xwm_selection_send_notify(selection->xwm, req, true);
+}
+
+static void xwm_selection_send_timestamp(struct wyo_xwm_selection *selection,
+		xcb_selection_request_event_t *req) {
+	xcb_change_property(selection->xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		req->requestor,
+		req->property,
+		XCB_ATOM_INTEGER,
+		32, // format
+		1, &selection->timestamp);
+
+	xwm_selection_send_notify(selection->xwm, req, true);
+}
+
+void xwm_handle_selection_request(struct wyo_xwm *xwm,
+		xcb_selection_request_event_t *req) {
+	fprintf(stderr, "XCB_SELECTION_REQUEST (time=%u owner=%u, requestor=%u "
+		"selection=%u, target=%u, property=%u)",
+		req->time, req->owner, req->requestor, req->selection, req->target,
+		req->property);
+
+	if (req->selection == xwm->atoms[CLIPBOARD_MANAGER]) {
+		// The wlroots clipboard should already have grabbed the first target,
+		// so just send selection notify now. This isn't synchronized with the
+		// clipboard finishing getting the data, so there's a race here.
+		xwm_selection_send_notify(xwm, req, true);
+		return;
+	}
+
+	struct wyo_xwm_selection *selection =
+		xwm_get_selection(xwm, req->selection);
+	if (selection == NULL) {
+		fprintf(stderr, "received selection request for unknown selection");
+		goto fail_notify_requestor;
+	}
+
+	if (req->requestor == selection->window) {
+		fprintf(stderr, "selection request should have been caught before");
+		goto fail_notify_requestor;
+	}
+
+	if (selection->window != req->owner) {
+		if (req->time != XCB_CURRENT_TIME && req->time < selection->timestamp) {
+			fprintf(stderr, "ignored old request from timestamp %d; expected > %d",
+					req->time, selection->timestamp);
+			goto fail_notify_requestor;
+		}
+
+		fprintf(stderr, "received selection request with invalid owner");
+		// Don't fail (`goto fail_notify_requestor`) the selection request if we're
+		// no longer the selection owner.
+		return;
+	}
+
+	bool dnd_allowed = selection == &xwm->dnd_selection
+		&& (xwm->drag_focus != NULL || xwm->drop_focus != NULL);
+
+	// No xwayland surface focused, deny access to clipboard
+	if (xwm->focus_surface == NULL && !dnd_allowed) {
+		if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+			char *selection_name = xwm_get_atom_name(xwm, selection->atom);
+			fprintf(stderr, "denying read access to selection %u (%s): "
+				"no xwayland surface focused", selection->atom, selection_name);
+			free(selection_name);
+		}
+		goto fail_notify_requestor;
+	}
+
+	if (req->target == xwm->atoms[TARGETS]) {
+		xwm_selection_send_targets(selection, req);
+	} else if (req->target == xwm->atoms[TIMESTAMP]) {
+		xwm_selection_send_timestamp(selection, req);
+	} else if (req->target == xwm->atoms[DELETE]) {
+		xwm_selection_send_notify(selection->xwm, req, true);
+	} else {
+		// Send data
+		char *mime_type = xwm_mime_type_from_atom(xwm, req->target);
+		if (mime_type == NULL) {
+			fprintf(stderr, "ignoring selection request: unknown atom %u",
+				req->target);
+			goto fail_notify_requestor;
+		}
+
+		bool send_success = xwm_selection_send_data(selection, req, mime_type);
+		free(mime_type);
+		if (!send_success) {
+			goto fail_notify_requestor;
+		}
+	}
+
+	return;
+
+fail_notify_requestor:
+	// Something went wrong, and there won't be any data being sent to the
+	// requestor, so let them know.
+	xwm_selection_send_notify(xwm, req, false);
+}
+
+void xwm_handle_selection_destroy_notify(struct wyo_xwm *xwm,
+		xcb_destroy_notify_event_t *event) {
+	struct wyo_xwm_selection *selections[] = {
+		&xwm->clipboard_selection,
+		&xwm->primary_selection,
+		&xwm->dnd_selection,
+	};
+
+	for (size_t i = 0; i < sizeof(selections)/sizeof(selections[0]); ++i) {
+		struct wyo_xwm_selection *selection = selections[i];
+
+		struct wyo_xwm_selection_transfer *outgoing, *tmp;
+		wl_list_for_each_safe(outgoing, tmp, &selection->outgoing, link) {
+			if (event->window == outgoing->request.requestor) {
+				xwm_selection_transfer_destroy_outgoing(outgoing);
+			}
+		}
+	}
+}
+
+static xcb_atom_t data_device_manager_dnd_action_to_atom(
+		struct wyo_xwm *xwm, enum wl_data_device_manager_dnd_action action) {
+	if (action & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) {
+		return xwm->atoms[DND_ACTION_COPY];
+	} else if (action & WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE) {
+		return xwm->atoms[DND_ACTION_MOVE];
+	} else if (action & WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK) {
+		return xwm->atoms[DND_ACTION_ASK];
+	}
+	return XCB_ATOM_NONE;
+}
+
+static enum wl_data_device_manager_dnd_action
+		data_device_manager_dnd_action_from_atom(struct wyo_xwm *xwm,
+		xcb_atom_t atom) {
+	if (atom == xwm->atoms[DND_ACTION_COPY] ||
+			atom == xwm->atoms[DND_ACTION_PRIVATE]) {
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	} else if (atom == xwm->atoms[DND_ACTION_MOVE]) {
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+	} else if (atom == xwm->atoms[DND_ACTION_ASK]) {
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+	}
+	return WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+}
+
+static void xwm_dnd_send_event(struct wyo_xwm *xwm, xcb_atom_t type,
+		xcb_client_message_data_t *data) {
+	struct wyo_xwayland_surface *dest = xwm->drag_focus;
+	assert(dest != NULL);
+
+	xcb_client_message_event_t event = {
+		.response_type = XCB_CLIENT_MESSAGE,
+		.format = 32,
+		.sequence = 0,
+		.window = dest->window_id,
+		.type = type,
+		.data = *data,
+	};
+
+	xwm_send_event_with_size(xwm->xcb_conn,
+		0, // propagate
+		dest->window_id,
+		XCB_EVENT_MASK_NO_EVENT,
+		&event,
+		sizeof(event));
+	xwm_schedule_flush(xwm);
+}
+
+static void xwm_dnd_send_enter(struct wyo_xwm *xwm) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+	struct wl_array *mime_types = &drag->source->mime_types;
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+	data.data32[1] = XDND_VERSION << 24;
+
+	// If we have 3 MIME types or less, we can send them directly in the
+	// DND_ENTER message
+	size_t n = mime_types->size / sizeof(char *);
+	if (n <= 3) {
+		size_t i = 0;
+		char **mime_type_ptr;
+		wl_array_for_each(mime_type_ptr, mime_types) {
+			char *mime_type = *mime_type_ptr;
+			data.data32[2+i] = xwm_mime_type_to_atom(xwm, mime_type);
+			++i;
+		}
+	} else {
+		// Let the client know that targets are not contained in the message
+		// data and must be retrieved with the DND_TYPE_LIST property
+		data.data32[1] |= 1;
+
+		xcb_atom_t *targets = malloc(n * sizeof(targets[0]));
+		if (targets == NULL) {
+			fprintf(stderr, "Allocation failed");
+			return;
+		}
+
+		size_t i = 0;
+		char **mime_type_ptr;
+		wl_array_for_each(mime_type_ptr, mime_types) {
+			char *mime_type = *mime_type_ptr;
+			targets[i] = xwm_mime_type_to_atom(xwm, mime_type);
+			++i;
+		}
+
+		xcb_change_property(xwm->xcb_conn,
+			XCB_PROP_MODE_REPLACE,
+			xwm->dnd_selection.window,
+			xwm->atoms[DND_TYPE_LIST],
+			XCB_ATOM_ATOM,
+			32, // format
+			n, targets);
+
+		free(targets);
+	}
+
+	xwm_dnd_send_event(xwm, xwm->atoms[DND_ENTER], &data);
+}
+
+static void xwm_dnd_send_position(struct wyo_xwm *xwm, uint32_t time, int16_t x,
+		int16_t y) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+	data.data32[2] = (x << 16) | y;
+	data.data32[3] = time;
+	data.data32[4] =
+		data_device_manager_dnd_action_to_atom(xwm, drag->source->actions);
+
+	xwm_dnd_send_event(xwm, xwm->atoms[DND_POSITION], &data);
+}
+
+static void xwm_dnd_send_drop(struct wyo_xwm *xwm, uint32_t time) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+	struct wyo_xwayland_surface *dest = xwm->drag_focus;
+	assert(dest != NULL);
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+	data.data32[2] = time;
+
+	xwm_dnd_send_event(xwm, xwm->atoms[DND_DROP], &data);
+}
+
+static void xwm_dnd_send_leave(struct wyo_xwm *xwm) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+	struct wyo_xwayland_surface *dest = xwm->drag_focus;
+	assert(dest != NULL);
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+
+	xwm_dnd_send_event(xwm, xwm->atoms[DND_LEAVE], &data);
+}
+
+/*static void xwm_dnd_send_finished(struct wyo_xwm *xwm) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+	struct wyo_xwayland_surface *dest = xwm->drag_focus;
+	assert(dest != NULL);
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+	data.data32[1] = drag->source->accepted;
+
+	if (drag->source->accepted) {
+		data.data32[2] = data_device_manager_dnd_action_to_atom(xwm,
+			drag->source->current_dnd_action);
+	}
+
+	xwm_dnd_send_event(xwm, xwm->atoms[DND_FINISHED], &data);
+}*/
+
+int xwm_handle_selection_client_message(struct wyo_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	if (ev->type == xwm->atoms[DND_STATUS]) {
+		if (xwm->drag == NULL) {
+			fprintf(stderr, "ignoring XdndStatus client message because "
+				"there's no drag");
+			return 1;
+		}
+
+		xcb_client_message_data_t *data = &ev->data;
+		xcb_window_t target_window = data->data32[0];
+		bool accepted = data->data32[1] & 1;
+		xcb_atom_t action_atom = data->data32[4];
+
+		if (xwm->drag_focus == NULL ||
+				target_window != xwm->drag_focus->window_id) {
+			fprintf(stderr, "ignoring XdndStatus client message because "
+				"it doesn't match the current drag focus window ID");
+			return 1;
+		}
+
+		enum wl_data_device_manager_dnd_action action =
+			data_device_manager_dnd_action_from_atom(xwm, action_atom);
+
+		struct wlr_drag *drag = xwm->drag;
+		assert(drag != NULL);
+
+		drag->source->accepted = accepted;
+		wlr_data_source_dnd_action(drag->source, action);
+
+		fprintf(stderr, "DND_STATUS window=%" PRIu32 " accepted=%d action=%d",
+			target_window, accepted, action);
+		return 1;
+	} else if (ev->type == xwm->atoms[DND_FINISHED]) {
+		// This should only happen after the drag has ended, but before the drag
+		// source is destroyed
+		if (xwm->seat == NULL || xwm->seat->drag_source == NULL ||
+				xwm->drag != NULL) {
+			fprintf(stderr, "ignoring XdndFinished client message because "
+				"there's no finished drag");
+			return 1;
+		}
+
+		struct wlr_data_source *source = xwm->seat->drag_source;
+
+		xcb_client_message_data_t *data = &ev->data;
+		xcb_window_t target_window = data->data32[0];
+		bool performed = data->data32[1] & 1;
+		xcb_atom_t action_atom = data->data32[2];
+
+		if (xwm->drop_focus == NULL ||
+				target_window != xwm->drop_focus->window_id) {
+			fprintf(stderr, "ignoring XdndFinished client message because "
+				"it doesn't match the finished drop focus window ID");
+			return 1;
+		}
+
+		enum wl_data_device_manager_dnd_action action =
+			data_device_manager_dnd_action_from_atom(xwm, action_atom);
+
+		wlr_data_source_dnd_finish(source);
+		fprintf(stderr, "DND_FINISH window=%" PRIu32 " performed=%d action=%d",
+			target_window, performed, action);
+		return 1;
+	} else {
+		return 0;
+	}
+}
+
+static void xwm_set_drag_focus(struct wyo_xwm *xwm, struct wyo_xwayland_surface *focus);
+
+static void drag_focus_handle_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwm *xwm = wl_container_of(listener, xwm, drag_focus_destroy);
+	xwm_set_drag_focus(xwm, NULL);
+}
+
+static void drop_focus_handle_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwm *xwm = wl_container_of(listener, xwm, drop_focus_destroy);
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+	wl_list_init(&xwm->drop_focus_destroy.link);
+	xwm->drop_focus = NULL;
+}
+
+static void xwm_set_drag_focus(struct wyo_xwm *xwm, struct wyo_xwayland_surface *focus) {
+	if (focus == xwm->drag_focus) {
+		return;
+	}
+
+	if (xwm->drag_focus != NULL) {
+		wlr_data_source_dnd_action(xwm->drag->source,
+			WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+		xwm_dnd_send_leave(xwm);
+	}
+
+	wl_list_remove(&xwm->drag_focus_destroy.link);
+	wl_list_init(&xwm->drag_focus_destroy.link);
+
+	xwm->drag_focus = focus;
+
+	if (xwm->drag_focus != NULL) {
+		xwm->drag_focus_destroy.notify = drag_focus_handle_destroy;
+		wl_signal_add(&xwm->drag_focus->events.destroy, &xwm->drag_focus_destroy);
+
+		xwm_dnd_send_enter(xwm);
+	}
+}
+
+static void seat_handle_drag_focus(struct wl_listener *listener, void *data) {
+	struct wlr_drag *drag = data;
+	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_drag_focus);
+
+	struct wyo_xwayland_surface *focus = NULL;
+	if (drag->focus != NULL) {
+		focus = wyo_xwayland_surface_try_from_wlr_surface(drag->focus);
+	}
+
+	xwm_set_drag_focus(xwm, focus);
+}
+
+static void seat_handle_drag_motion(struct wl_listener *listener, void *data) {
+	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_drag_motion);
+	struct wlr_drag_motion_event *event = data;
+	struct wyo_xwayland_surface *surface = xwm->drag_focus;
+
+	if (surface == NULL) {
+		return; // No xwayland surface focused
+	}
+
+	xwm_dnd_send_position(xwm, event->time, surface->x + (int16_t)event->sx,
+		surface->y + (int16_t)event->sy);
+}
+
+static void seat_handle_drag_drop(struct wl_listener *listener, void *data) {
+	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_drag_drop);
+	struct wlr_drag_drop_event *event = data;
+
+	if (xwm->drag_focus == NULL) {
+		return; // No xwayland surface focused
+	}
+
+	fprintf(stderr, "Wayland drag dropped over an Xwayland window");
+
+	xwm->drop_focus = xwm->drag_focus;
+	xwm->drop_focus_destroy.notify = drop_focus_handle_destroy;
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+	wl_signal_add(&xwm->drop_focus->events.destroy, &xwm->drop_focus_destroy);
+
+	xwm_dnd_send_drop(xwm, event->time);
+}
+
+static void seat_handle_drag_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_drag_destroy);
+
+	// Don't reset drag focus yet because the target will read the drag source
+	// right after
+	if (xwm->drag_focus != NULL && !xwm->drag->source->accepted) {
+		fprintf(stderr, "Wayland drag cancelled over an Xwayland window");
+		xwm_dnd_send_leave(xwm);
+	}
+
+	wl_list_remove(&xwm->seat_drag_focus.link);
+	wl_list_remove(&xwm->seat_drag_motion.link);
+	wl_list_remove(&xwm->seat_drag_drop.link);
+	wl_list_remove(&xwm->seat_drag_destroy.link);
+	xwm->drag = NULL;
+}
+
+static void seat_handle_drag_source_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wyo_xwm *xwm =
+		wl_container_of(listener, xwm, seat_drag_source_destroy);
+
+	wl_list_remove(&xwm->seat_drag_source_destroy.link);
+	wl_list_init(&xwm->seat_drag_source_destroy.link);
+	wl_list_remove(&xwm->drag_focus_destroy.link);
+	wl_list_init(&xwm->drag_focus_destroy.link);
+	xwm->drag_focus = NULL;
+
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+	wl_list_init(&xwm->drop_focus_destroy.link);
+	xwm->drop_focus = NULL;
+}
+
+void xwm_seat_handle_start_drag(struct wyo_xwm *xwm, struct wlr_drag *drag) {
+	wl_list_remove(&xwm->drag_focus_destroy.link);
+	wl_list_init(&xwm->drag_focus_destroy.link);
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+	wl_list_init(&xwm->drop_focus_destroy.link);
+
+	xwm->drag = drag;
+	xwm->drag_focus = NULL;
+	xwm->drop_focus = NULL;
+
+	if (drag != NULL) {
+		wl_signal_add(&drag->events.focus, &xwm->seat_drag_focus);
+		xwm->seat_drag_focus.notify = seat_handle_drag_focus;
+		wl_signal_add(&drag->events.motion, &xwm->seat_drag_motion);
+		xwm->seat_drag_motion.notify = seat_handle_drag_motion;
+		wl_signal_add(&drag->events.drop, &xwm->seat_drag_drop);
+		xwm->seat_drag_drop.notify = seat_handle_drag_drop;
+		wl_signal_add(&drag->events.destroy, &xwm->seat_drag_destroy);
+		xwm->seat_drag_destroy.notify = seat_handle_drag_destroy;
+
+		wl_signal_add(&drag->source->events.destroy,
+			&xwm->seat_drag_source_destroy);
+		xwm->seat_drag_source_destroy.notify = seat_handle_drag_source_destroy;
+	}
+}
+
+void xwm_seat_unlink_drag_handlers(struct wyo_xwm *xwm) {
+	wl_list_remove(&xwm->seat_drag_source_destroy.link);
+	wl_list_remove(&xwm->drag_focus_destroy.link);
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+
+	if (!xwm->drag) {
+		return;
+	}
+	wl_list_remove(&xwm->seat_drag_focus.link);
+	wl_list_remove(&xwm->seat_drag_motion.link);
+	wl_list_remove(&xwm->seat_drag_drop.link);
+	wl_list_remove(&xwm->seat_drag_destroy.link);
+}
+
+#pragma GCC diagnostic pop
