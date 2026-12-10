@@ -181,3 +181,20 @@ input.c compiles; the remaining errors are:
   - view.c references Server.foreign_toplevel_manager (field rename mismatch)
   - server.c/ext_workspace.c needed view.h includes (fixed)
   - view.h needed input.h for the grab structs (fixed)
+
+## Update 15 - whole-tree build after view.c fixes
+
+input.c and view.c compile standalone. Remaining whole-tree errors are
+the same surface bridge, in render.c and server.c:
+
+  render.c: comparisons of wyo_surface vs wlr_surface (204, 521)
+  render.c: wlr_xwayland_surface_try_from_wlr_surface (2034)
+  render.c: wlr_linux_dmabuf_v1_set_surface_feedback (3405)
+  render.c: wlr_linux_drm_syncobj_v1_get_surface_state (4082)
+  render.c: wlr_alpha_modifier_v1_get_surface_state (4167)
+  server.c: wlr_xwayland_set_seat (405) - seat pointer
+  server.c: surface comparison (459)
+  server.c: wyo_seat_keyboard_notify_enter (865)
+  server.c: wlr_xwayland_create compositor pointer (1321)
+
+Each is a cast at the owning boundary, same treatment as view.c.
