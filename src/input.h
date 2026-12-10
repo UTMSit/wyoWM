@@ -1,12 +1,51 @@
 #ifndef INPUT_H
 #define INPUT_H
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <wayland-server.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 
 struct Server;
 struct View;
+struct wlr_buffer;
+
+/* Cursor theme types, ported in-tree from wlroots. */
+typedef struct WyoXCursorImage {
+    uint32_t width;
+    uint32_t height;
+    uint32_t hotspot_x;
+    uint32_t hotspot_y;
+    uint32_t delay;
+    uint8_t *buffer;
+} WyoXCursorImage;
+
+typedef struct WyoXCursor {
+    unsigned int image_count;
+    WyoXCursorImage **images;
+    char *name;
+    uint32_t total_delay;
+} WyoXCursor;
+
+typedef struct WyoXCursorTheme {
+    unsigned int cursor_count;
+    WyoXCursor **cursors;
+    char *name;
+    int size;
+} WyoXCursorTheme;
+
+typedef struct WyoXCursorManagerTheme {
+    float scale;
+    WyoXCursorTheme *theme;
+    struct wl_list link;
+} WyoXCursorManagerTheme;
+
+typedef struct WyoXCursorManager {
+    char *name;
+    uint32_t size;
+    struct wl_list scaled_themes;
+} WyoXCursorManager;
 
 typedef struct Keyboard {
     struct Server *server;
@@ -27,6 +66,12 @@ void input_reload_keymaps(struct Server *server);
 void input_reload_cursor(struct Server *server);
 void input_mark_cursor_output(struct Server *server);
 void input_refocus_pointer(struct Server *server);
+WyoXCursorManager *wyo_xcursor_manager_create(const char *name, uint32_t size);
+void wyo_xcursor_manager_destroy(WyoXCursorManager *manager);
+bool wyo_xcursor_manager_load(WyoXCursorManager *manager, float scale);
+WyoXCursor *wyo_xcursor_manager_get_xcursor(WyoXCursorManager *manager, const char *name, float scale);
+struct wlr_buffer *input_cursor_image_to_buffer(struct Server *server, WyoXCursorImage *image);
+void input_set_cursor(struct Server *server, const char *name);
 #ifdef WYO_WS_DEBUG
 void input_debug_click(struct Server *server, double x, double y, int button);
 #endif

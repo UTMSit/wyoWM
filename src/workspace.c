@@ -8,7 +8,6 @@
 #include "input.h"
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_cursor.h>
-#include <wlr/types/wlr_xcursor_manager.h>
 
 typedef struct WorkspaceView {
     View *view;
@@ -359,7 +358,7 @@ void server_switch_workspace(Server *server, Output *output, int id) {
 		server->client_cursor_hidden = false;
 		server->client_cursor_hidden_time = 0;
 		if (server->xcursor_manager) {
-			wlr_cursor_set_xcursor(server->cursor, server->xcursor_manager, "left_ptr");
+			input_set_cursor(server, "left_ptr");
 		}
 	}
 

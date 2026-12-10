@@ -19,7 +19,6 @@
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_cursor.h>
-#include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_relative_pointer_v1.h>
 
@@ -50,6 +49,7 @@
 
 struct Server;
 struct View;
+struct WyoXCursorManager;
 struct wlr_surface;
 struct wlr_layer_shell_v1;
 struct wlr_buffer;
@@ -111,7 +111,7 @@ typedef struct Server {
     struct wlr_xdg_shell *xdg_shell;
     struct wlr_seat *seat;
     struct wlr_cursor *cursor;
-    struct wlr_xcursor_manager *xcursor_manager;
+    struct WyoXCursorManager *xcursor_manager;
     struct wlr_keyboard *active_keyboard;
     struct xkb_context *xkb_context;
     struct xkb_keymap *xkb_keymap;

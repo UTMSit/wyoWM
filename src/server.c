@@ -405,31 +405,6 @@ static void handle_new_xdg_decoration(struct wl_listener *listener, void *data) 
 }
 
 #if defined(WYO_HAS_XWAYLAND)
-static struct wlr_buffer *xcursor_image_to_buffer(Server *server, struct wlr_xcursor_image *image) {
-    if (!server || !server->renderer || !server->allocator || !image) return NULL;
-    const struct wlr_drm_format_set *formats = wlr_renderer_get_texture_formats(server->renderer, WLR_BUFFER_CAP_DATA_PTR);
-    if (!formats) return NULL;
-    const struct wlr_drm_format *fmt = wlr_drm_format_set_get(formats, DRM_FORMAT_ARGB8888);
-    if (!fmt) fmt = wlr_drm_format_set_get(formats, DRM_FORMAT_XRGB8888);
-    if (!fmt) return NULL;
-    struct wlr_buffer *buf = wlr_allocator_create_buffer(server->allocator, image->width, image->height, fmt);
-    if (!buf) return NULL;
-    void *data = NULL;
-    uint32_t out_fmt = 0;
-    size_t stride = 0;
-    if (!wlr_buffer_begin_data_ptr_access(buf, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &out_fmt, &stride)) {
-        wlr_buffer_drop(buf);
-        return NULL;
-    }
-    uint8_t *dst = (uint8_t *)data;
-    const uint8_t *src = image->buffer;
-    size_t row = (size_t)image->width * 4;
-    for (uint32_t y = 0; y < image->height; y++) {
-        memcpy(dst + (size_t)y * stride, src + (size_t)y * row, row);
-    }
-    wlr_buffer_end_data_ptr_access(buf);
-    return buf;
-}
 
 static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, xwayland_ready);
@@ -442,10 +417,10 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
 
 void server_xwayland_update_cursor(Server *server) {
     if (!server || !server->xwayland || !server->xcursor_manager) return;
-    struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(server->xcursor_manager, "left_ptr", 1);
+    WyoXCursor *xcursor = wyo_xcursor_manager_get_xcursor(server->xcursor_manager, "left_ptr", 1);
     if (!xcursor || xcursor->image_count == 0) return;
-    struct wlr_xcursor_image *image = xcursor->images[0];
-    struct wlr_buffer *buf = xcursor_image_to_buffer(server, image);
+    WyoXCursorImage *image = xcursor->images[0];
+    struct wlr_buffer *buf = input_cursor_image_to_buffer(server, image);
     if (!buf) return;
     wlr_xwayland_set_cursor(server->xwayland, buf, image->hotspot_x, image->hotspot_y);
     wlr_buffer_drop(buf);
@@ -497,7 +472,7 @@ static void handle_request_set_cursor_shape(struct wl_listener *listener, void *
         const char *name = wlr_cursor_shape_v1_name(event->shape);
         const char *fallback_name = cursor_shape_fallback(name);
         if (fallback_name && fallback_name[0]) {
-            wlr_cursor_set_xcursor(server->cursor, server->xcursor_manager, fallback_name);
+            input_set_cursor(server, fallback_name);
         }
     }
 }
@@ -1070,7 +1045,7 @@ static void handle_constraint_destroy(struct wl_listener *listener, void *data) 
         server->client_cursor_hidden = false;
         server->client_cursor_hidden_time = 0;
         if (server->cursor && server->xcursor_manager) {
-            wlr_cursor_set_xcursor(server->cursor, server->xcursor_manager, "left_ptr");
+            input_set_cursor(server, "left_ptr");
         }
     }
     listener_remove(&server->constraint_destroy);
@@ -1101,7 +1076,7 @@ static void handle_new_constraint(struct wl_listener *listener, void *data) {
         server->client_cursor_hidden = false;
         server->client_cursor_hidden_time = 0;
         if (server->xcursor_manager) {
-            wlr_cursor_set_xcursor(server->cursor, server->xcursor_manager, "left_ptr");
+            input_set_cursor(server, "left_ptr");
         }
     }
 }
