@@ -12,6 +12,7 @@
 #include "pointer-constraints-unstable-v1-protocol.h"
 #include "primary-selection-unstable-v1-protocol.h"
 #include "text-input-unstable-v3-protocol.h"
+#include "input-method-unstable-v2-protocol.h"
 #include "pointer-gestures-unstable-v1-protocol.h"
 #include "idle-inhibit-unstable-v1-protocol.h"
 
