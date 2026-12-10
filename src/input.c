@@ -7,7 +7,6 @@
 #include "relative-pointer-unstable-v1-protocol.h"
 #include "layer.h"
 #include "listener.h"
-#include <wlr/types/wlr_layer_shell_v1.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

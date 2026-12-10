@@ -51,7 +51,7 @@ struct View;
 struct WyoXCursorManager;
 struct WyoRelativePointerManager;
 struct wlr_surface;
-struct wlr_layer_shell_v1;
+struct WyoLayerShell;
 struct wlr_buffer;
 struct wlr_drag;
 
@@ -146,7 +146,7 @@ typedef struct Server {
     struct wl_listener cursor_button;
     struct wl_listener cursor_axis;
     IPCServer ipc;
-    struct wlr_layer_shell_v1 *layer_shell;
+    struct WyoLayerShell *layer_shell;
     void *xdg_output_manager;
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     struct wlr_foreign_toplevel_manager_v1 *foreign_toplevel_manager;

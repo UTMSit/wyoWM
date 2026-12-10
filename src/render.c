@@ -20,7 +20,7 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_xdg_shell.h>
-#include <wlr/types/wlr_layer_shell_v1.h>
+#include "layer.h"
 #include <wlr/util/box.h>
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
@@ -247,7 +247,7 @@ static const ConfigBlurRule *surface_blur_rule(Server *server, struct wlr_surfac
 		}
 	}
 
-	struct wlr_layer_surface_v1 *ls = wlr_layer_surface_v1_try_from_wlr_surface(surface);
+	struct WyoLayerSurface *ls = wyo_layer_surface_try_from_surface(surface);
 	if (ls) {
 		for (int i = 0; i < server->config.blur_rule_count; i++) {
 			const ConfigBlurRule *rule = &server->config.blur_rules[i];
@@ -347,7 +347,7 @@ static bool blur_surface_on_output(Server *server, struct wlr_surface *surface, 
 		return view->output == output;
 	}
 
-	struct wlr_layer_surface_v1 *ls = wlr_layer_surface_v1_try_from_wlr_surface(root);
+	struct WyoLayerSurface *ls = wyo_layer_surface_try_from_surface(root);
 	if (ls) {
 		if (ls->output == output->wlr_output) {
 			return true;
@@ -4771,7 +4771,7 @@ static void scene_layer_surface_handle_layer_surface_destroy(
 }
 
 static void layer_surface_exclusive_zone(
-		struct wlr_layer_surface_v1_state *state,
+		struct WyoLayerSurfaceState *state,
 		enum wlr_edges edge,
 		struct wlr_box *usable_area) {
 	switch (edge) {
@@ -4804,9 +4804,9 @@ static void layer_surface_exclusive_zone(
 void wyo_scene_layer_surface_v1_configure(
 		struct wyo_scene_layer_surface_v1 *scene_layer_surface,
 		const struct wlr_box *full_area, struct wlr_box *usable_area) {
-	struct wlr_layer_surface_v1 *layer_surface =
+	struct WyoLayerSurface *layer_surface =
 		scene_layer_surface->layer_surface;
-	struct wlr_layer_surface_v1_state *state = &layer_surface->current;
+	struct WyoLayerSurfaceState *state = &layer_surface->current;
 
 	// If the exclusive zone is set to -1, the layer surface will use the
 	// full area of the output, otherwise it is constrained to the
@@ -4856,17 +4856,17 @@ void wyo_scene_layer_surface_v1_configure(
 	}
 
 	wyo_scene_node_set_position(&scene_layer_surface->tree->node, box.x, box.y);
-	wlr_layer_surface_v1_configure(layer_surface, box.width, box.height);
+	wyo_layer_surface_configure(layer_surface, box.width, box.height);
 
 	if (layer_surface->surface->mapped && state->exclusive_zone > 0) {
-		enum wlr_edges edge = wlr_layer_surface_v1_get_exclusive_edge(layer_surface);
+		enum wlr_edges edge = wyo_layer_surface_get_exclusive_edge(layer_surface);
 		layer_surface_exclusive_zone(state, edge, usable_area);
 	}
 }
 
 struct wyo_scene_layer_surface_v1 *wyo_scene_layer_surface_v1_create(
 		struct wyo_scene_tree *parent,
-		struct wlr_layer_surface_v1 *layer_surface) {
+		struct WyoLayerSurface *layer_surface) {
 	struct wyo_scene_layer_surface_v1 *scene_layer_surface =
 		calloc(1, sizeof(*scene_layer_surface));
 	if (scene_layer_surface == NULL) {
