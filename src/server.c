@@ -23,9 +23,7 @@
 #else
 #include <sys/signalfd.h>
 #endif
-#include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
-#include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
@@ -1169,7 +1167,7 @@ bool server_init(Server *server) {
     }
 
     wlr_text_input_manager_v3_create(server->display);
-    wlr_pointer_gestures_v1_create(server->display);
+    wyo_pointer_gestures_v1_create(server->display);
     wlr_screencopy_manager_v1_create(server->display);
 
     server->cursor_shape_manager = wlr_cursor_shape_manager_v1_create(server->display, 1);
@@ -1209,7 +1207,7 @@ bool server_init(Server *server) {
     server->scene_layout = wyo_scene_attach_output_layout(server->scene, server->output_layout);
     if (!server->scene_layout) return false;
 
-    (void)wlr_presentation_create(server->display, server->backend, 1);
+    (void)wyo_presentation_create(server->display, server->backend, 1);
 
     typedef void *(*wyo_xdg_output_fn)(struct wl_display *display, struct wlr_output_layout *layout);
     wyo_xdg_output_fn create_xdg_output = (wyo_xdg_output_fn)dlsym(RTLD_DEFAULT, "wlr_xdg_output_manager_create");

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <time.h>
+#include "presentation-time-protocol.h"
 
 struct Output;
 struct Server;
@@ -30,7 +31,6 @@ void render_cleanup(struct Server *server);
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_output.h>
-#include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_color_management_v1.h>
 #include <wlr/types/wlr_color_representation_v1.h>
 #include <wlr/types/wlr_alpha_modifier_v1.h>
@@ -313,5 +313,97 @@ struct wyo_scene_tree *wyo_scene_xdg_surface_create(struct wyo_scene_tree *paren
 struct wyo_scene_layer_surface_v1 *wyo_scene_layer_surface_v1_create(struct wyo_scene_tree *parent, struct WyoLayerSurface *layer_surface);
 void wyo_scene_layer_surface_v1_configure(struct wyo_scene_layer_surface_v1 *scene_layer_surface, const struct wlr_box *full_area, struct wlr_box *usable_area);
 
+
+
+struct wlr_surface;
+
+struct wlr_output;
+struct wlr_output_event_present;
+
+struct wyo_presentation {
+	struct wl_global *global;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+
+		struct wl_listener display_destroy;
+	};
+
+struct wyo_presentation_feedback {
+	struct wl_list resources; // wl_resource_get_link()
+
+	// Only when the wyo_presentation_surface_textured_on_output() or
+	// wyo_presentation_surface_scanned_out_on_output() helper has been called.
+	struct wlr_output *output;
+	bool output_committed;
+	uint32_t output_commit_seq;
+	bool zero_copy;
+
+
+		struct wl_listener output_commit;
+		struct wl_listener output_present;
+		struct wl_listener output_destroy;
+	};
+
+struct wyo_presentation_event {
+	struct wlr_output *output;
+	uint64_t tv_sec;
+	uint32_t tv_nsec;
+	uint32_t refresh;
+	uint64_t seq;
+	uint32_t flags; // enum wp_presentation_feedback_kind
+};
+
+struct wlr_backend;
+
+struct wyo_presentation *wyo_presentation_create(struct wl_display *display,
+	struct wlr_backend *backend, uint32_t version);
+/**
+ * Mark the current surface's buffer as sampled.
+ *
+ * The compositor must call this function when it uses the surface's current
+ * contents (e.g. when rendering the surface's current texture, when
+ * referencing its current buffer, or when directly scanning out its current
+ * buffer). A wyo_presentation_feedback is returned. The compositor should call
+ * wyo_presentation_feedback_send_presented() if this content has been displayed,
+ * then wyo_presentation_feedback_destroy().
+ *
+ * NULL is returned if the client hasn't requested presentation feedback for
+ * this surface.
+ */
+struct wyo_presentation_feedback *wyo_presentation_surface_sampled(
+	struct wlr_surface *surface);
+void wyo_presentation_feedback_send_presented(
+	struct wyo_presentation_feedback *feedback,
+	const struct wyo_presentation_event *event);
+void wyo_presentation_feedback_destroy(
+	struct wyo_presentation_feedback *feedback);
+
+/**
+ * Fill a wyo_presentation_event from a struct wlr_output_event_present.
+ */
+void wyo_presentation_event_from_output(struct wyo_presentation_event *event,
+		const struct wlr_output_event_present *output_event);
+
+/**
+ * Mark the current surface's buffer as textured on the given output.
+ *
+ * Instead of calling wyo_presentation_surface_sampled() and managing the
+ * struct wyo_presentation_feedback itself, the compositor can call this function
+ * before a wlr_output_commit_state() call to indicate that the surface's current
+ * contents have been copied to a buffer which will be displayed on the output.
+ */
+void wyo_presentation_surface_textured_on_output(struct wlr_surface *surface,
+	struct wlr_output *output);
+/**
+ * Mark the current surface's buffer as scanned out on the given output.
+ *
+ * Same as wyo_presentation_surface_textured_on_output(), but indicates direct
+ * scan-out.
+ */
+void wyo_presentation_surface_scanned_out_on_output(struct wlr_surface *surface,
+	struct wlr_output *output);
 
 #endif

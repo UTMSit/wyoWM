@@ -9,6 +9,7 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_compositor.h>
 #include "pointer-constraints-unstable-v1-protocol.h"
+#include "pointer-gestures-unstable-v1-protocol.h"
 
 struct Server;
 struct View;
@@ -194,5 +195,74 @@ void wyo_pointer_constraint_v1_send_activated(
  */
 void wyo_pointer_constraint_v1_send_deactivated(
 	struct wyo_pointer_constraint_v1 *constraint);
+
+
+struct wlr_surface;
+
+struct wyo_pointer_gestures_v1 {
+	struct wl_global *global;
+	struct wl_list swipes; // wl_resource_get_link()
+	struct wl_list pinches; // wl_resource_get_link()
+	struct wl_list holds; // wl_resource_get_link()
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+
+		struct wl_listener display_destroy;
+	};
+
+struct wyo_pointer_gestures_v1 *wyo_pointer_gestures_v1_create(
+	struct wl_display *display);
+
+void wyo_pointer_gestures_v1_send_swipe_begin(
+	struct wyo_pointer_gestures_v1 *gestures,
+	struct wlr_seat *seat,
+	uint32_t time_msec,
+	uint32_t fingers);
+void wyo_pointer_gestures_v1_send_swipe_update(
+	struct wyo_pointer_gestures_v1 *gestures,
+	struct wlr_seat *seat,
+	uint32_t time_msec,
+	double dx,
+	double dy);
+void wyo_pointer_gestures_v1_send_swipe_end(
+	struct wyo_pointer_gestures_v1 *gestures,
+	struct wlr_seat *seat,
+	uint32_t time_msec,
+	bool cancelled);
+
+void wyo_pointer_gestures_v1_send_pinch_begin(
+	struct wyo_pointer_gestures_v1 *gestures,
+	struct wlr_seat *seat,
+	uint32_t time_msec,
+	uint32_t fingers);
+void wyo_pointer_gestures_v1_send_pinch_update(
+	struct wyo_pointer_gestures_v1 *gestures,
+	struct wlr_seat *seat,
+	uint32_t time_msec,
+	double dx,
+	double dy,
+	double scale,
+	double rotation);
+void wyo_pointer_gestures_v1_send_pinch_end(
+	struct wyo_pointer_gestures_v1 *gestures,
+	struct wlr_seat *seat,
+	uint32_t time_msec,
+	bool cancelled);
+
+void wyo_pointer_gestures_v1_send_hold_begin(
+	struct wyo_pointer_gestures_v1 *gestures,
+	struct wlr_seat *seat,
+	uint32_t time_msec,
+	uint32_t fingers);
+void wyo_pointer_gestures_v1_send_hold_end(
+	struct wyo_pointer_gestures_v1 *gestures,
+	struct wlr_seat *seat,
+	uint32_t time_msec,
+	bool cancelled);
 
 #endif
