@@ -210,3 +210,14 @@ Each is a cast at the owning boundary, same treatment as view.c.
   in one process (our executable's compositor vs. a wlroots-internal
   user), or a protocol handler passing a non-surface resource.
 - Next: debug this assertion, then run the full headless harness.
+
+## Update 17 - assertion narrowing
+
+Only one wl_surface creator exists in the WM: server.c:2836
+(wl_resource_set_implementation(..., &surface_implementation, ...)).
+So the failing wl_resource_instance_of means a caller passed a
+resource that is NOT a wl_surface (or a surface from a stale resource).
+Next: print wl_resource_get_interface(resource)->name at the assert
+(or run with WAYLAND_DEBUG=1) to identify the protocol handler that
+passes the wrong resource; likely a get_* request wiring the wrong
+argument (e.g. a manager resource instead of the surface).
