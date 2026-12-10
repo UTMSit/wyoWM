@@ -68,3 +68,9 @@ wlr_seat.h/wlr_compositor.h.
 - Remaining before the flip can build: port primary-selection-v1 and
   text-input-v3, rename all remaining non-prefixed types, fix the
   input.h/server.h include layering.
+
+## Update 5
+
+- primary-selection-v1 (and the generic primary selection source)
+  merged into input.c/input.h under wyo_ names, now that the seat is
+  in-tree.

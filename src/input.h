@@ -1312,4 +1312,95 @@ void wyo_data_source_dnd_finish(struct wyo_data_source *source);
 void wyo_data_source_dnd_action(struct wyo_data_source *source,
 	enum wl_data_device_manager_dnd_action action);
 
+
+struct wyo_primary_selection_v1_device_manager {
+	struct wl_global *global;
+	struct wl_list devices; // wyo_primary_selection_v1_device.link
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+
+		struct wl_listener display_destroy;
+	};
+
+/**
+ * A device is a per-seat object used to set and get the current selection.
+ */
+struct wyo_primary_selection_v1_device {
+	struct wyo_primary_selection_v1_device_manager *manager;
+	struct wyo_seat *seat;
+	struct wl_list link; // wyo_primary_selection_v1_device_manager.devices
+	struct wl_list resources; // wl_resource_get_link()
+
+	struct wl_list offers; // wl_resource_get_link()
+
+	void *data;
+
+
+		struct wl_listener seat_destroy;
+		struct wl_listener seat_focus_change;
+		struct wl_listener seat_set_primary_selection;
+	};
+
+struct wyo_primary_selection_v1_device_manager *
+	wyo_primary_selection_v1_device_manager_create(struct wl_display *display);
+
+
+struct wyo_primary_selection_source;
+
+/**
+ * A data source implementation. Only the `send` function is mandatory.
+ */
+struct wyo_primary_selection_source_impl {
+	void (*send)(struct wyo_primary_selection_source *source,
+		const char *mime_type, int fd);
+	void (*destroy)(struct wyo_primary_selection_source *source);
+};
+
+/**
+ * A source is the sending side of a selection.
+ */
+struct wyo_primary_selection_source {
+	const struct wyo_primary_selection_source_impl *impl;
+
+	// source metadata
+	struct wl_array mime_types;
+
+	struct {
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+};
+
+void wyo_primary_selection_source_init(
+	struct wyo_primary_selection_source *source,
+	const struct wyo_primary_selection_source_impl *impl);
+void wyo_primary_selection_source_destroy(
+	struct wyo_primary_selection_source *source);
+void wyo_primary_selection_source_send(
+	struct wyo_primary_selection_source *source, const char *mime_type,
+	int fd);
+
+/**
+ * Request setting the primary selection. If `client` is not null, then the
+ * serial will be checked against the set of serials sent to the client on that
+ * seat.
+ */
+void wyo_seat_request_set_primary_selection(struct wyo_seat *seat,
+	struct wyo_seat_client *client,
+	struct wyo_primary_selection_source *source, uint32_t serial);
+/**
+ * Sets the current primary selection for the seat. NULL can be provided to
+ * clear it. This removes the previous one if there was any. In case the
+ * selection doesn't come from a client, wl_display_next_serial() can be used to
+ * generate a serial.
+ */
+void wyo_seat_set_primary_selection(struct wyo_seat *seat,
+	struct wyo_primary_selection_source *source, uint32_t serial);
+
 #endif
