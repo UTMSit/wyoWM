@@ -11,6 +11,7 @@
 #define WYO_POINTER_BUTTONS_CAP 16
 #include "pointer-constraints-unstable-v1-protocol.h"
 #include "primary-selection-unstable-v1-protocol.h"
+#include "text-input-unstable-v3-protocol.h"
 #include "pointer-gestures-unstable-v1-protocol.h"
 #include "idle-inhibit-unstable-v1-protocol.h"
 
@@ -545,7 +546,7 @@ struct wyo_seat_touch_state {
 	struct wyo_seat_touch_grab *default_grab;
 };
 
-struct wlr_primary_selection_source;
+struct wyo_primary_selection_source;
 
 struct wyo_seat {
 	struct wl_global *global;
@@ -560,7 +561,7 @@ struct wyo_seat {
 	uint32_t selection_serial;
 	struct wl_list selection_offers; // wyo_data_offer.link
 
-	struct wlr_primary_selection_source *primary_selection_source;
+	struct wyo_primary_selection_source *primary_selection_source;
 	uint32_t primary_selection_serial;
 
 	// `drag` goes away before `drag_source`, when the implicit grab ends
@@ -629,7 +630,7 @@ struct wyo_seat_request_set_selection_event {
 };
 
 struct wyo_seat_request_set_primary_selection_event {
-	struct wlr_primary_selection_source *source;
+	struct wyo_primary_selection_source *source;
 	uint32_t serial;
 };
 
