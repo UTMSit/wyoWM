@@ -198,3 +198,15 @@ the same surface bridge, in render.c and server.c:
   server.c: wlr_xwayland_create compositor pointer (1321)
 
 Each is a cast at the owning boundary, same treatment as view.c.
+
+## Update 16 - THE WHOLE TREE BUILDS AND LINKS
+
+- umk -j 8 build: success, wyowm binary 555704 bytes.
+- Runtime: the WM starts headless, creates wyo_surfaces, then hits:
+    types/wlr_compositor.c:664: wlr_surface_from_resource: Assertion
+    `wl_resource_instance_of(resource, &wl_surface_interface, &surface_implementation)` failed.
+  when a second client (Xwayland / layer client) connects.
+- Likely cause: two copies of wl_surface_interface/surface_implementation
+  in one process (our executable's compositor vs. a wlroots-internal
+  user), or a protocol handler passing a non-surface resource.
+- Next: debug this assertion, then run the full headless harness.
