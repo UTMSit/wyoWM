@@ -2054,6 +2054,13 @@ bool generate_token(char out[static TOKEN_SIZE]) {
 #pragma GCC diagnostic pop
 
 /* Compositor and subcompositor, ported in-tree from wlroots 0.20.2 (MIT). */
+void array_remove_at(struct wl_array *arr, size_t offset, size_t size) {
+	assert(arr->size >= offset + size);
+
+	char *data = arr->data;
+	memmove(&data[offset], &data[offset + size], arr->size - offset - size);
+	arr->size -= size;
+}
 void subsurface_handle_parent_commit(struct wyo_subsurface *subsurface);
 void subsurface_consider_map(struct wyo_subsurface *subsurface);
 static int64_t timespec_to_msec(const struct timespec *ts) {
@@ -2352,7 +2359,7 @@ static void surface_synced_destroy_state(struct wyo_surface_synced *synced,
 	free(state);
 }
 
-static void surface_synced_move_state(struct wyo_surface_synced *synced,
+static void ssm_1(struct wyo_surface_synced *synced,
 		void *dst, void *src) {
 	if (synced->impl->move_state) {
 		synced->impl->move_state(dst, src);
@@ -2424,7 +2431,7 @@ static void surface_state_move(struct wyo_surface_state *state,
 	void **next_synced = next->synced.data;
 	struct wyo_surface_synced *synced;
 	wl_list_for_each(synced, &surface->synced, link) {
-		surface_synced_move_state(synced,
+		ssm_1(synced,
 			state_synced[synced->index], next_synced[synced->index]);
 	}
 
@@ -3802,7 +3809,7 @@ static void surface_synced_finish_state(void *_state) {
 	wl_list_remove(&state->link);
 }
 
-static void surface_synced_move_state(void *_dst, void *_src) {
+static void ssm_1(void *_dst, void *_src) {
 	struct wyo_subsurface_parent_state *dst = _dst, *src = _src;
 	dst->x = src->x;
 	dst->y = src->y;
@@ -3816,7 +3823,7 @@ static struct wyo_surface_synced_impl surface_synced_impl = {
 	.state_size = sizeof(struct wyo_subsurface_parent_state),
 	.init_state = surface_synced_init_state,
 	.finish_state = surface_synced_finish_state,
-	.move_state = surface_synced_move_state,
+	.move_state = ssm_1,
 };
 
 static void subsurface_handle_parent_destroy(struct wl_listener *listener,
@@ -4008,3 +4015,72 @@ struct wyo_subcompositor *wyo_subcompositor_create(struct wl_display *display) {
 }
 
 #pragma GCC diagnostic pop
+
+/* Region protocol, ported in-tree from wlroots 0.20.2 (MIT). */
+static const struct wl_region_interface region_impl;
+
+static pixman_region32_t *region_from_resource(struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wl_region_interface,
+		&region_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+const pixman_region32_t *wyo_region_from_resource(struct wl_resource *resource) {
+	return region_from_resource(resource);
+}
+
+static void region_add(struct wl_client *client, struct wl_resource *resource,
+		int32_t x, int32_t y, int32_t width, int32_t height) {
+	pixman_region32_t *region = region_from_resource(resource);
+	pixman_region32_union_rect(region, region, x, y, width, height);
+}
+
+static void region_subtract(struct wl_client *client, struct wl_resource *resource,
+		int32_t x, int32_t y, int32_t width, int32_t height) {
+	pixman_region32_t *region = region_from_resource(resource);
+	pixman_region32_union_rect(region, region, x, y, width, height);
+
+	pixman_region32_t rect;
+	pixman_region32_init_rect(&rect, x, y, width, height);
+	pixman_region32_subtract(region, region, &rect);
+	pixman_region32_fini(&rect);
+}
+
+static void region_destroy(struct wl_client *client, struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct wl_region_interface region_impl = {
+	.destroy = region_destroy,
+	.add = region_add,
+	.subtract = region_subtract,
+};
+
+static void region_handle_resource_destroy(struct wl_resource *resource) {
+	pixman_region32_t *reg = region_from_resource(resource);
+	pixman_region32_fini(reg);
+	free(reg);
+}
+
+struct wl_resource *region_create(struct wl_client *client,
+		uint32_t version, uint32_t id) {
+	pixman_region32_t *region = calloc(1, sizeof(*region));
+	if (region == NULL) {
+		wl_client_post_no_memory(client);
+		return NULL;
+	}
+
+	pixman_region32_init(region);
+
+	struct wl_resource *region_resource = wl_resource_create(client,
+		&wl_region_interface, version, id);
+	if (region_resource == NULL) {
+		free(region);
+		wl_client_post_no_memory(client);
+		return NULL;
+	}
+	wl_resource_set_implementation(region_resource, &region_impl, region,
+		region_handle_resource_destroy);
+
+	return region_resource;
+}
