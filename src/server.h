@@ -20,7 +20,6 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
-#include <wlr/types/wlr_relative_pointer_v1.h>
 
 #if __has_include(<wlr/types/wlr_xdg_output_v1.h>)
 #include <wlr/types/wlr_xdg_output_v1.h>
@@ -50,6 +49,7 @@
 struct Server;
 struct View;
 struct WyoXCursorManager;
+struct WyoRelativePointerManager;
 struct wlr_surface;
 struct wlr_layer_shell_v1;
 struct wlr_buffer;
@@ -116,7 +116,7 @@ typedef struct Server {
     struct xkb_context *xkb_context;
     struct xkb_keymap *xkb_keymap;
     struct wlr_xdg_activation_v1 *xdg_activation;
-    struct wlr_relative_pointer_manager_v1 *relative_pointer_manager;
+    struct WyoRelativePointerManager *relative_pointer_manager;
     struct wlr_pointer_constraints_v1 *pointer_constraints;
     struct wl_listener new_constraint;
     struct wl_listener xdg_activation_request_activate;

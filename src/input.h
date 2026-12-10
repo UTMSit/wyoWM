@@ -10,6 +10,7 @@
 struct Server;
 struct View;
 struct wlr_buffer;
+struct wlr_seat;
 
 /* Cursor theme types, ported in-tree from wlroots. */
 typedef struct WyoXCursorImage {
@@ -47,6 +48,30 @@ typedef struct WyoXCursorManager {
     struct wl_list scaled_themes;
 } WyoXCursorManager;
 
+typedef struct WyoRelativePointerManager {
+    struct wl_global *global;
+    struct wl_list relative_pointers;
+    struct {
+        struct wl_signal destroy;
+        struct wl_signal new_relative_pointer;
+    } events;
+    void *data;
+    struct wl_listener display_destroy_listener;
+} WyoRelativePointerManager;
+
+typedef struct WyoRelativePointer {
+    struct wl_resource *resource;
+    struct wl_resource *pointer_resource;
+    struct wlr_seat *seat;
+    struct wl_list link;
+    struct {
+        struct wl_signal destroy;
+    } events;
+    void *data;
+    struct wl_listener seat_destroy;
+    struct wl_listener pointer_destroy;
+} WyoRelativePointer;
+
 typedef struct Keyboard {
     struct Server *server;
     struct wlr_input_device *device;
@@ -72,6 +97,10 @@ bool wyo_xcursor_manager_load(WyoXCursorManager *manager, float scale);
 WyoXCursor *wyo_xcursor_manager_get_xcursor(WyoXCursorManager *manager, const char *name, float scale);
 struct wlr_buffer *input_cursor_image_to_buffer(struct Server *server, WyoXCursorImage *image);
 void input_set_cursor(struct Server *server, const char *name);
+WyoRelativePointerManager *wyo_relative_pointer_manager_create(struct wl_display *display);
+void wyo_relative_pointer_send_motion(WyoRelativePointerManager *manager,
+    struct wlr_seat *seat, uint64_t time_usec, double dx, double dy,
+    double dx_unaccel, double dy_unaccel);
 #ifdef WYO_WS_DEBUG
 void input_debug_click(struct Server *server, double x, double y, int button);
 #endif

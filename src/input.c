@@ -4,6 +4,7 @@
 #include "output.h"
 #include "layout.h"
 #include "config.h"
+#include "relative-pointer-unstable-v1-protocol.h"
 #include "layer.h"
 #include "listener.h"
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -22,6 +23,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include <wlr/types/wlr_pointer.h>
 #include <math.h>
+#include <assert.h>
 
 #define BIND_MODIFIER_MASK (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO)
 
@@ -891,7 +893,7 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
 
 	if (server->active_constraint && server->active_constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
 		if (server->relative_pointer_manager) {
-			wlr_relative_pointer_manager_v1_send_relative_motion(
+			wyo_relative_pointer_send_motion(
 				server->relative_pointer_manager, server->seat,
 				(uint64_t)event->time_msec * 1000,
 				event->delta_x, event->delta_y,
@@ -905,7 +907,7 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
 	wlr_cursor_move(server->cursor, &event->pointer->base, event->delta_x, event->delta_y);
 
 	if (server->relative_pointer_manager) {
-		wlr_relative_pointer_manager_v1_send_relative_motion(
+		wyo_relative_pointer_send_motion(
 			server->relative_pointer_manager, server->seat,
 			(uint64_t)event->time_msec * 1000,
 			event->delta_x, event->delta_y,
@@ -1860,6 +1862,8 @@ void input_destroy(Server *server) {
  * The code below was ported into wyoWM from wlroots 0.20.2
  * (MIT licensed, see the notices in the section header).
  */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 /*
  * Cursor theme loading, ported in-tree from wlroots 0.20.2.
  *
@@ -3612,3 +3616,212 @@ void input_set_cursor(Server *server, const char *name) {
         (int32_t)(image->hotspot_x / scale), (int32_t)(image->hotspot_y / scale), scale);
     wlr_buffer_drop(buf);
 }
+
+
+/*
+ * Relative pointer protocol (input.c)
+ *
+ * Ported in-tree from wlroots 0.20.2 (MIT licensed, see wlroots/LICENSE
+ * and the upstream copyright notices in the protocol files).
+ */
+#define RELATIVE_POINTER_MANAGER_VERSION 1
+
+static const struct zwp_relative_pointer_manager_v1_interface rp_manager_impl;
+static const struct zwp_relative_pointer_v1_interface rp_pointer_impl;
+
+static WyoRelativePointer *wyo_relative_pointer_from_resource(struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &zwp_relative_pointer_v1_interface,
+		&rp_pointer_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static WyoRelativePointerManager *rp_manager_from_resource(struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &zwp_relative_pointer_manager_v1_interface,
+		&rp_manager_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void rp_destroy(WyoRelativePointer *relative_pointer) {
+	wl_signal_emit_mutable(&relative_pointer->events.destroy, relative_pointer);
+
+	assert(wl_list_empty(&relative_pointer->events.destroy.listener_list));
+
+	wl_list_remove(&relative_pointer->link);
+	wl_list_remove(&relative_pointer->seat_destroy.link);
+	wl_list_remove(&relative_pointer->pointer_destroy.link);
+
+	wl_resource_set_user_data(relative_pointer->resource, NULL);
+	free(relative_pointer);
+}
+
+static void rp_handle_resource_destroy(struct wl_resource *resource) {
+	WyoRelativePointer *relative_pointer =
+		wyo_relative_pointer_from_resource(resource);
+	if (relative_pointer == NULL) {
+		return;
+	}
+	rp_destroy(relative_pointer);
+}
+
+static void rp_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void rp_handle_seat_destroy(struct wl_listener *listener,
+		void *data) {
+	WyoRelativePointer *relative_pointer =
+		wl_container_of(listener, relative_pointer, seat_destroy);
+
+	rp_destroy(relative_pointer);
+}
+
+static void rp_handle_pointer_destroy(struct wl_listener *listener,
+		void *data) {
+	WyoRelativePointer *relative_pointer =
+		wl_container_of(listener, relative_pointer, pointer_destroy);
+
+	rp_destroy(relative_pointer);
+}
+
+static void rp_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void rp_manager_handle_get_relative_pointer(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id, struct wl_resource *pointer) {
+	WyoRelativePointerManager *manager =
+		rp_manager_from_resource(resource);
+	struct wlr_seat_client *seat_client =
+		wlr_seat_client_from_pointer_resource(pointer);
+
+	struct wl_resource *relative_pointer_resource = wl_resource_create(client,
+		&zwp_relative_pointer_v1_interface, wl_resource_get_version(resource), id);
+	if (relative_pointer_resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(relative_pointer_resource, &rp_pointer_impl,
+		NULL, rp_handle_resource_destroy);
+
+	if (seat_client == NULL) {
+		// Leave the resource inert
+		return;
+	}
+
+	WyoRelativePointer *relative_pointer = calloc(1, sizeof(*relative_pointer));
+	if (relative_pointer == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	relative_pointer->resource = relative_pointer_resource;
+	relative_pointer->pointer_resource = pointer;
+
+	relative_pointer->seat = seat_client->seat;
+	wl_signal_add(&relative_pointer->seat->events.destroy,
+		&relative_pointer->seat_destroy);
+	relative_pointer->seat_destroy.notify = rp_handle_seat_destroy;
+
+	wl_signal_init(&relative_pointer->events.destroy);
+
+	wl_resource_set_user_data(relative_pointer_resource, relative_pointer);
+
+	wl_list_insert(&manager->relative_pointers, &relative_pointer->link);
+
+	wl_resource_add_destroy_listener(relative_pointer->pointer_resource,
+			&relative_pointer->pointer_destroy);
+	relative_pointer->pointer_destroy.notify = rp_handle_pointer_destroy;
+
+	wl_signal_emit_mutable(&manager->events.new_relative_pointer,
+		relative_pointer);
+}
+
+static void rp_bind(struct wl_client *wl_client, void *data,
+		uint32_t version, uint32_t id) {
+	WyoRelativePointerManager *manager = data;
+
+	struct wl_resource *manager_resource = wl_resource_create(wl_client,
+		&zwp_relative_pointer_manager_v1_interface, version, id);
+	if (manager_resource == NULL) {
+		wl_client_post_no_memory(wl_client);
+		return;
+	}
+
+	wl_resource_set_implementation(manager_resource, &rp_manager_impl,
+		manager, NULL);
+}
+
+static void rp_handle_display_destroy(struct wl_listener *listener, void *data) {
+	WyoRelativePointerManager *manager =
+		wl_container_of(listener, manager, display_destroy_listener);
+	wl_signal_emit_mutable(&manager->events.destroy, manager);
+
+	assert(wl_list_empty(&manager->events.destroy.listener_list));
+	assert(wl_list_empty(&manager->events.new_relative_pointer.listener_list));
+
+	wl_list_remove(&manager->display_destroy_listener.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+static const struct zwp_relative_pointer_manager_v1_interface rp_manager_impl = {
+	.destroy = rp_manager_handle_destroy,
+	.get_relative_pointer = rp_manager_handle_get_relative_pointer,
+};
+
+static const struct zwp_relative_pointer_v1_interface rp_pointer_impl = {
+	.destroy = rp_handle_destroy,
+};
+
+WyoRelativePointerManager *wyo_relative_pointer_manager_create(struct wl_display *display) {
+	WyoRelativePointerManager *manager = calloc(1, sizeof(*manager));
+	if (manager == NULL) {
+		return NULL;
+	}
+
+	wl_list_init(&manager->relative_pointers);
+
+	manager->global = wl_global_create(display,
+		&zwp_relative_pointer_manager_v1_interface, RELATIVE_POINTER_MANAGER_VERSION,
+		manager, rp_bind);
+	if (manager->global == NULL) {
+		free(manager);
+		return NULL;
+	}
+
+	wl_signal_init(&manager->events.destroy);
+	wl_signal_init(&manager->events.new_relative_pointer);
+
+	manager->display_destroy_listener.notify = rp_handle_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy_listener);
+
+	return manager;
+}
+
+void wyo_relative_pointer_send_motion(
+		WyoRelativePointerManager *manager, struct wlr_seat *seat,
+		uint64_t time_usec, double dx, double dy,
+		double dx_unaccel, double dy_unaccel) {
+	struct wlr_seat_client *focused = seat->pointer_state.focused_client;
+	if (focused == NULL) {
+		return;
+	}
+
+	WyoRelativePointer *pointer;
+	wl_list_for_each(pointer, &manager->relative_pointers, link) {
+		struct wlr_seat_client *seat_client =
+			wlr_seat_client_from_pointer_resource(pointer->pointer_resource);
+		if (!pointer->seat || seat != pointer->seat || focused != seat_client) {
+			continue;
+		}
+
+		zwp_relative_pointer_v1_send_relative_motion(pointer->resource,
+			(uint32_t)(time_usec >> 32), (uint32_t)time_usec,
+			wl_fixed_from_double(dx), wl_fixed_from_double(dy),
+			wl_fixed_from_double(dx_unaccel), wl_fixed_from_double(dy_unaccel));
+	}
+}
+
+#pragma GCC diagnostic pop

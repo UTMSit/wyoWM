@@ -23,9 +23,7 @@
 #include <sys/signalfd.h>
 #endif
 #include <wlr/types/wlr_xdg_decoration_v1.h>
-#include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
-#include <wlr/types/wlr_relative_pointer_v1.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_presentation_time.h>
@@ -40,7 +38,6 @@
 #include <wlr/types/wlr_output_management_v1.h>
 #include <wlr/render/drm_format_set.h>
 #include <drm_fourcc.h>
-#include <wlr/types/wlr_tearing_control_v1.h>
 
 #ifndef __NetBSD__
 #ifndef SFD_NONBLOCK
@@ -1136,7 +1133,7 @@ bool server_init(Server *server) {
     if (!wlr_linux_dmabuf_v1_create_with_renderer(server->display, 4, server->renderer)) {
     }
 
-    wlr_tearing_control_manager_v1_create(server->display, 1);
+    wyo_tearing_control_manager_create(server->display, 1);
     wlr_primary_selection_v1_device_manager_create(server->display);
     wlr_idle_inhibit_v1_create(server->display);
     wlr_gamma_control_manager_v1_create(server->display);
@@ -1156,7 +1153,7 @@ bool server_init(Server *server) {
         wl_signal_add(&server->xdg_decoration_manager->events.new_toplevel_decoration, &server->new_xdg_decoration);
     }
 
-    wlr_viewporter_create(server->display);
+    wyo_viewporter_create(server->display);
 
     server->xdg_activation = wlr_xdg_activation_v1_create(server->display);
     if (server->xdg_activation) {
@@ -1165,7 +1162,7 @@ bool server_init(Server *server) {
                       &server->xdg_activation_request_activate);
     }
 
-    server->relative_pointer_manager = wlr_relative_pointer_manager_v1_create(server->display);
+    server->relative_pointer_manager = wyo_relative_pointer_manager_create(server->display);
 
     server->pointer_constraints = wlr_pointer_constraints_v1_create(server->display);
     if (server->pointer_constraints) {

@@ -1,5 +1,7 @@
 #include "view.h"
 #include "server.h"
+#include "viewporter-protocol.h"
+#include "tearing-control-v1-protocol.h"
 #include "listener.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -9,6 +11,8 @@
 #include <wlr/util/edges.h>
 #include <ctype.h>
 #include <string.h>
+#include <assert.h>
+#include <wlr/util/transform.h>
 #if defined(WYO_HAS_XWAYLAND)
 #include <xcb/xcb_icccm.h>
 #endif
@@ -2192,3 +2196,524 @@ bool view_frame_update(View *view, int64_t now_ms) {
     }
     return active;
 }
+
+
+/*
+ * Ported into wyoWM from wlroots 0.20.2 (MIT licensed, see
+ * wlroots/LICENSE and the upstream copyright notices in the protocol
+ * files). The pragma keeps the protocol glue's unused-parameter noise
+ * out of the WM's own -Werror build.
+ */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+/*
+ * Viewporter protocol (view.c)
+ *
+ * Ported in-tree from wlroots 0.20.2 (MIT licensed, see wlroots/LICENSE
+ * and the upstream copyright notices in the protocol files).
+ */
+
+struct WyoViewporter {
+	struct wl_global *global;
+	struct {
+		struct wl_signal destroy;
+	} events;
+	struct wl_listener display_destroy;
+};
+
+struct WyoTearingControl {
+	struct wl_client *client;
+	struct wl_list link;
+	struct wl_resource *resource;
+	enum wp_tearing_control_v1_presentation_hint current, pending;
+	struct {
+		struct wl_signal set_hint;
+		struct wl_signal destroy;
+	} events;
+	struct wlr_surface *surface;
+	enum wp_tearing_control_v1_presentation_hint previous;
+	struct wlr_addon addon;
+	struct wlr_surface_synced synced;
+	struct wl_listener surface_commit;
+};
+
+struct WyoTearingControlManager {
+	struct wl_global *global;
+	struct wl_list surface_hints;
+	struct {
+		struct wl_signal new_object;
+		struct wl_signal destroy;
+	} events;
+	void *data;
+	struct wl_listener display_destroy;
+};
+
+typedef struct WyoViewport WyoViewport;
+typedef struct WyoViewporter WyoViewporter;
+typedef struct WyoTearingControl WyoTearingControl;
+typedef struct WyoTearingControlManager WyoTearingControlManager;
+
+#define VIEWPORTER_VERSION 1
+
+struct WyoViewport {
+	struct wl_resource *resource;
+	struct wlr_surface *surface;
+
+	struct wlr_addon addon;
+
+	struct wl_listener surface_client_commit;
+};
+
+static const struct wp_viewport_interface vp_impl;
+
+// Returns NULL if the viewport is inert
+static WyoViewport *vp_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wp_viewport_interface,
+		&vp_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void vp_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void vp_handle_set_source(struct wl_client *client,
+		struct wl_resource *resource, wl_fixed_t x_fixed, wl_fixed_t y_fixed,
+		wl_fixed_t width_fixed, wl_fixed_t height_fixed) {
+	WyoViewport *viewport = vp_from_resource(resource);
+	if (viewport == NULL) {
+		wl_resource_post_error(resource, WP_VIEWPORT_ERROR_NO_SURFACE,
+			"wp_viewport.set_source sent after wl_surface has been destroyed");
+		return;
+	}
+
+	struct wlr_surface_state *pending = &viewport->surface->pending;
+
+	double x = wl_fixed_to_double(x_fixed);
+	double y = wl_fixed_to_double(y_fixed);
+	double width = wl_fixed_to_double(width_fixed);
+	double height = wl_fixed_to_double(height_fixed);
+
+	if (x == -1.0 && y == -1.0 && width == -1.0 && height == -1.0) {
+		pending->viewport.has_src = false;
+	} else if (x < 0 || y < 0 || width <= 0 || height <= 0) {
+		wl_resource_post_error(resource, WP_VIEWPORT_ERROR_BAD_VALUE,
+			"wl_viewport.set_source sent with invalid values");
+		return;
+	} else {
+		pending->viewport.has_src = true;
+	}
+
+	pending->viewport.src.x = x;
+	pending->viewport.src.y = y;
+	pending->viewport.src.width = width;
+	pending->viewport.src.height = height;
+
+	pending->committed |= WLR_SURFACE_STATE_VIEWPORT;
+}
+
+static void vp_handle_set_destination(struct wl_client *client,
+		struct wl_resource *resource, int32_t width, int32_t height) {
+	WyoViewport *viewport = vp_from_resource(resource);
+	if (viewport == NULL) {
+		wl_resource_post_error(resource, WP_VIEWPORT_ERROR_NO_SURFACE,
+			"wp_viewport.set_destination sent after wl_surface has been destroyed");
+		return;
+	}
+
+	struct wlr_surface_state *pending = &viewport->surface->pending;
+
+	if (width == -1 && height == -1) {
+		pending->viewport.has_dst = false;
+	} else if (width <= 0 || height <= 0) {
+		wl_resource_post_error(resource, WP_VIEWPORT_ERROR_BAD_VALUE,
+			"wl_viewport.set_destination sent with invalid values");
+		return;
+	} else {
+		pending->viewport.has_dst = true;
+	}
+
+	pending->viewport.dst_width = width;
+	pending->viewport.dst_height = height;
+
+	pending->committed |= WLR_SURFACE_STATE_VIEWPORT;
+}
+
+static const struct wp_viewport_interface vp_impl = {
+	.destroy = vp_handle_destroy,
+	.set_source = vp_handle_set_source,
+	.set_destination = vp_handle_set_destination,
+};
+
+static void vp_destroy(WyoViewport *viewport) {
+	if (viewport == NULL) {
+		return;
+	}
+
+	struct wlr_surface_state *pending = &viewport->surface->pending;
+	pending->viewport.has_src = false;
+	pending->viewport.has_dst = false;
+	pending->committed |= WLR_SURFACE_STATE_VIEWPORT;
+
+	wlr_addon_finish(&viewport->addon);
+
+	wl_resource_set_user_data(viewport->resource, NULL);
+	wl_list_remove(&viewport->surface_client_commit.link);
+	free(viewport);
+}
+
+static void vp_surface_addon_destroy(struct wlr_addon *addon) {
+	WyoViewport *viewport = wl_container_of(addon, viewport, addon);
+	vp_destroy(viewport);
+}
+
+static const struct wlr_addon_interface vp_surface_addon_impl = {
+	.name = "wlr_viewport",
+	.destroy = vp_surface_addon_destroy,
+};
+
+static void vp_handle_resource_destroy(struct wl_resource *resource) {
+	WyoViewport *viewport = vp_from_resource(resource);
+	vp_destroy(viewport);
+}
+
+static bool vp_check_src_buffer_bounds(const struct wlr_surface_state *state) {
+	int width = state->buffer_width / state->scale;
+	int height = state->buffer_height / state->scale;
+	wlr_output_transform_coords(state->transform, &width, &height);
+
+	struct wlr_fbox box = state->viewport.src;
+	return box.x + box.width <= width && box.y + box.height <= height;
+}
+
+static void vp_handle_surface_client_commit(struct wl_listener *listener,
+		void *data) {
+	WyoViewport *viewport =
+		wl_container_of(listener, viewport, surface_client_commit);
+
+	struct wlr_surface_state *state = &viewport->surface->pending;
+
+	if (!state->viewport.has_dst &&
+			(floor(state->viewport.src.width) != state->viewport.src.width ||
+			floor(state->viewport.src.height) != state->viewport.src.height)) {
+		wlr_surface_reject_pending(viewport->surface,
+			viewport->resource, WP_VIEWPORT_ERROR_BAD_SIZE,
+			"wl_viewport.set_source width and height must be integers "
+			"when the destination rectangle is unset");
+		return;
+	}
+
+	if (state->viewport.has_src && wlr_surface_state_has_buffer(state) &&
+			!vp_check_src_buffer_bounds(state)) {
+		wlr_surface_reject_pending(viewport->surface,
+			viewport->resource, WP_VIEWPORT_ERROR_OUT_OF_BUFFER,
+			"source rectangle out of buffer bounds");
+		return;
+	}
+}
+
+static void vp_viewporter_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void vp_viewporter_handle_get_viewport(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id,
+		struct wl_resource *surface_resource) {
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+
+	if (wlr_addon_find(&surface->addons, NULL, &vp_surface_addon_impl) != NULL) {
+		wl_resource_post_error(resource, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS,
+			"wp_viewport for this surface already exists");
+		return;
+	}
+
+	WyoViewport *viewport = calloc(1, sizeof(*viewport));
+	if (viewport == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	uint32_t version = wl_resource_get_version(resource);
+	viewport->resource = wl_resource_create(client, &wp_viewport_interface,
+		version, id);
+	if (viewport->resource == NULL) {
+		wl_client_post_no_memory(client);
+		free(viewport);
+		return;
+	}
+	wl_resource_set_implementation(viewport->resource, &vp_impl,
+		viewport, vp_handle_resource_destroy);
+
+	viewport->surface = surface;
+
+	wlr_addon_init(&viewport->addon, &surface->addons, NULL, &vp_surface_addon_impl);
+
+	viewport->surface_client_commit.notify = vp_handle_surface_client_commit;
+	wl_signal_add(&surface->events.client_commit, &viewport->surface_client_commit);
+}
+
+static const struct wp_viewporter_interface vp_viewporter_impl = {
+	.destroy = vp_viewporter_handle_destroy,
+	.get_viewport = vp_viewporter_handle_get_viewport,
+};
+
+static void vp_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	WyoViewporter *viewporter = data;
+
+	struct wl_resource *resource = wl_resource_create(client,
+		&wp_viewporter_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &vp_viewporter_impl, viewporter, NULL);
+}
+
+static void vp_handle_display_destroy(struct wl_listener *listener, void *data) {
+	WyoViewporter *viewporter =
+		wl_container_of(listener, viewporter, display_destroy);
+	wl_signal_emit_mutable(&viewporter->events.destroy, NULL);
+
+	assert(wl_list_empty(&viewporter->events.destroy.listener_list));
+
+	wl_global_destroy(viewporter->global);
+	free(viewporter);
+}
+
+void wyo_viewporter_create(struct wl_display *display) {
+	WyoViewporter *viewporter = calloc(1, sizeof(*viewporter));
+	if (viewporter == NULL) {
+		return;
+	}
+
+	viewporter->global = wl_global_create(display, &wp_viewporter_interface,
+		VIEWPORTER_VERSION, viewporter, vp_bind);
+	if (viewporter->global == NULL) {
+		free(viewporter);
+		return;
+	}
+
+	wl_signal_init(&viewporter->events.destroy);
+
+	viewporter->display_destroy.notify = vp_handle_display_destroy;
+	wl_display_add_destroy_listener(display, &viewporter->display_destroy);
+}
+
+
+/*
+ * Tearing control protocol (view.c)
+ *
+ * Ported in-tree from wlroots 0.20.2 (MIT licensed, see wlroots/LICENSE
+ * and the upstream copyright notices in the protocol files).
+ */
+#define TEARING_CONTROL_MANAGER_VERSION 1
+
+static const struct wp_tearing_control_manager_v1_interface tc_manager_impl;
+static const struct wp_tearing_control_v1_interface tc_control_impl;
+
+static WyoTearingControlManager *tc_manager_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wp_tearing_control_manager_v1_interface,
+		&tc_manager_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static WyoTearingControl *tc_hint_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource, &wp_tearing_control_v1_interface,
+		&tc_control_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void tc_destroy_hint(WyoTearingControl *hint) {
+	if (hint == NULL) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&hint->events.destroy, NULL);
+
+	assert(wl_list_empty(&hint->events.set_hint.listener_list));
+	assert(wl_list_empty(&hint->events.destroy.listener_list));
+
+	wl_list_remove(&hint->link);
+	wl_resource_set_user_data(hint->resource, NULL);
+
+	wlr_addon_finish(&hint->addon);
+	wlr_surface_synced_finish(&hint->synced);
+	wl_list_remove(&hint->surface_commit.link);
+
+	free(hint);
+}
+
+static void tc_surface_addon_destroy(struct wlr_addon *addon) {
+	WyoTearingControl *hint = wl_container_of(addon, hint, addon);
+
+	tc_destroy_hint(hint);
+}
+
+static const struct wlr_addon_interface tc_surface_addon_impl = {
+	.name = "wp_tearing_control_v1",
+	.destroy = tc_surface_addon_destroy,
+};
+
+static void tc_resource_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void tc_handle_resource_destroy(struct wl_resource *resource) {
+	WyoTearingControl *hint = tc_hint_from_resource(resource);
+	tc_destroy_hint(hint);
+}
+
+static void tc_handle_set_presentation_hint(struct wl_client *client,
+		struct wl_resource *resource, uint32_t hint) {
+	WyoTearingControl *surface_hint =
+		tc_hint_from_resource(resource);
+	surface_hint->pending = hint;
+}
+
+static const struct wp_tearing_control_v1_interface tc_control_impl = {
+	.destroy = tc_resource_handle_destroy,
+	.set_presentation_hint = tc_handle_set_presentation_hint,
+};
+
+static const struct wlr_surface_synced_impl tc_surface_synced_impl = {
+	.state_size = sizeof(enum wp_tearing_control_v1_presentation_hint),
+};
+
+static void tc_handle_surface_commit(struct wl_listener *listener, void *data) {
+	WyoTearingControl *hint = wl_container_of(listener, hint, surface_commit);
+
+	if (hint->current != hint->previous) {
+		wl_signal_emit_mutable(&hint->events.set_hint, NULL);
+	}
+
+	hint->previous = hint->current;
+}
+
+static void tc_manager_handle_get_control(
+		struct wl_client *client, struct wl_resource *resource, uint32_t id,
+		struct wl_resource *surface_resource) {
+	WyoTearingControlManager *manager = tc_manager_from_resource(resource);
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+
+	if (wlr_addon_find(&surface->addons, manager, &tc_surface_addon_impl) != NULL) {
+		wl_resource_post_error(resource,
+			WP_TEARING_CONTROL_MANAGER_V1_ERROR_TEARING_CONTROL_EXISTS,
+			"Tearing control object already exists!");
+		return;
+	}
+
+	WyoTearingControl *hint = calloc(1, sizeof(*hint));
+	if (!hint) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	if (!wlr_surface_synced_init(&hint->synced, surface,
+			&tc_surface_synced_impl, &hint->pending, &hint->current)) {
+		free(hint);
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	struct wl_resource *created_resource =
+		wl_resource_create(client, &wp_tearing_control_v1_interface,
+			wl_resource_get_version(resource), id);
+
+	if (created_resource == NULL) {
+		free(hint);
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+
+	wl_resource_set_implementation(created_resource, &tc_control_impl,
+		hint, tc_handle_resource_destroy);
+
+	hint->client = client;
+	hint->resource = created_resource;
+	hint->surface = surface;
+	wlr_addon_init(&hint->addon, &hint->surface->addons, manager, &tc_surface_addon_impl);
+
+	wl_signal_init(&hint->events.set_hint);
+	wl_signal_init(&hint->events.destroy);
+
+	hint->surface_commit.notify = tc_handle_surface_commit;
+	wl_signal_add(&surface->events.commit, &hint->surface_commit);
+
+	wl_list_insert(&manager->surface_hints, &hint->link);
+
+	wl_signal_emit_mutable(&manager->events.new_object, hint);
+}
+
+static const struct wp_tearing_control_manager_v1_interface tc_manager_impl = {
+	.destroy = tc_resource_handle_destroy,
+	.get_tearing_control = tc_manager_handle_get_control,
+};
+
+static void tc_bind(struct wl_client *wl_client, void *data,
+		uint32_t version, uint32_t id) {
+	WyoTearingControlManager *manager = data;
+
+	struct wl_resource *wl_resource = wl_resource_create(wl_client,
+		&wp_tearing_control_manager_v1_interface, version, id);
+	if (wl_resource == NULL) {
+		wl_client_post_no_memory(wl_client);
+		return;
+	}
+	wl_resource_set_implementation(wl_resource, &tc_manager_impl, manager, NULL);
+}
+
+static void tc_handle_display_destroy(struct wl_listener *listener, void *data) {
+	WyoTearingControlManager *manager =
+		wl_container_of(listener, manager, display_destroy);
+
+	wl_signal_emit_mutable(&manager->events.destroy, NULL);
+
+	assert(wl_list_empty(&manager->events.new_object.listener_list));
+	assert(wl_list_empty(&manager->events.destroy.listener_list));
+
+	WyoTearingControl *hint, *tmp;
+	wl_list_for_each_safe(hint, tmp, &manager->surface_hints, link) {
+		tc_destroy_hint(hint);
+	}
+
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+void wyo_tearing_control_manager_create(
+		struct wl_display *display, uint32_t version) {
+	assert(version <= TEARING_CONTROL_MANAGER_VERSION);
+
+	WyoTearingControlManager *manager = calloc(1, sizeof(*manager));
+	if (!manager) {
+		fprintf(stderr, "wyowm: tearing control allocation failed\n");
+		return;
+	}
+
+	wl_signal_init(&manager->events.new_object);
+	wl_signal_init(&manager->events.destroy);
+
+	wl_list_init(&manager->surface_hints);
+
+	manager->display_destroy.notify = tc_handle_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	manager->global = wl_global_create(display, &wp_tearing_control_manager_v1_interface,
+		version, manager, tc_bind);
+
+	if (manager->global == NULL) {
+		wl_list_remove(&manager->display_destroy.link);
+		free(manager);
+	}
+}
+
+#pragma GCC diagnostic pop
