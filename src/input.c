@@ -1261,7 +1261,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         x11_popup->xwayland.xsurface &&
         x11_popup->xwayland.xsurface->surface) {
         struct wyo_surface *under = server->seat->pointer_state.focused_surface;
-        if (!under || !wlr_xwayland_surface_try_from_wlr_surface((struct wlr_surface *)under)) {
+        if (!under || !wyo_xwayland_surface_try_from_wlr_surface((struct wlr_surface *)under)) {
             struct wyo_surface *popup_surface = (struct wyo_surface *)x11_popup->xwayland.xsurface->surface;
             double px = server->cursor->x - x11_popup->x;
             double py = server->cursor->y - x11_popup->y;

@@ -101,7 +101,7 @@ typedef struct View {
 
         #if defined(WYO_HAS_XWAYLAND)
         struct {
-            struct wlr_xwayland_surface *xsurface;
+            struct wyo_xwayland_surface *xsurface;
             struct wl_listener associate;
             struct wl_listener dissociate;
             struct wl_listener request_configure;
@@ -159,7 +159,7 @@ void view_apply_window_rules(View *view);
 void wyo_viewporter_create(struct wl_display *display);
 void wyo_tearing_control_manager_create(struct wl_display *display, uint32_t version);
 #if defined(WYO_HAS_XWAYLAND)
-View *view_create_xwayland(struct Server *server, struct wlr_xwayland_surface *xsurface);
+View *view_create_xwayland(struct Server *server, struct wyo_xwayland_surface *xsurface);
 #endif
 struct wyo_xdg_shell {
 	struct wl_global *global;

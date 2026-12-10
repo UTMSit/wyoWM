@@ -260,7 +260,7 @@ static const ConfigBlurRule *surface_blur_rule(Server *server, struct wyo_surfac
 #if defined(WYO_HAS_XWAYLAND)
 	View *view = view_from_surface(server, surface);
 	if (view && view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface) {
-		struct wlr_xwayland_surface *xs = view->xwayland.xsurface;
+		struct wyo_xwayland_surface *xs = view->xwayland.xsurface;
 
 		for (int i = 0; i < server->config.blur_rule_count; i++) {
 			const ConfigBlurRule *rule = &server->config.blur_rules[i];
@@ -1780,7 +1780,7 @@ struct scene_update_data {
 	bool restack_xwayland_surfaces;
 
 #if WLR_HAS_XWAYLAND
-	struct wlr_xwayland_surface *restack_above;
+	struct wyo_xwayland_surface *restack_above;
 #endif
 };
 
@@ -2018,7 +2018,7 @@ static void update_node_update_outputs(struct wyo_scene_node *node,
 }
 
 #if WLR_HAS_XWAYLAND
-static struct wlr_xwayland_surface *scene_node_try_get_managed_xwayland_surface(
+static struct wyo_xwayland_surface *scene_node_try_get_managed_xwayland_surface(
 		struct wyo_scene_node *node) {
 	if (node->type != WYO_SCENE_NODE_BUFFER) {
 		return NULL;
@@ -2030,8 +2030,8 @@ static struct wlr_xwayland_surface *scene_node_try_get_managed_xwayland_surface(
 		return NULL;
 	}
 
-	struct wlr_xwayland_surface *xwayland_surface =
-		wlr_xwayland_surface_try_from_wlr_surface(surface_node->surface);
+	struct wyo_xwayland_surface *xwayland_surface =
+		wyo_xwayland_surface_try_from_wlr_surface(surface_node->surface);
 	if (!xwayland_surface || xwayland_surface->override_redirect) {
 		return NULL;
 	}
@@ -2041,7 +2041,7 @@ static struct wlr_xwayland_surface *scene_node_try_get_managed_xwayland_surface(
 
 static void restack_xwayland_surface(struct wyo_scene_node *node,
 		struct wlr_box *box, struct scene_update_data *data) {
-	struct wlr_xwayland_surface *xwayland_surface =
+	struct wyo_xwayland_surface *xwayland_surface =
 		scene_node_try_get_managed_xwayland_surface(node);
 	if (!xwayland_surface) {
 		return;
@@ -2051,9 +2051,9 @@ static void restack_xwayland_surface(struct wyo_scene_node *node,
 	// restack this node since we're not considering the whole thing.
 	if (wlr_box_contains_box(&data->update_box, box)) {
 		if (data->restack_above) {
-			wlr_xwayland_surface_restack(xwayland_surface, data->restack_above, XCB_STACK_MODE_BELOW);
+			wyo_xwayland_surface_restack(xwayland_surface, data->restack_above, XCB_STACK_MODE_BELOW);
 		} else {
-			wlr_xwayland_surface_restack(xwayland_surface, NULL, XCB_STACK_MODE_ABOVE);
+			wyo_xwayland_surface_restack(xwayland_surface, NULL, XCB_STACK_MODE_ABOVE);
 		}
 	}
 
@@ -2176,13 +2176,13 @@ static void scene_node_cleanup_when_disabled(struct wyo_scene_node *node,
 
 #if WLR_HAS_XWAYLAND
 	if (xwayland_restack) {
-		struct wlr_xwayland_surface *xwayland_surface =
+		struct wyo_xwayland_surface *xwayland_surface =
 			scene_node_try_get_managed_xwayland_surface(node);
 		if (!xwayland_surface) {
 			return;
 		}
 
-		wlr_xwayland_surface_restack(xwayland_surface, NULL, XCB_STACK_MODE_BELOW);
+		wyo_xwayland_surface_restack(xwayland_surface, NULL, XCB_STACK_MODE_BELOW);
 	}
 #endif
 }

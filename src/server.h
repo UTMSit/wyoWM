@@ -138,7 +138,7 @@ typedef struct Server {
     struct wyo_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
     struct wyo_xdg_decoration_manager *xdg_decoration_manager;
 #if defined(WYO_HAS_XWAYLAND)
-    struct wlr_xwayland *xwayland;
+    struct wyo_xwayland *xwayland;
     struct wl_listener xwayland_ready;
     struct wl_listener xwayland_new_surface;
     struct wl_listener xwayland_destroy;

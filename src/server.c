@@ -404,7 +404,7 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     (void)data;
     if (!server->xwayland) return;
     setenv("DISPLAY", server->xwayland->display_name, 1);
-    wlr_xwayland_set_seat(server->xwayland, server->seat);
+    wyo_xwayland_set_seat(server->xwayland, server->seat);
     server_xwayland_update_cursor(server);
 }
 
@@ -415,13 +415,13 @@ void server_xwayland_update_cursor(Server *server) {
     WyoXCursorImage *image = xcursor->images[0];
     struct wlr_buffer *buf = input_cursor_image_to_buffer(server, image);
     if (!buf) return;
-    wlr_xwayland_set_cursor(server->xwayland, buf, image->hotspot_x, image->hotspot_y);
+    wyo_xwayland_set_cursor(server->xwayland, buf, image->hotspot_x, image->hotspot_y);
     wlr_buffer_drop(buf);
 }
 
 static void handle_xwayland_new_surface(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, xwayland_new_surface);
-    struct wlr_xwayland_surface *xsurface = data;
+    struct wyo_xwayland_surface *xsurface = data;
     view_create_xwayland(server, xsurface);
 }
 
@@ -1320,7 +1320,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
     }
 
 #if defined(WYO_HAS_XWAYLAND)
-    server->xwayland = wlr_xwayland_create(server->display, server->compositor, false);
+    server->xwayland = wyo_xwayland_create(server->display, server->compositor, false);
     if (server->xwayland) {
         if (server->xwayland->display_name) {
             setenv("DISPLAY", server->xwayland->display_name, 1);

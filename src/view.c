@@ -725,7 +725,7 @@ static void xwayland_reveal_degenerate(View *view);
 static void handle_xwayland_associate(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, xwayland.associate);
     (void)data;
-    struct wlr_xwayland_surface *xsurface = view->xwayland.xsurface;
+    struct wyo_xwayland_surface *xsurface = view->xwayland.xsurface;
     if (!xsurface || !xsurface->surface) return;
     view->scene_tree = wyo_scene_subsurface_tree_create(view->root_tree, (struct wyo_surface *)xsurface->surface);
     if (view->scene_tree) {
@@ -777,7 +777,7 @@ static void handle_xwayland_dissociate(struct wl_listener *listener, void *data)
 static void xwayland_reveal_degenerate(View *view) {
 	if (!view || !view->degenerate_hidden) return;
 
-	struct wlr_xwayland_surface *xsurface = view->xwayland.xsurface;
+	struct wyo_xwayland_surface *xsurface = view->xwayland.xsurface;
 	if (!xsurface) return;
 
 	int width = xsurface->width;
@@ -809,13 +809,13 @@ static void xwayland_reveal_degenerate(View *view) {
  * compositor must emulate that, otherwise the menu never learns the user
  * clicked elsewhere and stays on screen forever.
  */
-static bool xwayland_surface_is_menu(struct wlr_xwayland_surface *xsurface) {
+static bool xwayland_surface_is_menu(struct wyo_xwayland_surface *xsurface) {
     if (!xsurface) return false;
-    return wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU) ||
-           wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU) ||
-           wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) ||
-           wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO) ||
-           wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND);
+    return wyo_xwayland_surface_has_window_type(xsurface, WYO_XWAYLAND_NET_WM_WINDOW_TYPE_MENU) ||
+           wyo_xwayland_surface_has_window_type(xsurface, WYO_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU) ||
+           wyo_xwayland_surface_has_window_type(xsurface, WYO_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) ||
+           wyo_xwayland_surface_has_window_type(xsurface, WYO_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO) ||
+           wyo_xwayland_surface_has_window_type(xsurface, WYO_XWAYLAND_NET_WM_WINDOW_TYPE_DND);
 }
 
 static void x11_popup_forget(Server *server, View *view) {
@@ -845,7 +845,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	 * Keep it hidden until it grows, otherwise it shows up as a tiny
 	 * ungrabable window in the middle of the screen (e.g. Steam startup).
 	 */
-	struct wlr_xwayland_surface *xsurface = view->xwayland.xsurface;
+	struct wyo_xwayland_surface *xsurface = view->xwayland.xsurface;
 	int width = xsurface ? xsurface->width : view->width;
 	int height = xsurface ? xsurface->height : view->height;
 	if (width > 0 && height > 0 && (width < 8 || height < 8)) {
@@ -918,12 +918,12 @@ static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
 
 static void handle_xwayland_request_configure(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, xwayland.request_configure);
-    struct wlr_xwayland_surface_configure_event *event = data;
+    struct wyo_xwayland_surface_configure_event *event = data;
     if (!view || !view->xwayland.xsurface || !event) return;
     if (!view->xwayland.xsurface->surface) return;
     xwayland_reveal_degenerate(view);
     if (view->floating || !view->tiled) {
-        wlr_xwayland_surface_configure(event->surface, event->x, event->y, event->width, event->height);
+        wyo_xwayland_surface_configure(event->surface, event->x, event->y, event->width, event->height);
         int rel_x = event->x;
         int rel_y = event->y;
         if (view->output) {
@@ -932,7 +932,7 @@ static void handle_xwayland_request_configure(struct wl_listener *listener, void
         }
         view_set_geometry(view, rel_x, rel_y, event->width, event->height);
     } else {
-        wlr_xwayland_surface_configure(event->surface, view->x, view->y, view->width, view->height);
+        wyo_xwayland_surface_configure(event->surface, view->x, view->y, view->width, view->height);
     }
 }
 
@@ -973,7 +973,7 @@ static void handle_xwayland_request_fullscreen(struct wl_listener *listener, voi
     }
 }
 
-View *view_create_xwayland(Server *server, struct wlr_xwayland_surface *xsurface) {
+View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface) {
     View *view = calloc(1, sizeof(View));
     if (!view) return NULL;
     view->server = server;
@@ -1536,7 +1536,7 @@ void view_set_geometry(View *view, int x, int y, int width, int height) {
 			 view->xwayland.xsurface &&
 			 view->xwayland.xsurface->surface &&
 			 size_changed) {
-		wlr_xwayland_surface_configure(view->xwayland.xsurface, view->x, view->y, width, height);
+		wyo_xwayland_surface_configure(view->xwayland.xsurface, view->x, view->y, width, height);
 	}
 #endif
 
@@ -1568,7 +1568,7 @@ void view_focus(View *view) {
 
     #if defined(WYO_HAS_XWAYLAND)
         else if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface) {
-            wlr_xwayland_surface_activate(view->xwayland.xsurface, true);
+            wyo_xwayland_surface_activate(view->xwayland.xsurface, true);
         }
     #endif
 
@@ -1611,7 +1611,7 @@ void view_unfocus(View *view) {
 
     #if defined(WYO_HAS_XWAYLAND)
         else if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface) {
-            wlr_xwayland_surface_activate(view->xwayland.xsurface, false);
+            wyo_xwayland_surface_activate(view->xwayland.xsurface, false);
         }
     #endif
 
@@ -2024,7 +2024,7 @@ void view_close(View *view) {
     } else if (view->type == VIEW_TYPE_XWAYLAND) {
 #if defined(WYO_HAS_XWAYLAND)
         if (!view->xwayland.xsurface) return;
-        wlr_xwayland_surface_close(view->xwayland.xsurface);
+        wyo_xwayland_surface_close(view->xwayland.xsurface);
 #endif
     }
 }
