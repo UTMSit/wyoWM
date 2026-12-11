@@ -746,3 +746,17 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   avoid that and the C octal-escape trap after \0.
 - UMK hash cache skipped a server.o recompile after the swap
   (stale object relinked); `umk clean` required to force it.
+
+## Update 52 - dead xcursor loader removed
+
+- The wlroots-derived Xcursor theme loader/manager ported into
+  src/input.c was demonstrably dead: its only entry point,
+  wyo_cursor_set_xcursor(), has no callers in wyoWM (cursor images
+  come from wyoWM's own WyoXCursor stack, which replaced it).
+  Measured cost was 16,648 B of symbols (incl. the 12,032 B
+  wlroots_cursor_data blob). Removed the port (~1,260 lines plus
+  src/xcursor/cursor_data.h) and left NULL-safe stubs for the
+  three functions the cursor.c xcursor branch calls; that branch
+  already handles NULL by clearing the cursor buffer.
+- Stripped size 717,720 -> 701,336 B (-16,384 B). Harness 5/5
+  (one socket-race flake on first run, clean on rerun).
