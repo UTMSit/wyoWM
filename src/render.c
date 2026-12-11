@@ -14279,3 +14279,18 @@ enum wlr_log_importance wyo_log_get_verbosity(void) {
 }
 
 #pragma GCC diagnostic pop
+
+/* Logging core used by the vendored wlroots headers' wlr_log macro. */
+void _wlr_vlog(enum wlr_log_importance verbosity, const char *fmt, va_list args) {
+	if (verbosity > wyo_log_get_verbosity()) return;
+	const char *names[] = {"", "ERROR", "INFO", "DEBUG"};
+	fprintf(stderr, "[%s] ", (verbosity >= 0 && verbosity < 4) ? names[verbosity] : "?");
+	vfprintf(stderr, fmt, args);
+	fprintf(stderr, "\n");
+}
+void _wlr_log(enum wlr_log_importance verbosity, const char *fmt, ...) {
+	va_list args;
+	va_start(args, fmt);
+	_wlr_vlog(verbosity, fmt, args);
+	va_end(args);
+}

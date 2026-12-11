@@ -11335,14 +11335,14 @@ static struct wlr_auto_backend_monitor *auto_backend_monitor_create(
 }
 
 static struct wlr_backend *attempt_wl_backend(struct wl_event_loop *loop) {
-	struct wlr_backend *backend = wlr_wl_backend_create(loop, NULL);
+	struct wlr_backend *backend = wyo_wl_backend_create(loop, NULL);
 	if (backend == NULL) {
 		return NULL;
 	}
 
 	size_t outputs = parse_outputs_env("WLR_WL_OUTPUTS");
 	for (size_t i = 0; i < outputs; ++i) {
-		wlr_wl_output_create(backend);
+		wyo_wl_output_create(backend);
 	}
 
 	return backend;
@@ -21177,3 +21177,3794 @@ const char *get_pnp_manufacturer(const char code[static 3]) {
 	return NULL;
 }
 #undef PNP_ID
+
+/* Wayland backend, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+struct wlr_wl_linux_dmabuf_feedback_v1 {
+	struct wlr_wl_backend *backend;
+	dev_t main_device_id;
+	struct wlr_wl_linux_dmabuf_v1_table_entry *format_table;
+	size_t format_table_size;
+
+	dev_t tranche_target_device_id;
+};
+
+struct wlr_wl_linux_dmabuf_v1_table_entry {
+	uint32_t format;
+	uint32_t pad; /* unused */
+	uint64_t modifier;
+};
+
+struct wlr_wl_backend *get_wl_backend_from_backend(struct wlr_backend *wlr_backend) {
+	assert(wlr_backend_is_wl(wlr_backend));
+	struct wlr_wl_backend *backend = wl_container_of(wlr_backend, backend, backend);
+	return backend;
+}
+
+static int dispatch_events_wlbe(int fd, uint32_t mask, void *data) {
+	struct wlr_wl_backend *wl = data;
+
+	int count = 0;
+	if (mask & WL_EVENT_READABLE) {
+		count = wl_display_dispatch(wl->remote_display);
+	}
+	if (mask & WL_EVENT_WRITABLE) {
+		wl_display_flush(wl->remote_display);
+	}
+	if (mask == 0) {
+		count = wl_display_dispatch_pending(wl->remote_display);
+		wl_display_flush(wl->remote_display);
+	}
+
+	// Make sure we've consumed all data before disconnecting due to hangup,
+	// so that we process any wl_display.error events
+	if (!(mask & WL_EVENT_READABLE) && (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))) {
+		if (mask & WL_EVENT_ERROR) {
+			fprintf(stderr, "Failed to read from remote Wayland display");
+		} else {
+			fprintf(stderr, "Disconnected from remote Wayland display");
+		}
+		wlr_backend_destroy(&wl->backend);
+		return 0;
+	}
+
+	if (count < 0) {
+		fprintf(stderr, "Failed to dispatch remote Wayland display");
+		wlr_backend_destroy(&wl->backend);
+		return 0;
+	}
+	return count;
+}
+
+static void xdg_wm_base_handle_ping_wlbe(void *data,
+		struct xdg_wm_base *base, uint32_t serial) {
+	xdg_wm_base_pong(base, serial);
+}
+
+static const struct xdg_wm_base_listener xdg_wm_base_listener_wlbe = {
+	xdg_wm_base_handle_ping_wlbe,
+};
+
+static void presentation_handle_clock_id_wlbe(void *data,
+		struct wp_presentation *presentation, uint32_t clock) {
+	struct wlr_wl_backend *wl = data;
+
+	if (clock != CLOCK_MONOTONIC) {
+		wp_presentation_destroy(wl->presentation);
+		wl->presentation = NULL;
+	}
+}
+
+static const struct wp_presentation_listener presentation_listener_wlbe = {
+	.clock_id = presentation_handle_clock_id_wlbe,
+};
+
+static void linux_dmabuf_v1_handle_format_wlbe(void *data,
+		struct zwp_linux_dmabuf_v1 *linux_dmabuf_v1, uint32_t format) {
+	// Note, this event is deprecated
+	struct wlr_wl_backend *wl = data;
+
+	wyo_drm_format_set_add(&wl->linux_dmabuf_v1_formats, format,
+		DRM_FORMAT_MOD_INVALID);
+}
+
+static void linux_dmabuf_v1_handle_modifier_wlbe(void *data,
+		struct zwp_linux_dmabuf_v1 *linux_dmabuf_v1, uint32_t format,
+		uint32_t modifier_hi, uint32_t modifier_lo) {
+	struct wlr_wl_backend *wl = data;
+
+	uint64_t modifier = ((uint64_t)modifier_hi << 32) | modifier_lo;
+	wyo_drm_format_set_add(&wl->linux_dmabuf_v1_formats, format, modifier);
+}
+
+static const struct zwp_linux_dmabuf_v1_listener linux_dmabuf_v1_listener_wlbe = {
+	.format = linux_dmabuf_v1_handle_format_wlbe,
+	.modifier = linux_dmabuf_v1_handle_modifier_wlbe,
+};
+
+static void linux_dmabuf_feedback_v1_handle_done_wlbe(void *data,
+		struct zwp_linux_dmabuf_feedback_v1 *feedback) {
+	// This space is intentionally left blank
+}
+
+static void linux_dmabuf_feedback_v1_handle_format_table_wlbe(void *data,
+		struct zwp_linux_dmabuf_feedback_v1 *feedback, int fd, uint32_t size) {
+	struct wlr_wl_linux_dmabuf_feedback_v1 *feedback_data = data;
+
+	feedback_data->format_table = NULL;
+
+	void *table_data = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (table_data == MAP_FAILED) {
+		fprintf(stderr, "failed to mmap DMA-BUF format table");
+	} else {
+		feedback_data->format_table = table_data;
+		feedback_data->format_table_size = size;
+	}
+	close(fd);
+}
+
+static void linux_dmabuf_feedback_v1_handle_main_device_wlbe(void *data,
+		struct zwp_linux_dmabuf_feedback_v1 *feedback,
+		struct wl_array *dev_id_arr) {
+	struct wlr_wl_linux_dmabuf_feedback_v1 *feedback_data = data;
+
+	dev_t dev_id;
+	assert(dev_id_arr->size == sizeof(dev_id));
+	memcpy(&dev_id, dev_id_arr->data, sizeof(dev_id));
+
+	feedback_data->main_device_id = dev_id;
+
+	drmDevice *device = NULL;
+	if (drmGetDeviceFromDevId(dev_id, 0, &device) != 0) {
+		fprintf(stderr, "drmGetDeviceFromDevId failed");
+		return;
+	}
+
+	const char *name = NULL;
+	if (device->available_nodes & (1 << DRM_NODE_RENDER)) {
+		name = device->nodes[DRM_NODE_RENDER];
+	} else {
+		// Likely a split display/render setup. Pick the primary node and hope
+		// Mesa will open the right render node under-the-hood.
+		assert(device->available_nodes & (1 << DRM_NODE_PRIMARY));
+		name = device->nodes[DRM_NODE_PRIMARY];
+		fprintf(stderr, "DRM device %s has no render node, "
+			"falling back to primary node", name);
+	}
+
+	struct wlr_wl_backend *wl = feedback_data->backend;
+	assert(wl->drm_render_name == NULL);
+	wl->drm_render_name = strdup(name);
+
+	drmFreeDevice(&device);
+}
+
+static void linux_dmabuf_feedback_v1_handle_tranche_done_wlbe(void *data,
+		struct zwp_linux_dmabuf_feedback_v1 *feedback) {
+	struct wlr_wl_linux_dmabuf_feedback_v1 *feedback_data = data;
+	feedback_data->tranche_target_device_id = 0;
+}
+
+static void linux_dmabuf_feedback_v1_handle_tranche_target_device_wlbe(void *data,
+		struct zwp_linux_dmabuf_feedback_v1 *feedback,
+		struct wl_array *dev_id_arr) {
+	struct wlr_wl_linux_dmabuf_feedback_v1 *feedback_data = data;
+
+	dev_t dev_id;
+	assert(dev_id_arr->size == sizeof(dev_id));
+	memcpy(&dev_id, dev_id_arr->data, sizeof(dev_id));
+
+	feedback_data->tranche_target_device_id = dev_id;
+}
+
+static void linux_dmabuf_feedback_v1_handle_tranche_formats_wlbe(void *data,
+		struct zwp_linux_dmabuf_feedback_v1 *feedback,
+		struct wl_array *indices_arr) {
+	struct wlr_wl_linux_dmabuf_feedback_v1 *feedback_data = data;
+
+	if (feedback_data->format_table == NULL) {
+		return;
+	}
+	if (feedback_data->tranche_target_device_id != feedback_data->main_device_id) {
+		return;
+	}
+
+	size_t table_cap = feedback_data->format_table_size /
+		sizeof(struct wlr_wl_linux_dmabuf_v1_table_entry);
+	uint16_t *index_ptr;
+	wl_array_for_each(index_ptr, indices_arr) {
+		assert(*index_ptr < table_cap);
+		const struct wlr_wl_linux_dmabuf_v1_table_entry *entry =
+			&feedback_data->format_table[*index_ptr];
+		wyo_drm_format_set_add(&feedback_data->backend->linux_dmabuf_v1_formats,
+			entry->format, entry->modifier);
+	}
+}
+
+static void linux_dmabuf_feedback_v1_handle_tranche_flags_wlbe(void *data,
+		struct zwp_linux_dmabuf_feedback_v1 *feedback, uint32_t flags) {
+	// TODO: handle SCANOUT flag
+}
+
+static const struct zwp_linux_dmabuf_feedback_v1_listener
+		linux_dmabuf_feedback_v1_listener_wlbe = {
+	.done = linux_dmabuf_feedback_v1_handle_done_wlbe,
+	.format_table = linux_dmabuf_feedback_v1_handle_format_table_wlbe,
+	.main_device = linux_dmabuf_feedback_v1_handle_main_device_wlbe,
+	.tranche_done = linux_dmabuf_feedback_v1_handle_tranche_done_wlbe,
+	.tranche_target_device = linux_dmabuf_feedback_v1_handle_tranche_target_device_wlbe,
+	.tranche_formats = linux_dmabuf_feedback_v1_handle_tranche_formats_wlbe,
+	.tranche_flags = linux_dmabuf_feedback_v1_handle_tranche_flags_wlbe,
+};
+
+static bool device_has_name_wlbe(const drmDevice *device, const char *name) {
+	for (size_t i = 0; i < DRM_NODE_MAX; i++) {
+		if (!(device->available_nodes & (1 << i))) {
+			continue;
+		}
+		if (strcmp(device->nodes[i], name) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static char *get_render_name_wlbe(const char *name) {
+	uint32_t flags = 0;
+	int devices_len = drmGetDevices2(flags, NULL, 0);
+	if (devices_len < 0) {
+		fprintf(stderr, "drmGetDevices2 failed: %s", strerror(-devices_len));
+		return NULL;
+	}
+	drmDevice **devices = calloc(devices_len, sizeof(*devices));
+	if (devices == NULL) {
+		fprintf(stderr, "Allocation failed");
+		return NULL;
+	}
+	devices_len = drmGetDevices2(flags, devices, devices_len);
+	if (devices_len < 0) {
+		free(devices);
+		fprintf(stderr, "drmGetDevices2 failed: %s", strerror(-devices_len));
+		return NULL;
+	}
+
+	const drmDevice *match = NULL;
+	for (int i = 0; i < devices_len; i++) {
+		if (device_has_name_wlbe(devices[i], name)) {
+			match = devices[i];
+			break;
+		}
+	}
+
+	char *render_name = NULL;
+	if (match == NULL) {
+		fprintf(stderr, "Cannot find DRM device %s", name);
+	} else if (!(match->available_nodes & (1 << DRM_NODE_RENDER))) {
+		// Likely a split display/render setup. Pick the primary node and hope
+		// Mesa will open the right render node under-the-hood.
+		fprintf(stderr, "DRM device %s has no render node, "
+			"falling back to primary node", name);
+		assert(match->available_nodes & (1 << DRM_NODE_PRIMARY));
+		render_name = strdup(match->nodes[DRM_NODE_PRIMARY]);
+	} else {
+		render_name = strdup(match->nodes[DRM_NODE_RENDER]);
+	}
+
+	for (int i = 0; i < devices_len; i++) {
+		drmFreeDevice(&devices[i]);
+	}
+	free(devices);
+
+	return render_name;
+}
+
+static void legacy_drm_handle_device_wlbe(void *data, struct wl_drm *drm,
+		const char *name) {
+	struct wlr_wl_backend *wl = data;
+	assert(wl->drm_render_name == NULL);
+	wl->drm_render_name = get_render_name_wlbe(name);
+}
+
+static void legacy_drm_handle_format_wlbe(void *data, struct wl_drm *drm,
+		uint32_t format) {
+	// This space is intentionally left blank
+}
+
+static void legacy_drm_handle_authenticated_wlbe(void *data, struct wl_drm *drm) {
+	// This space is intentionally left blank
+}
+
+static void legacy_drm_handle_capabilities_wlbe(void *data, struct wl_drm *drm,
+		uint32_t caps) {
+	// This space is intentionally left blank
+}
+
+static const struct wl_drm_listener legacy_drm_listener_wlbe = {
+	.device = legacy_drm_handle_device_wlbe,
+	.format = legacy_drm_handle_format_wlbe,
+	.authenticated = legacy_drm_handle_authenticated_wlbe,
+	.capabilities = legacy_drm_handle_capabilities_wlbe,
+};
+
+static void shm_handle_format_wlbe(void *data, struct wl_shm *shm,
+		uint32_t shm_format) {
+	struct wlr_wl_backend *wl = data;
+	uint32_t drm_format = convert_wl_shm_format_to_drm(shm_format);
+	wyo_drm_format_set_add(&wl->shm_formats, drm_format, DRM_FORMAT_MOD_INVALID);
+}
+
+static const struct wl_shm_listener shm_listener_wlbe = {
+	.format = shm_handle_format_wlbe,
+};
+
+static void registry_global_wlbe(void *data, struct wl_registry *registry,
+		uint32_t name, const char *iface, uint32_t version) {
+	struct wlr_wl_backend *wl = data;
+
+	fprintf(stderr, "Remote wayland global: %s v%" PRIu32, iface, version);
+
+	if (strcmp(iface, wl_compositor_interface.name) == 0) {
+		wl->compositor = wl_registry_bind(registry, name,
+			&wl_compositor_interface, 4);
+	} else if (strcmp(iface, wl_seat_interface.name) == 0) {
+		uint32_t target_version = version;
+		if (version < 5) {
+			target_version = 5;
+		}
+		if (version > 9) {
+			target_version = 9;
+		}
+		struct wl_seat *wl_seat = wl_registry_bind(registry, name,
+			&wl_seat_interface, target_version);
+		if (!create_wl_seat(wl_seat, wl, name)) {
+			wl_seat_destroy(wl_seat);
+		}
+	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+		wl->xdg_wm_base = wl_registry_bind(registry, name,
+			&xdg_wm_base_interface, 1);
+		xdg_wm_base_add_listener(wl->xdg_wm_base, &xdg_wm_base_listener_wlbe, NULL);
+	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+		wl->zxdg_decoration_manager_v1 = wl_registry_bind(registry, name,
+			&zxdg_decoration_manager_v1_interface, 1);
+	} else if (strcmp(iface, zwp_pointer_gestures_v1_interface.name) == 0) {
+		wl->zwp_pointer_gestures_v1 = wl_registry_bind(registry, name,
+			&zwp_pointer_gestures_v1_interface, version < 3 ? version : 3);
+	} else if (strcmp(iface, wp_presentation_interface.name) == 0) {
+		wl->presentation = wl_registry_bind(registry, name,
+			&wp_presentation_interface, 1);
+		wp_presentation_add_listener(wl->presentation,
+			&presentation_listener_wlbe, wl);
+	} else if (strcmp(iface, zwp_tablet_manager_v2_interface.name) == 0) {
+		wl->tablet_manager = wl_registry_bind(registry, name,
+			&zwp_tablet_manager_v2_interface, 1);
+	} else if (strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0 &&
+			version >= 3) {
+		wl->zwp_linux_dmabuf_v1 = wl_registry_bind(registry, name,
+			&zwp_linux_dmabuf_v1_interface, version >= 4 ? 4 : version);
+		zwp_linux_dmabuf_v1_add_listener(wl->zwp_linux_dmabuf_v1,
+			&linux_dmabuf_v1_listener_wlbe, wl);
+	} else if (strcmp(iface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
+		wl->zwp_relative_pointer_manager_v1 = wl_registry_bind(registry, name,
+			&zwp_relative_pointer_manager_v1_interface, 1);
+	} else if (strcmp(iface, wl_drm_interface.name) == 0) {
+		wl->legacy_drm = wl_registry_bind(registry, name, &wl_drm_interface, 1);
+		wl_drm_add_listener(wl->legacy_drm, &legacy_drm_listener_wlbe, wl);
+	} else if (strcmp(iface, wl_shm_interface.name) == 0) {
+		uint32_t target_version = version;
+		if (version > 2) {
+			target_version = 2;
+		}
+		wl->shm = wl_registry_bind(registry, name, &wl_shm_interface, target_version);
+		wl_shm_add_listener(wl->shm, &shm_listener_wlbe, wl);
+	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0) {
+		wl->activation_v1 = wl_registry_bind(registry, name,
+			&xdg_activation_v1_interface, 1);
+	} else if (strcmp(iface, wl_subcompositor_interface.name) == 0) {
+		wl->subcompositor = wl_registry_bind(registry, name,
+			&wl_subcompositor_interface, 1);
+	} else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
+		wl->viewporter = wl_registry_bind(registry, name,
+			&wp_viewporter_interface, 1);
+	} else if (strcmp(iface, wp_linux_drm_syncobj_manager_v1_interface.name) == 0) {
+		wl->drm_syncobj_manager_v1 = wl_registry_bind(registry, name,
+			&wp_linux_drm_syncobj_manager_v1_interface, 1);
+	}
+}
+
+static void registry_global_remove_wlbe(void *data, struct wl_registry *registry,
+		uint32_t name) {
+	struct wlr_wl_backend *wl = data;
+
+	struct wlr_wl_seat *seat;
+	wl_list_for_each(seat, &wl->seats, link) {
+		if (seat->global_name == name) {
+			destroy_wl_seat(seat);
+			break;
+		}
+	}
+}
+
+static const struct wl_registry_listener registry_listener_wlbe = {
+	.global = registry_global_wlbe,
+	.global_remove = registry_global_remove_wlbe
+};
+
+/*
+ * Initializes the wayland backend. Opens a connection to a remote wayland
+ * compositor and creates surfaces for each output, then registers globals on
+ * the specified display.
+ */
+static bool backend_start_wlbe(struct wlr_backend *backend) {
+	struct wlr_wl_backend *wl = get_wl_backend_from_backend(backend);
+	fprintf(stderr, "Starting Wayland backend");
+
+	wl->started = true;
+
+	struct wlr_wl_seat *seat;
+	wl_list_for_each(seat, &wl->seats, link) {
+		if (seat->wl_keyboard) {
+			init_seat_keyboard(seat);
+		}
+
+		if (seat->wl_touch) {
+			init_seat_touch(seat);
+		}
+
+		if (wl->tablet_manager) {
+			init_seat_tablet(seat);
+		}
+	}
+
+	for (size_t i = 0; i < wl->requested_outputs; ++i) {
+		wyo_wl_output_create(&wl->backend);
+	}
+
+	return true;
+}
+
+static void backend_destroy_wlbe(struct wlr_backend *backend) {
+	if (!backend) {
+		return;
+	}
+
+	struct wlr_wl_backend *wl = get_wl_backend_from_backend(backend);
+
+	struct wlr_wl_output *output, *tmp_output;
+	wl_list_for_each_safe(output, tmp_output, &wl->outputs, link) {
+		wyo_output_destroy(&output->wlr_output);
+	}
+
+	// Avoid using wl_list_for_each_safe() here: destroying a buffer may
+	// have the side-effect of destroying the next one in the list
+	while (!wl_list_empty(&wl->buffers)) {
+		struct wlr_wl_buffer *buffer = wl_container_of(wl->buffers.next, buffer, link);
+		destroy_wl_buffer(buffer);
+	}
+
+	struct wlr_wl_drm_syncobj_timeline *timeline, *tmp_timeline;
+	wl_list_for_each_safe(timeline, tmp_timeline, &wl->drm_syncobj_timelines, link) {
+		destroy_wl_drm_syncobj_timeline(timeline);
+	}
+
+	wyo_backend_finish(backend);
+
+	wl_list_remove(&wl->event_loop_destroy.link);
+
+	wl_event_source_remove(wl->remote_display_src);
+
+	close(wl->drm_fd);
+
+	wyo_drm_format_set_finish(&wl->shm_formats);
+	wyo_drm_format_set_finish(&wl->linux_dmabuf_v1_formats);
+
+	struct wlr_wl_seat *seat, *tmp_seat;
+	wl_list_for_each_safe(seat, tmp_seat, &wl->seats, link) {
+		destroy_wl_seat(seat);
+	}
+
+	if (wl->activation_v1) {
+		xdg_activation_v1_destroy(wl->activation_v1);
+	}
+	if (wl->zxdg_decoration_manager_v1) {
+		zxdg_decoration_manager_v1_destroy(wl->zxdg_decoration_manager_v1);
+	}
+	if (wl->zwp_pointer_gestures_v1) {
+		zwp_pointer_gestures_v1_destroy(wl->zwp_pointer_gestures_v1);
+	}
+	if (wl->tablet_manager) {
+		zwp_tablet_manager_v2_destroy(wl->tablet_manager);
+	}
+	if (wl->presentation) {
+		wp_presentation_destroy(wl->presentation);
+	}
+	if (wl->zwp_linux_dmabuf_v1) {
+		zwp_linux_dmabuf_v1_destroy(wl->zwp_linux_dmabuf_v1);
+	}
+	if (wl->drm_syncobj_manager_v1) {
+		wp_linux_drm_syncobj_manager_v1_destroy(wl->drm_syncobj_manager_v1);
+	}
+	if (wl->legacy_drm != NULL) {
+		wl_drm_destroy(wl->legacy_drm);
+	}
+	if (wl->shm) {
+		if (wl_shm_get_version(wl->shm) >= WL_SHM_RELEASE_SINCE_VERSION) {
+			wl_shm_release(wl->shm);
+		} else {
+			wl_shm_destroy(wl->shm);
+		}
+	}
+	if (wl->zwp_relative_pointer_manager_v1) {
+		zwp_relative_pointer_manager_v1_destroy(wl->zwp_relative_pointer_manager_v1);
+	}
+	if (wl->subcompositor) {
+		wl_subcompositor_destroy(wl->subcompositor);
+	}
+	if (wl->viewporter) {
+		wp_viewporter_destroy(wl->viewporter);
+	}
+	free(wl->drm_render_name);
+	free(wl->activation_token);
+	xdg_wm_base_destroy(wl->xdg_wm_base);
+	wl_compositor_destroy(wl->compositor);
+	wl_registry_destroy(wl->registry);
+	wl_display_flush(wl->remote_display);
+	wl_event_queue_destroy(wl->busy_loop_queue);
+	if (wl->own_remote_display) {
+		wl_display_disconnect(wl->remote_display);
+	}
+	free(wl);
+}
+
+static int backend_get_drm_fd_wlbe(struct wlr_backend *backend) {
+	struct wlr_wl_backend *wl = get_wl_backend_from_backend(backend);
+	return wl->drm_fd;
+}
+
+static const struct wlr_backend_impl backend_impl_wlbe = {
+	.start = backend_start_wlbe,
+	.destroy = backend_destroy_wlbe,
+	.get_drm_fd = backend_get_drm_fd_wlbe,
+};
+
+bool wlr_backend_is_wl(struct wlr_backend *b) {
+	return b->impl == &backend_impl_wlbe;
+}
+
+static void handle_event_loop_destroy_wlbe(struct wl_listener *listener, void *data) {
+	struct wlr_wl_backend *wl = wl_container_of(listener, wl, event_loop_destroy);
+	backend_destroy_wlbe(&wl->backend);
+}
+
+struct wlr_backend *wyo_wl_backend_create(struct wl_event_loop *loop,
+		struct wl_display *remote_display) {
+	fprintf(stderr, "Creating wayland backend");
+
+	struct wlr_wl_backend *wl = calloc(1, sizeof(*wl));
+	if (!wl) {
+		fprintf(stderr, "Allocation failed");
+		return NULL;
+	}
+
+	wyo_backend_init(&wl->backend, &backend_impl_wlbe);
+
+	wl->event_loop = loop;
+	wl_list_init(&wl->outputs);
+	wl_list_init(&wl->seats);
+	wl_list_init(&wl->buffers);
+	wl_list_init(&wl->drm_syncobj_timelines);
+
+	if (remote_display != NULL) {
+		wl->remote_display = remote_display;
+	} else {
+		wl->remote_display = wl_display_connect(NULL);
+		if (!wl->remote_display) {
+			fprintf(stderr, "Could not connect to remote display");
+			goto error_wl;
+		}
+		wl->own_remote_display = true;
+	}
+
+	wl->busy_loop_queue = wl_display_create_queue(wl->remote_display);
+	if (wl->busy_loop_queue == NULL) {
+		fprintf(stderr, "Could not create a Wayland event queue");
+		goto error_display;
+	}
+
+	wl->registry = wl_display_get_registry(wl->remote_display);
+	if (!wl->registry) {
+		fprintf(stderr, "Could not obtain reference to remote registry");
+		goto error_queue;
+	}
+	wl_registry_add_listener(wl->registry, &registry_listener_wlbe, wl);
+
+	wl_display_roundtrip(wl->remote_display); // get globals
+
+	if (!wl->compositor) {
+		fprintf(stderr,
+			"Remote Wayland compositor does not support wl_compositor");
+		goto error_registry;
+	}
+	if (!wl->xdg_wm_base) {
+		fprintf(stderr,
+			"Remote Wayland compositor does not support xdg-shell");
+		goto error_registry;
+	}
+
+	wl->backend.features.timeline = wl->drm_syncobj_manager_v1 != NULL;
+
+	wl_display_roundtrip(wl->remote_display); // process initial event bursts
+
+	struct zwp_linux_dmabuf_feedback_v1 *linux_dmabuf_feedback_v1 = NULL;
+	struct wlr_wl_linux_dmabuf_feedback_v1 feedback_data = { .backend = wl };
+	if (wl->zwp_linux_dmabuf_v1 != NULL &&
+			zwp_linux_dmabuf_v1_get_version(wl->zwp_linux_dmabuf_v1) >=
+			ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION) {
+		linux_dmabuf_feedback_v1 =
+			zwp_linux_dmabuf_v1_get_default_feedback(wl->zwp_linux_dmabuf_v1);
+		if (linux_dmabuf_feedback_v1 == NULL) {
+			fprintf(stderr, "Allocation failed");
+			goto error_registry;
+		}
+		zwp_linux_dmabuf_feedback_v1_add_listener(linux_dmabuf_feedback_v1,
+			&linux_dmabuf_feedback_v1_listener_wlbe, &feedback_data);
+
+		if (wl->legacy_drm != NULL) {
+			wl_drm_destroy(wl->legacy_drm);
+			wl->legacy_drm = NULL;
+
+			free(wl->drm_render_name);
+			wl->drm_render_name = NULL;
+		}
+
+		wl_display_roundtrip(wl->remote_display); // get linux-dmabuf feedback events
+
+		if (feedback_data.format_table != NULL) {
+			munmap(feedback_data.format_table, feedback_data.format_table_size);
+		}
+
+		zwp_linux_dmabuf_feedback_v1_destroy(linux_dmabuf_feedback_v1);
+	}
+
+	if (wl->zwp_linux_dmabuf_v1) {
+		wl->backend.buffer_caps |= WLR_BUFFER_CAP_DMABUF;
+	}
+	if (wl->shm) {
+		wl->backend.buffer_caps |= WLR_BUFFER_CAP_SHM;
+	}
+
+	int fd = wl_display_get_fd(wl->remote_display);
+	wl->remote_display_src = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE,
+		dispatch_events_wlbe, wl);
+	if (!wl->remote_display_src) {
+		fprintf(stderr, "Failed to create event source");
+		goto error_registry;
+	}
+	wl_event_source_check(wl->remote_display_src);
+
+	if (wl->drm_render_name != NULL) {
+		fprintf(stderr, "Opening DRM render node %s", wl->drm_render_name);
+		wl->drm_fd = open(wl->drm_render_name, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+		if (wl->drm_fd < 0) {
+			fprintf(stderr, "Failed to open DRM render node %s",
+				wl->drm_render_name);
+			goto error_remote_display_src;
+		}
+	} else {
+		wl->drm_fd = -1;
+	}
+
+	wl->event_loop_destroy.notify = handle_event_loop_destroy_wlbe;
+	wl_event_loop_add_destroy_listener(loop, &wl->event_loop_destroy);
+
+	const char *token = getenv("XDG_ACTIVATION_TOKEN");
+	if (token != NULL) {
+		wl->activation_token = strdup(token);
+		unsetenv("XDG_ACTIVATION_TOKEN");
+	}
+
+	return &wl->backend;
+
+error_remote_display_src:
+	wl_event_source_remove(wl->remote_display_src);
+error_registry:
+	free(wl->drm_render_name);
+	if (wl->compositor) {
+		wl_compositor_destroy(wl->compositor);
+	}
+	if (wl->xdg_wm_base) {
+		xdg_wm_base_destroy(wl->xdg_wm_base);
+	}
+	wl_registry_destroy(wl->registry);
+error_queue:
+	wl_event_queue_destroy(wl->busy_loop_queue);
+error_display:
+	if (wl->own_remote_display) {
+		wl_display_disconnect(wl->remote_display);
+	}
+error_wl:
+	wyo_backend_finish(&wl->backend);
+	free(wl);
+	return NULL;
+}
+
+struct wl_display *wyo_wl_backend_get_remote_display(struct wlr_backend *backend) {
+	struct wlr_wl_backend *wl = get_wl_backend_from_backend(backend);
+	return wl->remote_display;
+}
+
+static const uint32_t SUPPORTED_OUTPUT_STATE_wlo =
+	WYO_OUTPUT_STATE_BACKEND_OPTIONAL |
+	WYO_OUTPUT_STATE_BUFFER |
+	WYO_OUTPUT_STATE_ENABLED |
+	WYO_OUTPUT_STATE_MODE |
+	WYO_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED |
+	WYO_OUTPUT_STATE_WAIT_TIMELINE |
+	WYO_OUTPUT_STATE_SIGNAL_TIMELINE;
+
+static size_t last_output_num_wlo = 0;
+
+static const char *surface_tag_wlo = "wlr_wl_output";
+
+static struct wlr_wl_output *get_wl_output_from_output_wlo(
+		struct wyo_output *wlr_output) {
+	assert(wyo_output_is_wl(wlr_output));
+	struct wlr_wl_output *output = wl_container_of(wlr_output, output, wlr_output);
+	return output;
+}
+
+struct wlr_wl_output *get_wl_output_from_surface(struct wlr_wl_backend *wl,
+		struct wl_surface *surface) {
+	if (wl_proxy_get_tag((struct wl_proxy *)surface) != &surface_tag_wlo) {
+		return NULL;
+	}
+	struct wlr_wl_output *output = wl_surface_get_user_data(surface);
+	assert(output != NULL);
+	if (output->backend != wl) {
+		return NULL;
+	}
+	return output;
+}
+
+static void surface_frame_callback_wlo(void *data, struct wl_callback *cb,
+		uint32_t time) {
+	struct wlr_wl_output *output = data;
+
+	if (cb == NULL) {
+		return;
+	}
+
+	assert(output->frame_callback == cb);
+	wl_callback_destroy(cb);
+	output->frame_callback = NULL;
+
+	wyo_output_send_frame(&output->wlr_output);
+}
+
+static const struct wl_callback_listener frame_listener_wlo = {
+	.done = surface_frame_callback_wlo
+};
+
+static void presentation_feedback_destroy_wlo(
+		struct wlr_wl_presentation_feedback *feedback) {
+	wl_list_remove(&feedback->link);
+	wp_presentation_feedback_destroy(feedback->feedback);
+	free(feedback);
+}
+
+static void presentation_feedback_handle_sync_output_wlo(void *data,
+		struct wp_presentation_feedback *feedback, struct wl_output *output) {
+	// This space is intentionally left blank
+}
+
+static void presentation_feedback_handle_presented_wlo(void *data,
+		struct wp_presentation_feedback *wp_feedback, uint32_t tv_sec_hi,
+		uint32_t tv_sec_lo, uint32_t tv_nsec, uint32_t refresh_ns,
+		uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
+	struct wlr_wl_presentation_feedback *feedback = data;
+
+	struct wyo_output_event_present event = {
+		.commit_seq = feedback->commit_seq,
+		.presented = true,
+		.when = {
+			.tv_sec = ((uint64_t)tv_sec_hi << 32) | tv_sec_lo,
+			.tv_nsec = tv_nsec,
+		},
+		.seq = ((uint64_t)seq_hi << 32) | seq_lo,
+		.refresh = refresh_ns,
+		.flags = flags,
+	};
+	wyo_output_send_present(&feedback->output->wlr_output, &event);
+
+	presentation_feedback_destroy_wlo(feedback);
+}
+
+static void presentation_feedback_handle_discarded_wlo(void *data,
+		struct wp_presentation_feedback *wp_feedback) {
+	struct wlr_wl_presentation_feedback *feedback = data;
+
+	struct wyo_output_event_present event = {
+		.commit_seq = feedback->commit_seq,
+		.presented = false,
+	};
+	wyo_output_send_present(&feedback->output->wlr_output, &event);
+
+	presentation_feedback_destroy_wlo(feedback);
+}
+
+static const struct wp_presentation_feedback_listener
+		presentation_feedback_listener_wlo = {
+	.sync_output = presentation_feedback_handle_sync_output_wlo,
+	.presented = presentation_feedback_handle_presented_wlo,
+	.discarded = presentation_feedback_handle_discarded_wlo,
+};
+
+static void buffer_remove_drm_syncobj_waiter_wlo(struct wlr_wl_buffer *buffer) {
+	wyo_drm_syncobj_timeline_waiter_finish(&buffer->drm_syncobj_waiter);
+	buffer->has_drm_syncobj_waiter = false;
+}
+
+void destroy_wl_buffer(struct wlr_wl_buffer *buffer) {
+	if (buffer == NULL) {
+		return;
+	}
+	wl_list_remove(&buffer->buffer_destroy.link);
+	wl_list_remove(&buffer->link);
+	wl_buffer_destroy(buffer->wl_buffer);
+	if (buffer->has_drm_syncobj_waiter) {
+		buffer_remove_drm_syncobj_waiter_wlo(buffer);
+	}
+	if (!buffer->released) {
+		wyo_buffer_unlock(buffer->buffer);
+	}
+	wyo_drm_syncobj_timeline_unref(buffer->fallback_signal_timeline);
+	free(buffer);
+}
+
+static void buffer_release_wlo(struct wlr_wl_buffer *buffer) {
+	if (buffer->released) {
+		return;
+	}
+	buffer->released = true;
+	wyo_buffer_unlock(buffer->buffer); // might free buffer
+}
+
+static void buffer_handle_release_wlo(void *data, struct wl_buffer *wl_buffer) {
+	struct wlr_wl_buffer *buffer = data;
+	if (buffer->has_drm_syncobj_waiter) {
+		return;
+	}
+	buffer_release_wlo(buffer);
+}
+
+static const struct wl_buffer_listener buffer_listener_wlo = {
+	.release = buffer_handle_release_wlo,
+};
+
+static void buffer_handle_drm_syncobj_ready_wlo(struct wlr_drm_syncobj_timeline_waiter *waiter) {
+	struct wlr_wl_buffer *buffer = wl_container_of(waiter, buffer, drm_syncobj_waiter);
+	buffer_remove_drm_syncobj_waiter_wlo(buffer);
+	buffer_release_wlo(buffer);
+}
+
+static void buffer_handle_buffer_destroy_wlo(struct wl_listener *listener,
+		void *data) {
+	struct wlr_wl_buffer *buffer =
+		wl_container_of(listener, buffer, buffer_destroy);
+	destroy_wl_buffer(buffer);
+}
+
+static bool test_buffer_wlo(struct wlr_wl_backend *wl,
+		struct wlr_buffer *wlr_buffer) {
+	struct wlr_dmabuf_attributes dmabuf;
+	struct wlr_shm_attributes shm;
+	if (wyo_buffer_get_dmabuf(wlr_buffer, &dmabuf)) {
+		return wyo_drm_format_set_has(&wl->linux_dmabuf_v1_formats,
+			dmabuf.format, dmabuf.modifier);
+	} else if (wyo_buffer_get_shm(wlr_buffer, &shm)) {
+		return wyo_drm_format_set_has(&wl->shm_formats, shm.format,
+			DRM_FORMAT_MOD_INVALID);
+	} else {
+		return false;
+	}
+}
+
+struct dmabuf_listener_data {
+	struct wl_buffer *wl_buffer;
+	bool done;
+};
+
+static void dmabuf_handle_created_wlo(void *data_, struct zwp_linux_buffer_params_v1 *params,
+		struct wl_buffer *buffer) {
+	struct dmabuf_listener_data *data = data_;
+	data->wl_buffer = buffer;
+	data->done = true;
+	fprintf(stderr, "DMA-BUF imported into parent Wayland compositor");
+}
+
+static void dmabuf_handle_failed_wlo(void *data_, struct zwp_linux_buffer_params_v1 *params) {
+	struct dmabuf_listener_data *data = data_;
+	data->done = true;
+	fprintf(stderr, "Failed to import DMA-BUF into parent Wayland compositor");
+}
+
+static const struct zwp_linux_buffer_params_v1_listener dmabuf_listener_wlo = {
+	.created = dmabuf_handle_created_wlo,
+	.failed = dmabuf_handle_failed_wlo,
+};
+
+static struct wl_buffer *import_dmabuf_wlo(struct wlr_wl_backend *wl,
+		struct wlr_dmabuf_attributes *dmabuf) {
+	uint32_t modifier_hi = dmabuf->modifier >> 32;
+	uint32_t modifier_lo = (uint32_t)dmabuf->modifier;
+	struct zwp_linux_buffer_params_v1 *params =
+		zwp_linux_dmabuf_v1_create_params(wl->zwp_linux_dmabuf_v1);
+	for (int i = 0; i < dmabuf->n_planes; i++) {
+		zwp_linux_buffer_params_v1_add(params, dmabuf->fd[i], i,
+			dmabuf->offset[i], dmabuf->stride[i], modifier_hi, modifier_lo);
+	}
+
+	struct dmabuf_listener_data data = {0};
+	zwp_linux_buffer_params_v1_add_listener(params, &dmabuf_listener_wlo, &data);
+	zwp_linux_buffer_params_v1_create(params, dmabuf->width, dmabuf->height, dmabuf->format, 0);
+
+	struct wl_event_queue *display_queue =
+		wl_proxy_get_queue((struct wl_proxy *)wl->remote_display);
+	wl_proxy_set_queue((struct wl_proxy *)params, wl->busy_loop_queue);
+
+	while (!data.done) {
+		if (wl_display_dispatch_queue(wl->remote_display, wl->busy_loop_queue) < 0) {
+			fprintf(stderr, "wl_display_dispatch_queue() failed");
+			break;
+		}
+	}
+
+	struct wl_buffer *buffer = data.wl_buffer;
+	if (buffer != NULL) {
+		wl_proxy_set_queue((struct wl_proxy *)buffer, display_queue);
+	}
+
+	zwp_linux_buffer_params_v1_destroy(params);
+	return buffer;
+}
+
+static struct wl_buffer *import_shm_wlo(struct wlr_wl_backend *wl,
+		struct wlr_shm_attributes *shm) {
+	enum wl_shm_format wl_shm_format = convert_drm_format_to_wl_shm(shm->format);
+	uint32_t size = shm->stride * shm->height;
+	struct wl_shm_pool *pool = wl_shm_create_pool(wl->shm, shm->fd, shm->offset + size);
+	if (pool == NULL) {
+		return NULL;
+	}
+	struct wl_buffer *wl_buffer = wl_shm_pool_create_buffer(pool, shm->offset,
+		shm->width, shm->height, shm->stride, wl_shm_format);
+	wl_shm_pool_destroy(pool);
+	return wl_buffer;
+}
+
+static struct wlr_wl_buffer *create_wl_buffer_wlo(struct wlr_wl_backend *wl,
+		struct wlr_buffer *wlr_buffer) {
+	if (!test_buffer_wlo(wl, wlr_buffer)) {
+		return NULL;
+	}
+
+	struct wlr_dmabuf_attributes dmabuf;
+	struct wlr_shm_attributes shm;
+	struct wl_buffer *wl_buffer;
+	if (wyo_buffer_get_dmabuf(wlr_buffer, &dmabuf)) {
+		wl_buffer = import_dmabuf_wlo(wl, &dmabuf);
+	} else if (wyo_buffer_get_shm(wlr_buffer, &shm)) {
+		wl_buffer = import_shm_wlo(wl, &shm);
+	} else {
+		return NULL;
+	}
+	if (wl_buffer == NULL) {
+		return NULL;
+	}
+
+	struct wlr_wl_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		wl_buffer_destroy(wl_buffer);
+		return NULL;
+	}
+	buffer->wl_buffer = wl_buffer;
+	buffer->buffer = wyo_buffer_lock(wlr_buffer);
+	wl_list_insert(&wl->buffers, &buffer->link);
+
+	wl_buffer_add_listener(wl_buffer, &buffer_listener_wlo, buffer);
+
+	buffer->buffer_destroy.notify = buffer_handle_buffer_destroy_wlo;
+	wl_signal_add(&wlr_buffer->events.destroy, &buffer->buffer_destroy);
+
+	return buffer;
+}
+
+static struct wlr_wl_buffer *get_or_create_wl_buffer_wlo(struct wlr_wl_backend *wl,
+		struct wlr_buffer *wlr_buffer) {
+	struct wlr_wl_buffer *buffer;
+	wl_list_for_each(buffer, &wl->buffers, link) {
+		// We can only re-use a wlr_wl_buffer if the parent compositor has
+		// released it, because wl_buffer.release is per-wl_buffer, not per
+		// wl_surface.commit.
+		if (buffer->buffer == wlr_buffer && buffer->released) {
+			buffer->released = false;
+			wyo_buffer_lock(buffer->buffer);
+			return buffer;
+		}
+	}
+
+	return create_wl_buffer_wlo(wl, wlr_buffer);
+}
+
+void destroy_wl_drm_syncobj_timeline(struct wlr_wl_drm_syncobj_timeline *timeline) {
+	wp_linux_drm_syncobj_timeline_v1_destroy(timeline->wl);
+	wyo_addon_finish(&timeline->addon);
+	wl_list_remove(&timeline->link);
+	free(timeline);
+}
+
+static void drm_syncobj_timeline_addon_destroy_wlo(struct wlr_addon *addon) {
+	struct wlr_wl_drm_syncobj_timeline *timeline = wl_container_of(addon, timeline, addon);
+	destroy_wl_drm_syncobj_timeline(timeline);
+}
+
+static const struct wlr_addon_interface drm_syncobj_timeline_addon_impl_wlo = {
+	.name = "wlr_wl_drm_syncobj_timeline",
+	.destroy = drm_syncobj_timeline_addon_destroy_wlo,
+};
+
+static struct wlr_wl_drm_syncobj_timeline *get_or_create_drm_syncobj_timeline_wlo(
+		struct wlr_wl_backend *wl, struct wlr_drm_syncobj_timeline *wlr_timeline) {
+	struct wlr_addon *addon =
+		wyo_addon_find(&wlr_timeline->addons, wl, &drm_syncobj_timeline_addon_impl_wlo);
+	if (addon != NULL) {
+		struct wlr_wl_drm_syncobj_timeline *timeline = wl_container_of(addon, timeline, addon);
+		return timeline;
+	}
+
+	struct wlr_wl_drm_syncobj_timeline *timeline = calloc(1, sizeof(*timeline));
+	if (timeline == NULL) {
+		return NULL;
+	}
+
+	timeline->base = wlr_timeline;
+
+	int fd = wyo_drm_syncobj_timeline_export(wlr_timeline);
+	if (fd < 0) {
+		free(timeline);
+		return NULL;
+	}
+
+	timeline->wl = wp_linux_drm_syncobj_manager_v1_import_timeline(wl->drm_syncobj_manager_v1, fd);
+	close(fd);
+	if (timeline->wl == NULL) {
+		free(timeline);
+		return NULL;
+	}
+
+	wyo_addon_init(&timeline->addon, &wlr_timeline->addons, wl, &drm_syncobj_timeline_addon_impl_wlo);
+	wl_list_insert(&wl->drm_syncobj_timelines, &timeline->link);
+
+	return timeline;
+}
+
+static bool update_title_wlo(struct wlr_wl_output *output, const char *title) {
+	struct wyo_output *wlr_output = &output->wlr_output;
+
+	char default_title[64];
+	if (title == NULL) {
+		snprintf(default_title, sizeof(default_title), "wlroots - %s", wlr_output->name);
+		title = default_title;
+	}
+
+	char *wl_title = strdup(title);
+	if (wl_title == NULL) {
+		return false;
+	}
+
+	free(output->title);
+	output->title = wl_title;
+	return true;
+}
+
+static bool update_app_id_wlo(struct wlr_wl_output *output, const char *app_id) {
+	if (app_id == NULL) {
+		app_id = "wlroots";
+	}
+
+	char *wl_app_id = strdup(app_id);
+	if (wl_app_id == NULL) {
+		return false;
+	}
+
+	free(output->app_id);
+	output->app_id = wl_app_id;
+	return true;
+}
+
+static bool output_test_wlo(struct wyo_output *wlr_output,
+		const struct wyo_output_state *state) {
+	struct wlr_wl_output *output =
+		get_wl_output_from_output_wlo(wlr_output);
+
+	if (state->committed & WYO_OUTPUT_STATE_BUFFER) {
+		// If the size doesn't match, reject buffer (scaling is not currently
+		// supported but could be implemented with viewporter)
+		int pending_width, pending_height;
+		output_pending_resolution(wlr_output, state,
+			&pending_width, &pending_height);
+		if (state->buffer->width != pending_width ||
+				state->buffer->height != pending_height) {
+			fprintf(stderr, "Primary buffer size mismatch");
+			return false;
+		}
+		// Source crop is also not currently supported
+		struct wlr_fbox src_box;
+		output_state_get_buffer_src_box(state, &src_box);
+		if (src_box.x != 0.0 || src_box.y != 0.0 ||
+				src_box.width != (double)state->buffer->width ||
+				src_box.height != (double)state->buffer->height) {
+			fprintf(stderr, "Source crop not supported in wayland output");
+			return false;
+		}
+	}
+
+	uint32_t unsupported = state->committed & ~SUPPORTED_OUTPUT_STATE_wlo;
+	if (unsupported != 0) {
+		fprintf(stderr, "Unsupported output state fields: 0x%"PRIx32,
+			unsupported);
+		return false;
+	}
+
+	// Adaptive sync is effectively always enabled when using the Wayland
+	// backend. This is not something we have control over, so we set the state
+	// to enabled on creating the output and never allow changing it.
+	assert(wlr_output->adaptive_sync_status == WYO_OUTPUT_ADAPTIVE_SYNC_ENABLED);
+	if (state->committed & WYO_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED) {
+		if (!state->adaptive_sync_enabled) {
+			fprintf(stderr, "Disabling adaptive sync is not supported");
+			return false;
+		}
+	}
+
+	if (state->committed & WYO_OUTPUT_STATE_MODE) {
+		assert(state->mode_type == WYO_OUTPUT_STATE_MODE_CUSTOM);
+
+		if (state->custom_mode.refresh != 0) {
+			fprintf(stderr, "Refresh rates are not supported");
+			return false;
+		}
+	}
+
+	if ((state->committed & WYO_OUTPUT_STATE_BUFFER) &&
+			!test_buffer_wlo(output->backend, state->buffer)) {
+		fprintf(stderr, "Unsupported buffer format");
+		return false;
+	}
+
+	if ((state->committed & WYO_OUTPUT_STATE_SIGNAL_TIMELINE) &&
+			!(state->committed & WYO_OUTPUT_STATE_WAIT_TIMELINE)) {
+		fprintf(stderr, "Signal timeline requires a wait timeline");
+		return false;
+	}
+
+	if ((state->committed & WYO_OUTPUT_STATE_WAIT_TIMELINE) ||
+			(state->committed & WYO_OUTPUT_STATE_SIGNAL_TIMELINE)) {
+		struct wlr_dmabuf_attributes dmabuf;
+		if (!wyo_buffer_get_dmabuf(state->buffer, &dmabuf)) {
+			fprintf(stderr, "Wait/signal timelines require DMA-BUFs");
+			return false;
+		}
+	}
+
+	if (state->committed & WYO_OUTPUT_STATE_LAYERS) {
+		// If we can't use a sub-surface for a layer, then we can't use a
+		// sub-surface for any layer underneath
+		bool supported = output->backend->subcompositor != NULL;
+		for (ssize_t i = state->layers_len - 1; i >= 0; i--) {
+			struct wyo_output_layer_state *layer_state = &state->layers[i];
+			if (layer_state->buffer != NULL) {
+				int x = layer_state->dst_box.x;
+				int y = layer_state->dst_box.y;
+				int width = layer_state->dst_box.width;
+				int height = layer_state->dst_box.height;
+				bool needs_viewport = width != layer_state->buffer->width ||
+					height != layer_state->buffer->height;
+				if (!wyo_fbox_empty(&layer_state->src_box)) {
+					needs_viewport = needs_viewport ||
+						layer_state->src_box.x != 0 ||
+						layer_state->src_box.y != 0 ||
+						layer_state->src_box.width != width ||
+						layer_state->src_box.height != height;
+				}
+				if (x < 0 || y < 0 ||
+						x + width > wlr_output->width ||
+						y + height > wlr_output->height ||
+						(output->backend->viewporter == NULL && needs_viewport)) {
+					supported = false;
+				}
+				supported = supported &&
+					test_buffer_wlo(output->backend, layer_state->buffer);
+			}
+			layer_state->accepted = supported;
+		}
+	}
+
+	return true;
+}
+
+static void output_layer_handle_addon_destroy_wlo(struct wlr_addon *addon) {
+	struct wyo_wl_output_layer *layer = wl_container_of(addon, layer, addon);
+
+	wyo_addon_finish(&layer->addon);
+	if (layer->viewport != NULL) {
+		wp_viewport_destroy(layer->viewport);
+	}
+	wl_subsurface_destroy(layer->subsurface);
+	wl_surface_destroy(layer->surface);
+	free(layer);
+}
+
+static const struct wlr_addon_interface output_layer_addon_impl_wlo = {
+	.name = "wyo_wl_output_layer",
+	.destroy = output_layer_handle_addon_destroy_wlo,
+};
+
+static struct wyo_wl_output_layer *get_or_create_output_layer_wlo(
+		struct wlr_wl_output *output, struct wyo_output_layer *wlr_layer) {
+	assert(output->backend->subcompositor != NULL);
+
+	struct wyo_wl_output_layer *layer;
+	struct wlr_addon *addon = wyo_addon_find(&wlr_layer->addons, output,
+		&output_layer_addon_impl_wlo);
+	if (addon != NULL) {
+		layer = wl_container_of(addon, layer, addon);
+		return layer;
+	}
+
+	layer = calloc(1, sizeof(*layer));
+	if (layer == NULL) {
+		return NULL;
+	}
+
+	wyo_addon_init(&layer->addon, &wlr_layer->addons, output,
+		&output_layer_addon_impl_wlo);
+
+	layer->surface = wl_compositor_create_surface(output->backend->compositor);
+	layer->subsurface = wl_subcompositor_get_subsurface(
+		output->backend->subcompositor, layer->surface, output->surface);
+
+	// Set an empty input region so that input events are handled by the main
+	// surface
+	struct wl_region *region = wl_compositor_create_region(output->backend->compositor);
+	wl_surface_set_input_region(layer->surface, region);
+	wl_region_destroy(region);
+
+	if (output->backend->viewporter != NULL) {
+		layer->viewport = wp_viewporter_get_viewport(output->backend->viewporter, layer->surface);
+	}
+
+	return layer;
+}
+
+static bool has_layers_order_changed_wlo(struct wlr_wl_output *output,
+		struct wyo_output_layer_state *layers, size_t layers_len) {
+	// output_basic_check() ensures that layers_len equals the number of
+	// registered output layers
+	size_t i = 0;
+	struct wyo_output_layer *layer;
+	wl_list_for_each(layer, &output->wlr_output.layers, link) {
+		assert(i < layers_len);
+		const struct wyo_output_layer_state *layer_state = &layers[i];
+		if (layer_state->layer != layer) {
+			return true;
+		}
+		i++;
+	}
+	assert(i == layers_len);
+	return false;
+}
+
+static void output_layer_unmap_wlo(struct wyo_wl_output_layer *layer) {
+	if (!layer->mapped) {
+		return;
+	}
+
+	wl_surface_attach(layer->surface, NULL, 0, 0);
+	wl_surface_commit(layer->surface);
+	layer->mapped = false;
+}
+
+static void damage_surface_wlo(struct wl_surface *surface,
+		const pixman_region32_t *damage) {
+	if (damage == NULL) {
+		wl_surface_damage_buffer(surface,
+			0, 0, INT32_MAX, INT32_MAX);
+		return;
+	}
+
+	int rects_len;
+	const pixman_box32_t *rects = pixman_region32_rectangles(damage, &rects_len);
+	for (int i = 0; i < rects_len; i++) {
+		const pixman_box32_t *r = &rects[i];
+		wl_surface_damage_buffer(surface, r->x1, r->y1,
+			r->x2 - r->x1, r->y2 - r->y1);
+	}
+}
+
+static bool output_layer_commit_wlo(struct wlr_wl_output *output,
+		struct wyo_wl_output_layer *layer,
+		const struct wyo_output_layer_state *state) {
+	if (state->layer->dst_box.x != state->dst_box.x ||
+			state->layer->dst_box.y != state->dst_box.y) {
+		wl_subsurface_set_position(layer->subsurface, state->dst_box.x, state->dst_box.y);
+	}
+
+	if (state->buffer == NULL) {
+		output_layer_unmap_wlo(layer);
+		return true;
+	}
+
+	struct wlr_wl_buffer *buffer =
+		get_or_create_wl_buffer_wlo(output->backend, state->buffer);
+	if (buffer == NULL) {
+		return false;
+	}
+
+	if (layer->viewport != NULL &&
+			(state->layer->dst_box.width != state->dst_box.width ||
+			state->layer->dst_box.height != state->dst_box.height)) {
+		wp_viewport_set_destination(layer->viewport, state->dst_box.width, state->dst_box.height);
+	}
+	if (layer->viewport != NULL && !wyo_fbox_equal(&state->layer->src_box, &state->src_box)) {
+		struct wlr_fbox src_box = state->src_box;
+		if (wyo_fbox_empty(&src_box)) {
+			// -1 resets the box
+			src_box = (struct wlr_fbox){
+				.x = -1,
+				.y = -1,
+				.width = -1,
+				.height = -1,
+			};
+		}
+		wp_viewport_set_source(layer->viewport,
+			wl_fixed_from_double(src_box.x),
+			wl_fixed_from_double(src_box.y),
+			wl_fixed_from_double(src_box.width),
+			wl_fixed_from_double(src_box.height));
+	}
+
+	wl_surface_attach(layer->surface, buffer->wl_buffer, 0, 0);
+	damage_surface_wlo(layer->surface, state->damage);
+	wl_surface_commit(layer->surface);
+	layer->mapped = true;
+	return true;
+}
+
+static bool commit_layers_wlo(struct wlr_wl_output *output,
+		struct wyo_output_layer_state *layers, size_t layers_len) {
+	if (output->backend->subcompositor == NULL) {
+		return true;
+	}
+
+	bool reordered = has_layers_order_changed_wlo(output, layers, layers_len);
+
+	struct wyo_wl_output_layer *prev_layer = NULL;
+	for (size_t i = 0; i < layers_len; i++) {
+		struct wyo_wl_output_layer *layer =
+			get_or_create_output_layer_wlo(output, layers[i].layer);
+		if (layer == NULL) {
+			return false;
+		}
+
+		if (!layers[i].accepted) {
+			output_layer_unmap_wlo(layer);
+			continue;
+		}
+
+		if (prev_layer != NULL && reordered) {
+			wl_subsurface_place_above(layer->subsurface,
+				prev_layer->surface);
+		}
+
+		if (!output_layer_commit_wlo(output, layer, &layers[i])) {
+			return false;
+		}
+
+		prev_layer = layer;
+	}
+
+	return true;
+}
+
+static void unmap_callback_handle_done_wlo(void *data, struct wl_callback *callback,
+		uint32_t cb_data) {
+	struct wlr_wl_output *output = data;
+	output->unmap_callback = NULL;
+	wl_callback_destroy(callback);
+}
+
+static const struct wl_callback_listener unmap_callback_listener_wlo = {
+	.done = unmap_callback_handle_done_wlo,
+};
+
+static bool output_commit_wlo(struct wyo_output *wlr_output, const struct wyo_output_state *state) {
+	struct wlr_wl_output *output = get_wl_output_from_output_wlo(wlr_output);
+
+	if (!output_test_wlo(wlr_output, state)) {
+		return false;
+	}
+
+	struct wlr_wl_backend *wl = output->backend;
+
+	bool pending_enabled = output_pending_enabled(wlr_output, state);
+
+	if (wlr_output->enabled && !pending_enabled) {
+		if (output->own_surface) {
+			output->unmap_callback = wl_display_sync(output->backend->remote_display);
+			if (output->unmap_callback == NULL) {
+				return false;
+			}
+			wl_callback_add_listener(output->unmap_callback, &unmap_callback_listener_wlo, output);
+		}
+
+		wl_surface_attach(output->surface, NULL, 0, 0);
+		wl_surface_commit(output->surface);
+
+		output->initialized = false;
+		output->configured = false;
+		output->has_configure_serial = false;
+		output->requested_width = output->requested_height = 0;
+	} else if (output->own_surface && pending_enabled && !output->initialized) {
+		xdg_toplevel_set_title(output->xdg_toplevel, output->title);
+		xdg_toplevel_set_app_id(output->xdg_toplevel, output->app_id);
+		wl_surface_commit(output->surface);
+		output->initialized = true;
+
+		struct wl_event_queue *display_queue =
+			wl_proxy_get_queue((struct wl_proxy *)wl->remote_display);
+		wl_proxy_set_queue((struct wl_proxy *)output->xdg_surface, wl->busy_loop_queue);
+		wl_proxy_set_queue((struct wl_proxy *)output->xdg_toplevel, wl->busy_loop_queue);
+
+		wl_display_flush(wl->remote_display);
+		while (!output->configured) {
+			if (wl_display_dispatch_queue(wl->remote_display, wl->busy_loop_queue) == -1) {
+				fprintf(stderr, "wl_display_dispatch_queue() failed");
+				break;
+			}
+		}
+
+		wl_proxy_set_queue((struct wl_proxy *)output->xdg_surface, display_queue);
+		wl_proxy_set_queue((struct wl_proxy *)output->xdg_toplevel, display_queue);
+
+		if (!output->configured) {
+			return false;
+		}
+	}
+
+	struct wlr_wl_buffer *buffer = NULL;
+	if (state->committed & WYO_OUTPUT_STATE_BUFFER) {
+		const pixman_region32_t *damage = NULL;
+		if (state->committed & WYO_OUTPUT_STATE_DAMAGE) {
+			damage = &state->damage;
+		}
+
+		struct wlr_buffer *wlr_buffer = state->buffer;
+		buffer = get_or_create_wl_buffer_wlo(wl, wlr_buffer);
+		if (buffer == NULL) {
+			return false;
+		}
+
+		wl_surface_attach(output->surface, buffer->wl_buffer, 0, 0);
+		damage_surface_wlo(output->surface, damage);
+	}
+
+	if (state->committed & WYO_OUTPUT_STATE_WAIT_TIMELINE) {
+		struct wlr_wl_drm_syncobj_timeline *wait_timeline =
+			get_or_create_drm_syncobj_timeline_wlo(wl, state->wait_timeline);
+
+		struct wlr_wl_drm_syncobj_timeline *signal_timeline;
+		uint64_t signal_point;
+		if (state->committed & WYO_OUTPUT_STATE_SIGNAL_TIMELINE) {
+			signal_timeline = get_or_create_drm_syncobj_timeline_wlo(wl, state->signal_timeline);
+			signal_point = state->signal_point;
+		} else {
+			if (buffer->fallback_signal_timeline == NULL) {
+				buffer->fallback_signal_timeline =
+					wyo_drm_syncobj_timeline_create(wl->drm_fd);
+				if (buffer->fallback_signal_timeline == NULL) {
+					return false;
+				}
+			}
+			signal_timeline =
+				get_or_create_drm_syncobj_timeline_wlo(wl, buffer->fallback_signal_timeline);
+			signal_point = ++buffer->fallback_signal_point;
+		}
+
+		if (wait_timeline == NULL || signal_timeline == NULL) {
+			return false;
+		}
+
+		if (output->drm_syncobj_surface_v1 == NULL) {
+			output->drm_syncobj_surface_v1 = wp_linux_drm_syncobj_manager_v1_get_surface(
+				wl->drm_syncobj_manager_v1, output->surface);
+			if (output->drm_syncobj_surface_v1 == NULL) {
+				return false;
+			}
+		}
+
+		uint32_t wait_point_hi = state->wait_point >> 32;
+		uint32_t wait_point_lo = state->wait_point & UINT32_MAX;
+		uint32_t signal_point_hi = signal_point >> 32;
+		uint32_t signal_point_lo = signal_point & UINT32_MAX;
+
+		wp_linux_drm_syncobj_surface_v1_set_acquire_point(output->drm_syncobj_surface_v1,
+			wait_timeline->wl, wait_point_hi, wait_point_lo);
+		wp_linux_drm_syncobj_surface_v1_set_release_point(output->drm_syncobj_surface_v1,
+			signal_timeline->wl, signal_point_hi, signal_point_lo);
+
+		if (!wyo_drm_syncobj_timeline_waiter_init(&buffer->drm_syncobj_waiter,
+				signal_timeline->base, signal_point, 0, wl->event_loop,
+				buffer_handle_drm_syncobj_ready_wlo)) {
+			return false;
+		}
+		buffer->has_drm_syncobj_waiter = true;
+	} else {
+		if (output->drm_syncobj_surface_v1 != NULL) {
+			wp_linux_drm_syncobj_surface_v1_destroy(output->drm_syncobj_surface_v1);
+			output->drm_syncobj_surface_v1 = NULL;
+		}
+	}
+
+	if ((state->committed & WYO_OUTPUT_STATE_LAYERS) &&
+			!commit_layers_wlo(output, state->layers, state->layers_len)) {
+		return false;
+	}
+
+	if (pending_enabled) {
+		if (output->frame_callback != NULL) {
+			wl_callback_destroy(output->frame_callback);
+		}
+		output->frame_callback = wl_surface_frame(output->surface);
+		wl_callback_add_listener(output->frame_callback, &frame_listener_wlo, output);
+
+		struct wp_presentation_feedback *wp_feedback = NULL;
+		if (wl->presentation != NULL) {
+			wp_feedback = wp_presentation_feedback(wl->presentation, output->surface);
+		}
+
+		if (output->has_configure_serial) {
+			xdg_surface_ack_configure(output->xdg_surface, output->configure_serial);
+			output->has_configure_serial = false;
+		}
+
+		wl_surface_commit(output->surface);
+
+		if (wp_feedback != NULL) {
+			struct wlr_wl_presentation_feedback *feedback =
+				calloc(1, sizeof(*feedback));
+			if (feedback == NULL) {
+				wp_presentation_feedback_destroy(wp_feedback);
+				return false;
+			}
+			feedback->output = output;
+			feedback->feedback = wp_feedback;
+			feedback->commit_seq = output->wlr_output.commit_seq + 1;
+			wl_list_insert(&output->presentation_feedbacks, &feedback->link);
+
+			wp_presentation_feedback_add_listener(wp_feedback,
+				&presentation_feedback_listener_wlo, feedback);
+		} else {
+			struct wyo_output_event_present present_event = {
+				.commit_seq = wlr_output->commit_seq + 1,
+				.presented = true,
+			};
+			output_defer_present(wlr_output, present_event);
+		}
+	}
+
+	wl_display_flush(wl->remote_display);
+
+	return true;
+}
+
+static bool output_set_cursor_wlo(struct wyo_output *wlr_output,
+		struct wlr_buffer *wlr_buffer, int hotspot_x, int hotspot_y) {
+	struct wlr_wl_output *output = get_wl_output_from_output_wlo(wlr_output);
+	struct wlr_wl_backend *backend = output->backend;
+
+	output->cursor.hotspot_x = hotspot_x;
+	output->cursor.hotspot_y = hotspot_y;
+
+	if (output->cursor.surface == NULL) {
+		output->cursor.surface =
+			wl_compositor_create_surface(backend->compositor);
+	}
+	struct wl_surface *surface = output->cursor.surface;
+
+	if (wlr_buffer != NULL) {
+		struct wlr_wl_buffer *buffer =
+			get_or_create_wl_buffer_wlo(output->backend, wlr_buffer);
+		if (buffer == NULL) {
+			return false;
+		}
+
+		wl_surface_attach(surface, buffer->wl_buffer, 0, 0);
+		wl_surface_damage_buffer(surface, 0, 0, INT32_MAX, INT32_MAX);
+		wl_surface_commit(surface);
+	} else {
+		wl_surface_attach(surface, NULL, 0, 0);
+		wl_surface_commit(surface);
+	}
+
+	update_wl_output_cursor(output);
+	wl_display_flush(backend->remote_display);
+	return true;
+}
+
+static const struct wlr_drm_format_set *output_get_formats_wlo(
+		struct wyo_output *wlr_output, uint32_t buffer_caps) {
+	struct wlr_wl_output *output = get_wl_output_from_output_wlo(wlr_output);
+	if (buffer_caps & WLR_BUFFER_CAP_DMABUF) {
+		return &output->backend->linux_dmabuf_v1_formats;
+	} else if (buffer_caps & WLR_BUFFER_CAP_SHM) {
+		return &output->backend->shm_formats;
+	}
+	return NULL;
+}
+
+static void output_destroy_wlo(struct wyo_output *wlr_output) {
+	struct wlr_wl_output *output = get_wl_output_from_output_wlo(wlr_output);
+	if (output == NULL) {
+		return;
+	}
+
+	wyo_output_finish(wlr_output);
+
+	wl_list_remove(&output->link);
+
+	if (output->cursor.surface) {
+		wl_surface_destroy(output->cursor.surface);
+	}
+
+	if (output->frame_callback) {
+		wl_callback_destroy(output->frame_callback);
+	}
+
+	struct wlr_wl_presentation_feedback *feedback, *feedback_tmp;
+	wl_list_for_each_safe(feedback, feedback_tmp,
+			&output->presentation_feedbacks, link) {
+		presentation_feedback_destroy_wlo(feedback);
+	}
+
+	if (output->unmap_callback) {
+		wl_callback_destroy(output->unmap_callback);
+	}
+
+	if (output->drm_syncobj_surface_v1) {
+		wp_linux_drm_syncobj_surface_v1_destroy(output->drm_syncobj_surface_v1);
+	}
+	if (output->zxdg_toplevel_decoration_v1) {
+		zxdg_toplevel_decoration_v1_destroy(output->zxdg_toplevel_decoration_v1);
+	}
+	if (output->xdg_toplevel) {
+		xdg_toplevel_destroy(output->xdg_toplevel);
+	}
+	if (output->xdg_surface) {
+		xdg_surface_destroy(output->xdg_surface);
+	}
+	if (output->own_surface) {
+		wl_surface_destroy(output->surface);
+	}
+	wl_display_flush(output->backend->remote_display);
+
+	free(output->title);
+	free(output->app_id);
+
+	free(output);
+}
+
+void update_wl_output_cursor(struct wlr_wl_output *output) {
+	struct wlr_wl_pointer *pointer = output->cursor.pointer;
+	if (pointer) {
+		assert(pointer->output == output);
+		assert(output->enter_serial);
+
+		struct wlr_wl_seat *seat = pointer->seat;
+		wl_pointer_set_cursor(seat->wl_pointer, output->enter_serial,
+			output->cursor.surface, output->cursor.hotspot_x,
+			output->cursor.hotspot_y);
+	}
+}
+
+static bool output_move_cursor_wlo(struct wyo_output *_output, int x, int y) {
+	// TODO: only return true if x == current x and y == current y
+	return true;
+}
+
+static const struct wyo_output_impl output_impl_wlo = {
+	.destroy = output_destroy_wlo,
+	.test = output_test_wlo,
+	.commit = output_commit_wlo,
+	.set_cursor = output_set_cursor_wlo,
+	.move_cursor = output_move_cursor_wlo,
+	.get_cursor_formats = output_get_formats_wlo,
+	.get_primary_formats = output_get_formats_wlo,
+};
+
+bool wyo_output_is_wl(struct wyo_output *wlr_output) {
+	return wlr_output->impl == &output_impl_wlo;
+}
+
+static void xdg_surface_handle_configure_wlo(void *data,
+		struct xdg_surface *xdg_surface, uint32_t serial) {
+	struct wlr_wl_output *output = data;
+	assert(output && output->xdg_surface == xdg_surface);
+
+	int32_t req_width = output->wlr_output.width;
+	int32_t req_height = output->wlr_output.height;
+	if (output->requested_width > 0) {
+		req_width = output->requested_width;
+		output->requested_width = 0;
+	}
+	if (output->requested_height > 0) {
+		req_height = output->requested_height;
+		output->requested_height = 0;
+	}
+
+	if (output->unmap_callback != NULL) {
+		return;
+	}
+
+	output->configured = true;
+	output->has_configure_serial = true;
+	output->configure_serial = serial;
+
+	if (!output->wlr_output.enabled) {
+		// We're waiting for a configure event after an initial commit to enable
+		// the output. Do not notify the compositor about the requested state.
+		return;
+	}
+
+	struct wyo_output_state state;
+	wyo_output_state_init(&state);
+	wyo_output_state_set_custom_mode(&state, req_width, req_height, 0);
+	wyo_output_send_request_state(&output->wlr_output, &state);
+	wyo_output_state_finish(&state);
+}
+
+static const struct xdg_surface_listener xdg_surface_listener_wlo = {
+	.configure = xdg_surface_handle_configure_wlo,
+};
+
+static void xdg_toplevel_handle_configure_wlo(void *data,
+		struct xdg_toplevel *xdg_toplevel,
+		int32_t width, int32_t height, struct wl_array *states) {
+	struct wlr_wl_output *output = data;
+	assert(output && output->xdg_toplevel == xdg_toplevel);
+
+	if (width > 0) {
+		output->requested_width = width;
+	}
+	if (height > 0) {
+		output->requested_height = height;
+	}
+}
+
+static void xdg_toplevel_handle_close_wlo(void *data,
+		struct xdg_toplevel *xdg_toplevel) {
+	struct wlr_wl_output *output = data;
+	assert(output && output->xdg_toplevel == xdg_toplevel);
+
+	wyo_output_destroy(&output->wlr_output);
+}
+
+static const struct xdg_toplevel_listener xdg_toplevel_listener_wlo = {
+	.configure = xdg_toplevel_handle_configure_wlo,
+	.close = xdg_toplevel_handle_close_wlo,
+};
+
+static struct wlr_wl_output *output_create_wlo(struct wlr_wl_backend *backend,
+		struct wl_surface *surface) {
+	struct wlr_wl_output *output = calloc(1, sizeof(*output));
+	if (output == NULL) {
+		fprintf(stderr, "Failed to allocate wlr_wl_output");
+		return NULL;
+	}
+	struct wyo_output *wlr_output = &output->wlr_output;
+
+	struct wyo_output_state state;
+	wyo_output_state_init(&state);
+	wyo_output_state_set_custom_mode(&state, 1280, 720, 0);
+
+	wyo_output_init(wlr_output, &backend->backend, &output_impl_wlo,
+		backend->event_loop, &state);
+	wyo_output_state_finish(&state);
+
+	wlr_output->adaptive_sync_status = WYO_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+
+	size_t output_num = ++last_output_num_wlo;
+
+	char name[64];
+	snprintf(name, sizeof(name), "WL-%zu", output_num);
+	wyo_output_set_name(wlr_output, name);
+
+	char description[128];
+	snprintf(description, sizeof(description), "Wayland output %zu", output_num);
+	wyo_output_set_description(wlr_output, description);
+
+	output->surface = surface;
+	output->backend = backend;
+	wl_list_init(&output->presentation_feedbacks);
+
+	wl_proxy_set_tag((struct wl_proxy *)output->surface, &surface_tag_wlo);
+	wl_surface_set_user_data(output->surface, output);
+
+	wl_list_insert(&backend->outputs, &output->link);
+
+	return output;
+}
+
+static void output_start_wlo(struct wlr_wl_output *output) {
+	struct wyo_output *wlr_output = &output->wlr_output;
+	struct wlr_wl_backend *backend = output->backend;
+
+	wl_signal_emit_mutable(&backend->backend.events.new_output, wlr_output);
+
+	struct wlr_wl_seat *seat;
+	wl_list_for_each(seat, &backend->seats, link) {
+		if (seat->wl_pointer) {
+			create_pointer(seat, output);
+		}
+	}
+}
+
+struct wyo_output *wyo_wl_output_create(struct wlr_backend *wlr_backend) {
+	struct wlr_wl_backend *backend = get_wl_backend_from_backend(wlr_backend);
+	if (!backend->started) {
+		++backend->requested_outputs;
+		return NULL;
+	}
+
+	struct wl_surface *surface = wl_compositor_create_surface(backend->compositor);
+	if (surface == NULL) {
+		fprintf(stderr, "Could not create output surface");
+		return NULL;
+	}
+
+	struct wlr_wl_output *output = output_create_wlo(backend, surface);
+	if (output == NULL) {
+		wl_surface_destroy(surface);
+		return NULL;
+	}
+
+	output->own_surface = true;
+
+	output->xdg_surface =
+		xdg_wm_base_get_xdg_surface(backend->xdg_wm_base, output->surface);
+	if (!output->xdg_surface) {
+		fprintf(stderr, "Could not get xdg surface");
+		goto error;
+	}
+
+	output->xdg_toplevel =
+		xdg_surface_get_toplevel(output->xdg_surface);
+	if (!output->xdg_toplevel) {
+		fprintf(stderr, "Could not get xdg toplevel");
+		goto error;
+	}
+
+	if (backend->zxdg_decoration_manager_v1) {
+		output->zxdg_toplevel_decoration_v1 =
+			zxdg_decoration_manager_v1_get_toplevel_decoration(
+			backend->zxdg_decoration_manager_v1, output->xdg_toplevel);
+		if (!output->zxdg_toplevel_decoration_v1) {
+			fprintf(stderr, "Could not get xdg toplevel decoration");
+			goto error;
+		}
+		zxdg_toplevel_decoration_v1_set_mode(output->zxdg_toplevel_decoration_v1,
+			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
+
+	if (!update_title_wlo(output, NULL)) {
+		fprintf(stderr, "Could not allocate xdg toplevel title");
+		goto error;
+	}
+	if (!update_app_id_wlo(output, NULL)) {
+		fprintf(stderr, "Could not allocate xdg toplevel app_id");
+		goto error;
+	}
+
+	xdg_surface_add_listener(output->xdg_surface,
+			&xdg_surface_listener_wlo, output);
+	xdg_toplevel_add_listener(output->xdg_toplevel,
+			&xdg_toplevel_listener_wlo, output);
+
+	wl_display_flush(backend->remote_display);
+
+	output_start_wlo(output);
+
+	// TODO: let the compositor do this bit
+	if (backend->activation_v1 && backend->activation_token) {
+		xdg_activation_v1_activate(backend->activation_v1,
+				backend->activation_token, output->surface);
+	}
+
+	return &output->wlr_output;
+
+error:
+	wyo_output_destroy(&output->wlr_output);
+	return NULL;
+}
+
+struct wyo_output *wyo_wl_output_create_from_surface(struct wlr_backend *wlr_backend,
+		struct wl_surface *surface) {
+	struct wlr_wl_backend *backend = get_wl_backend_from_backend(wlr_backend);
+	assert(backend->started);
+
+	struct wlr_wl_output *output = output_create_wlo(backend, surface);
+	if (output == NULL) {
+		wl_surface_destroy(surface);
+		return NULL;
+	}
+
+	output_start_wlo(output);
+
+	return &output->wlr_output;
+}
+
+void wyo_wl_output_set_title(struct wyo_output *output, const char *title) {
+	struct wlr_wl_output *wl_output = get_wl_output_from_output_wlo(output);
+	assert(wl_output->xdg_toplevel != NULL);
+
+	if (update_title_wlo(wl_output, title) && wl_output->initialized) {
+		xdg_toplevel_set_title(wl_output->xdg_toplevel, wl_output->title);
+		wl_display_flush(wl_output->backend->remote_display);
+	}
+}
+
+void wyo_wl_output_set_app_id(struct wyo_output *output, const char *app_id) {
+	struct wlr_wl_output *wl_output = get_wl_output_from_output_wlo(output);
+	assert(wl_output->xdg_toplevel != NULL);
+
+	if (update_app_id_wlo(wl_output, app_id) && wl_output->initialized) {
+		xdg_toplevel_set_app_id(wl_output->xdg_toplevel, wl_output->app_id);
+		wl_display_flush(wl_output->backend->remote_display);
+	}
+}
+
+struct wl_surface *wyo_wl_output_get_surface(struct wyo_output *output) {
+	struct wlr_wl_output *wl_output = get_wl_output_from_output_wlo(output);
+	return wl_output->surface;
+}
+
+static struct wlr_wl_pointer *output_get_pointer_wlp(struct wlr_wl_output *output,
+		const struct wl_pointer *wl_pointer) {
+	struct wlr_wl_seat *seat;
+	wl_list_for_each(seat, &output->backend->seats, link) {
+		if (seat->wl_pointer != wl_pointer) {
+			continue;
+		}
+
+		struct wlr_wl_pointer *pointer;
+		wl_list_for_each(pointer, &seat->pointers, link) {
+			if (pointer->output == output) {
+				return pointer;
+			}
+		}
+	}
+
+	return NULL;
+}
+
+static void pointer_handle_enter_wlp(void *data, struct wl_pointer *wl_pointer,
+		uint32_t serial, struct wl_surface *surface, wl_fixed_t sx,
+		wl_fixed_t sy) {
+	struct wlr_wl_seat *seat = data;
+	if (surface == NULL) {
+		return;
+	}
+
+	struct wlr_wl_output *output = get_wl_output_from_surface(seat->backend, surface);
+	if (output == NULL) {
+		return;
+	}
+
+	struct wlr_wl_pointer *pointer = output_get_pointer_wlp(output, wl_pointer);
+	seat->active_pointer = pointer;
+
+	// Manage cursor icon/rendering on output
+	struct wlr_wl_pointer *current = output->cursor.pointer;
+	if (current && current != pointer) {
+		fprintf(stderr, "Ignoring seat '%s' pointer in favor of seat '%s'",
+			seat->name, current->seat->name);
+		return;
+	}
+
+	output->enter_serial = serial;
+	output->cursor.pointer = pointer;
+	update_wl_output_cursor(output);
+}
+
+static void pointer_handle_leave_wlp(void *data, struct wl_pointer *wl_pointer,
+		uint32_t serial, struct wl_surface *surface) {
+	struct wlr_wl_seat *seat = data;
+	if (surface == NULL) {
+		return;
+	}
+
+	struct wlr_wl_output *output = get_wl_output_from_surface(seat->backend, surface);
+	if (output == NULL) {
+		return;
+	}
+
+	if (seat->active_pointer != NULL &&
+			seat->active_pointer->output == output) {
+		seat->active_pointer = NULL;
+	}
+
+	if (output->cursor.pointer == seat->active_pointer) {
+		output->enter_serial = 0;
+		output->cursor.pointer = NULL;
+	}
+}
+
+static void pointer_handle_motion_wlp(void *data, struct wl_pointer *wl_pointer,
+		uint32_t time, wl_fixed_t sx, wl_fixed_t sy) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wyo_output *wlr_output = &pointer->output->wlr_output;
+	struct wlr_pointer_motion_absolute_event event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.x = wl_fixed_to_double(sx) / wlr_output->width,
+		.y = wl_fixed_to_double(sy) / wlr_output->height,
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.motion_absolute, &event);
+}
+
+static void pointer_handle_button_wlp(void *data, struct wl_pointer *wl_pointer,
+		uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wlr_pointer_button_event event = {
+		.pointer = &pointer->wlr_pointer,
+		.button = button,
+		.state = state,
+		.time_msec = time,
+	};
+	wyo_pointer_notify_button(&pointer->wlr_pointer, &event);
+}
+
+static void pointer_handle_axis_wlp(void *data, struct wl_pointer *wl_pointer,
+		uint32_t time, uint32_t axis, wl_fixed_t value) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wlr_pointer_axis_event event = {
+		.pointer = &pointer->wlr_pointer,
+		.delta = wl_fixed_to_double(value),
+		.delta_discrete = pointer->axis_discrete,
+		.orientation = axis,
+		.time_msec = time,
+		.source = pointer->axis_source,
+		.relative_direction = pointer->axis_relative_direction,
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.axis, &event);
+
+	pointer->axis_discrete = 0;
+}
+
+static void pointer_handle_frame_wlp(void *data, struct wl_pointer *wl_pointer) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.frame,
+		&pointer->wlr_pointer);
+}
+
+static void pointer_handle_axis_source_wlp(void *data,
+		struct wl_pointer *wl_pointer, uint32_t axis_source) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	pointer->axis_source = axis_source;
+}
+
+static void pointer_handle_axis_stop_wlp(void *data, struct wl_pointer *wl_pointer,
+		uint32_t time, uint32_t axis) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wlr_pointer_axis_event event = {
+		.pointer = &pointer->wlr_pointer,
+		.delta = 0,
+		.delta_discrete = 0,
+		.orientation = axis,
+		.time_msec = time,
+		.source = pointer->axis_source,
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.axis, &event);
+}
+
+static void pointer_handle_axis_discrete_wlp(void *data,
+		struct wl_pointer *wl_pointer, uint32_t axis, int32_t discrete) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	pointer->axis_discrete = discrete * WLR_POINTER_AXIS_DISCRETE_STEP;
+}
+
+static void pointer_handle_axis_value120_wlp(void *data,
+		struct wl_pointer *wl_pointer, uint32_t axis, int32_t value120) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	pointer->axis_discrete = value120;
+}
+
+static void pointer_handle_axis_relative_direction_wlp(void *data,
+		struct wl_pointer *wl_pointer, uint32_t axis, uint32_t direction) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	pointer->axis_relative_direction = direction;
+}
+
+static const struct wl_pointer_listener pointer_listener_wlp = {
+	.enter = pointer_handle_enter_wlp,
+	.leave = pointer_handle_leave_wlp,
+	.motion = pointer_handle_motion_wlp,
+	.button = pointer_handle_button_wlp,
+	.axis = pointer_handle_axis_wlp,
+	.frame = pointer_handle_frame_wlp,
+	.axis_source = pointer_handle_axis_source_wlp,
+	.axis_stop = pointer_handle_axis_stop_wlp,
+	.axis_discrete = pointer_handle_axis_discrete_wlp,
+	.axis_value120 = pointer_handle_axis_value120_wlp,
+	.axis_relative_direction = pointer_handle_axis_relative_direction_wlp,
+};
+
+static void gesture_swipe_begin_wlp(void *data,
+		struct zwp_pointer_gesture_swipe_v1 *zwp_pointer_gesture_swipe_v1,
+		uint32_t serial, uint32_t time, struct wl_surface *surface,
+		uint32_t fingers) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	pointer->fingers = fingers;
+
+	struct wlr_pointer_swipe_begin_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.fingers = fingers,
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.swipe_begin, &wlr_event);
+}
+
+static void gesture_swipe_update_wlp(void *data,
+		struct zwp_pointer_gesture_swipe_v1 *zwp_pointer_gesture_swipe_v1,
+		uint32_t time, wl_fixed_t dx, wl_fixed_t dy) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wlr_pointer_swipe_update_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.fingers = pointer->fingers,
+		.dx = wl_fixed_to_double(dx),
+		.dy = wl_fixed_to_double(dy),
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.swipe_update, &wlr_event);
+}
+
+static void gesture_swipe_end_wlp(void *data,
+		struct zwp_pointer_gesture_swipe_v1 *zwp_pointer_gesture_swipe_v1,
+		uint32_t serial, uint32_t time, int32_t cancelled) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wlr_pointer_swipe_end_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.cancelled = cancelled,
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.swipe_end, &wlr_event);
+}
+
+static const struct zwp_pointer_gesture_swipe_v1_listener gesture_swipe_impl_wlp = {
+	.begin = gesture_swipe_begin_wlp,
+	.update = gesture_swipe_update_wlp,
+	.end = gesture_swipe_end_wlp,
+};
+
+static void gesture_pinch_begin_wlp(void *data,
+		struct zwp_pointer_gesture_pinch_v1 *zwp_pointer_gesture_pinch_v1,
+		uint32_t serial, uint32_t time, struct wl_surface *surface,
+		uint32_t fingers) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	pointer->fingers = fingers;
+
+	struct wlr_pointer_pinch_begin_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.fingers = pointer->fingers,
+	};
+
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.pinch_begin, &wlr_event);
+}
+
+static void gesture_pinch_update_wlp(void *data,
+		struct zwp_pointer_gesture_pinch_v1 *zwp_pointer_gesture_pinch_v1,
+		uint32_t time, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t scale,
+		wl_fixed_t rotation) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wlr_pointer_pinch_update_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.fingers = pointer->fingers,
+		.dx = wl_fixed_to_double(dx),
+		.dy = wl_fixed_to_double(dy),
+		.scale = wl_fixed_to_double(scale),
+		.rotation = wl_fixed_to_double(rotation),
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.pinch_update, &wlr_event);
+}
+
+static void gesture_pinch_end_wlp(void *data,
+		struct zwp_pointer_gesture_pinch_v1 *zwp_pointer_gesture_pinch_v1,
+		uint32_t serial, uint32_t time, int32_t cancelled) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wlr_pointer_pinch_end_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.cancelled = cancelled,
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.pinch_end, &wlr_event);
+}
+
+static const struct zwp_pointer_gesture_pinch_v1_listener gesture_pinch_impl_wlp = {
+	.begin = gesture_pinch_begin_wlp,
+	.update = gesture_pinch_update_wlp,
+	.end = gesture_pinch_end_wlp,
+};
+
+static void gesture_hold_begin_wlp(void *data,
+		struct zwp_pointer_gesture_hold_v1 *zwp_pointer_gesture_hold_v1,
+		uint32_t serial, uint32_t time, struct wl_surface *surface,
+		uint32_t fingers) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	pointer->fingers = fingers;
+
+	struct wlr_pointer_hold_begin_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.fingers = fingers,
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.hold_begin, &wlr_event);
+}
+
+static void gesture_hold_end_wlp(void *data,
+		struct zwp_pointer_gesture_hold_v1 *zwp_pointer_gesture_hold_v1,
+		uint32_t serial, uint32_t time, int32_t cancelled) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	struct wlr_pointer_hold_end_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = time,
+		.cancelled = cancelled,
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.hold_end, &wlr_event);
+}
+
+static const struct zwp_pointer_gesture_hold_v1_listener gesture_hold_impl_wlp = {
+	.begin = gesture_hold_begin_wlp,
+	.end = gesture_hold_end_wlp,
+};
+
+static void relative_pointer_handle_relative_motion_wlp(void *data,
+		struct zwp_relative_pointer_v1 *relative_pointer, uint32_t utime_hi,
+		uint32_t utime_lo, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t dx_unaccel,
+		wl_fixed_t dy_unaccel) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_pointer *pointer = seat->active_pointer;
+	if (pointer == NULL) {
+		return;
+	}
+
+	uint64_t time_usec = (uint64_t)utime_hi << 32 | utime_lo;
+
+	struct wlr_pointer_motion_event wlr_event = {
+		.pointer = &pointer->wlr_pointer,
+		.time_msec = (uint32_t)(time_usec / 1000),
+		.delta_x = wl_fixed_to_double(dx),
+		.delta_y = wl_fixed_to_double(dy),
+		.unaccel_dx = wl_fixed_to_double(dx_unaccel),
+		.unaccel_dy = wl_fixed_to_double(dy_unaccel),
+	};
+	wl_signal_emit_mutable(&pointer->wlr_pointer.events.motion, &wlr_event);
+}
+
+static const struct zwp_relative_pointer_v1_listener relative_pointer_listener_wlp = {
+	.relative_motion = relative_pointer_handle_relative_motion_wlp,
+};
+
+const struct wlr_pointer_impl wl_pointer_impl = {
+	.name = "wl-pointer",
+};
+
+static void destroy_pointer_wlp(struct wlr_wl_pointer *pointer) {
+	if (pointer->output->cursor.pointer == pointer) {
+		pointer->output->cursor.pointer = NULL;
+	}
+	if (pointer->seat->active_pointer == pointer) {
+		pointer->seat->active_pointer = NULL;
+	}
+
+	wyo_pointer_finish(&pointer->wlr_pointer);
+	wl_list_remove(&pointer->output_destroy.link);
+	wl_list_remove(&pointer->link);
+	free(pointer);
+}
+
+static void pointer_output_destroy_wlp(struct wl_listener *listener, void *data) {
+	struct wlr_wl_pointer *pointer =
+		wl_container_of(listener, pointer, output_destroy);
+	destroy_pointer_wlp(pointer);
+}
+
+void create_pointer(struct wlr_wl_seat *seat, struct wlr_wl_output *output) {
+	assert(seat->wl_pointer);
+
+	if (output_get_pointer_wlp(output, seat->wl_pointer)) {
+		fprintf(stderr,
+			"pointer for output '%s' from seat '%s' already exists",
+			output->wlr_output.name, seat->name);
+		return;
+	}
+
+	fprintf(stderr, "creating pointer for output '%s' from seat '%s'",
+		output->wlr_output.name, seat->name);
+
+	struct wlr_wl_pointer *pointer = calloc(1, sizeof(*pointer));
+	if (pointer == NULL) {
+		fprintf(stderr, "failed to allocate wlr_wl_pointer");
+		return;
+	}
+
+	char name[64] = {0};
+	snprintf(name, sizeof(name), "wayland-pointer-%s", seat->name);
+	wyo_pointer_init(&pointer->wlr_pointer, &wl_pointer_impl, name);
+
+	pointer->wlr_pointer.output_name = strdup(output->wlr_output.name);
+
+	pointer->seat = seat;
+	pointer->output = output;
+
+	wl_signal_add(&output->wlr_output.events.destroy, &pointer->output_destroy);
+	pointer->output_destroy.notify = pointer_output_destroy_wlp;
+
+	wl_signal_emit_mutable(&seat->backend->backend.events.new_input,
+		&pointer->wlr_pointer.base);
+
+	wl_list_insert(&seat->pointers, &pointer->link);
+}
+
+void init_seat_pointer(struct wlr_wl_seat *seat) {
+	assert(seat->wl_pointer);
+
+	struct wlr_wl_backend *backend = seat->backend;
+
+	wl_list_init(&seat->pointers);
+
+	struct wlr_wl_output *output;
+	wl_list_for_each(output, &backend->outputs, link) {
+		create_pointer(seat, output);
+	}
+
+	if (backend->zwp_pointer_gestures_v1) {
+		uint32_t version = zwp_pointer_gestures_v1_get_version(
+			backend->zwp_pointer_gestures_v1);
+
+		seat->gesture_swipe = zwp_pointer_gestures_v1_get_swipe_gesture(
+			backend->zwp_pointer_gestures_v1, seat->wl_pointer);
+		zwp_pointer_gesture_swipe_v1_add_listener(seat->gesture_swipe,
+			&gesture_swipe_impl_wlp, seat);
+
+		seat->gesture_pinch = zwp_pointer_gestures_v1_get_pinch_gesture(
+			backend->zwp_pointer_gestures_v1, seat->wl_pointer);
+		zwp_pointer_gesture_pinch_v1_add_listener(seat->gesture_pinch,
+			&gesture_pinch_impl_wlp, seat);
+
+		if (version >= ZWP_POINTER_GESTURES_V1_GET_HOLD_GESTURE) {
+			seat->gesture_hold = zwp_pointer_gestures_v1_get_hold_gesture(
+				backend->zwp_pointer_gestures_v1, seat->wl_pointer);
+			zwp_pointer_gesture_hold_v1_add_listener(seat->gesture_hold,
+				&gesture_hold_impl_wlp, seat);
+		}
+	}
+
+	if (backend->zwp_relative_pointer_manager_v1) {
+		seat->relative_pointer =
+			zwp_relative_pointer_manager_v1_get_relative_pointer(
+				backend->zwp_relative_pointer_manager_v1, seat->wl_pointer);
+		zwp_relative_pointer_v1_add_listener(seat->relative_pointer,
+			&relative_pointer_listener_wlp, seat);
+	}
+
+	wl_pointer_add_listener(seat->wl_pointer, &pointer_listener_wlp, seat);
+}
+
+void finish_seat_pointer(struct wlr_wl_seat *seat) {
+	assert(seat->wl_pointer);
+
+	wl_pointer_release(seat->wl_pointer);
+
+	struct wlr_wl_pointer *pointer, *tmp;
+	wl_list_for_each_safe(pointer, tmp, &seat->pointers, link) {
+		destroy_pointer_wlp(pointer);
+	}
+
+	if (seat->gesture_swipe != NULL) {
+		zwp_pointer_gesture_swipe_v1_destroy(seat->gesture_swipe);
+	}
+	if (seat->gesture_pinch != NULL) {
+		zwp_pointer_gesture_pinch_v1_destroy(seat->gesture_pinch);
+	}
+	if (seat->gesture_hold != NULL) {
+		zwp_pointer_gesture_hold_v1_destroy(seat->gesture_hold);
+	}
+	if (seat->relative_pointer != NULL) {
+		zwp_relative_pointer_v1_destroy(seat->relative_pointer);
+	}
+
+	seat->wl_pointer = NULL;
+	seat->active_pointer = NULL;
+}
+
+static void keyboard_handle_keymap_wls(void *data, struct wl_keyboard *wl_keyboard,
+		uint32_t format, int32_t fd, uint32_t size) {
+	close(fd);
+}
+
+static void keyboard_handle_enter_wls(void *data, struct wl_keyboard *wl_keyboard,
+		uint32_t serial, struct wl_surface *surface, struct wl_array *keys) {
+	struct wlr_keyboard *keyboard = data;
+
+	int64_t time_msec = get_current_time_msec();
+
+	uint32_t *keycode_ptr;
+	wl_array_for_each(keycode_ptr, keys) {
+		struct wlr_keyboard_key_event event = {
+			.keycode = *keycode_ptr,
+			.state = WL_KEYBOARD_KEY_STATE_PRESSED,
+			.time_msec = time_msec,
+			.update_state = false,
+		};
+		wyo_keyboard_notify_key(keyboard, &event);
+	}
+}
+
+static void keyboard_handle_leave_wls(void *data, struct wl_keyboard *wl_keyboard,
+		uint32_t serial, struct wl_surface *surface) {
+	struct wlr_keyboard *keyboard = data;
+
+	int64_t time_msec = get_current_time_msec();
+	while (keyboard->num_keycodes > 0) {
+		struct wlr_keyboard_key_event event = {
+			.keycode = keyboard->keycodes[keyboard->num_keycodes - 1],
+			.state = WL_KEYBOARD_KEY_STATE_RELEASED,
+			.time_msec = time_msec,
+			.update_state = false,
+		};
+		wyo_keyboard_notify_key(keyboard, &event);
+	}
+}
+
+static void keyboard_handle_key_wls(void *data, struct wl_keyboard *wl_keyboard,
+		uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
+	struct wlr_keyboard *keyboard = data;
+
+	struct wlr_keyboard_key_event wlr_event = {
+		.keycode = key,
+		.state = state,
+		.time_msec = time,
+		.update_state = false,
+	};
+	wyo_keyboard_notify_key(keyboard, &wlr_event);
+}
+
+static void keyboard_handle_modifiers_wls(void *data, struct wl_keyboard *wl_keyboard,
+		uint32_t serial, uint32_t mods_depressed, uint32_t mods_latched,
+		uint32_t mods_locked, uint32_t group) {
+	struct wlr_keyboard *keyboard = data;
+	wyo_keyboard_notify_modifiers(keyboard, mods_depressed, mods_latched,
+		mods_locked, group);
+}
+
+static void keyboard_handle_repeat_info_wls(void *data,
+		struct wl_keyboard *wl_keyboard, int32_t rate, int32_t delay) {
+	// This space is intentionally left blank
+}
+
+static const struct wl_keyboard_listener keyboard_listener_wls = {
+	.keymap = keyboard_handle_keymap_wls,
+	.enter = keyboard_handle_enter_wls,
+	.leave = keyboard_handle_leave_wls,
+	.key = keyboard_handle_key_wls,
+	.modifiers = keyboard_handle_modifiers_wls,
+	.repeat_info = keyboard_handle_repeat_info_wls
+};
+
+static const struct wlr_keyboard_impl keyboard_impl_wls = {
+	.name = "wl-keyboard",
+};
+
+void init_seat_keyboard(struct wlr_wl_seat *seat) {
+	assert(seat->wl_keyboard);
+
+	char name[128] = {0};
+	snprintf(name, sizeof(name), "wayland-keyboard-%s", seat->name);
+
+	wyo_keyboard_init(&seat->wlr_keyboard, &keyboard_impl_wls, name);
+	wl_keyboard_add_listener(seat->wl_keyboard, &keyboard_listener_wls,
+		&seat->wlr_keyboard);
+
+	wl_signal_emit_mutable(&seat->backend->backend.events.new_input,
+		&seat->wlr_keyboard.base);
+}
+
+static void touch_coordinates_to_absolute_wls(struct wlr_wl_seat *seat,
+		wl_fixed_t x, wl_fixed_t y, double *sx, double *sy) {
+	/**
+	 * TODO: multi-output touch support
+	 * Although the wayland backend supports multi-output pointers, the support
+	 * for multi-output touch has been left on the side for simplicity reasons.
+	 * If this is a feature you want/need, please open an issue on the wlroots
+	 * tracker here https://gitlab.freedesktop.org/wlroots/wlroots/-/issues
+	 */
+	struct wlr_wl_output *output, *tmp;
+	wl_list_for_each_safe(output, tmp, &seat->backend->outputs, link) {
+		*sx = wl_fixed_to_double(x) / output->wlr_output.width;
+		*sy = wl_fixed_to_double(y) / output->wlr_output.height;
+		return; // Choose the first output in the list
+	}
+
+	*sx = *sy = 0;
+}
+
+static void touch_handle_down_wls(void *data, struct wl_touch *wl_touch,
+		uint32_t serial, uint32_t time, struct wl_surface *surface,
+		int32_t id, wl_fixed_t x, wl_fixed_t y) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_touch *touch = &seat->wlr_touch;
+
+	struct wlr_wl_touch_points *points = &seat->touch_points;
+	assert(points->len != sizeof(points->ids) / sizeof(points->ids[0]));
+	points->ids[points->len++] = id;
+
+	struct wlr_touch_down_event event = {
+		.touch = touch,
+		.time_msec = time,
+		.touch_id = id,
+	};
+	touch_coordinates_to_absolute_wls(seat, x, y, &event.x, &event.y);
+	wl_signal_emit_mutable(&touch->events.down, &event);
+}
+
+static bool remove_touch_point_wls(struct wlr_wl_touch_points *points, int32_t id) {
+	size_t i = 0;
+	for (; i < points->len; i++) {
+		if (points->ids[i] == id) {
+			size_t remaining = points->len - i - 1;
+			memmove(&points->ids[i], &points->ids[i + 1], remaining * sizeof(id));
+			points->len--;
+			return true;
+		}
+	}
+	return false;
+}
+
+static void touch_handle_up_wls(void *data, struct wl_touch *wl_touch,
+		uint32_t serial, uint32_t time, int32_t id) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_touch *touch = &seat->wlr_touch;
+
+	remove_touch_point_wls(&seat->touch_points, id);
+
+	struct wlr_touch_up_event event = {
+		.touch = touch,
+		.time_msec = time,
+		.touch_id = id,
+	};
+	wl_signal_emit_mutable(&touch->events.up, &event);
+}
+
+static void touch_handle_motion_wls(void *data, struct wl_touch *wl_touch,
+		uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_touch *touch = &seat->wlr_touch;
+
+	struct wlr_touch_motion_event event = {
+		.touch = touch,
+		.time_msec = time,
+		.touch_id = id,
+	};
+
+	touch_coordinates_to_absolute_wls(seat, x, y, &event.x, &event.y);
+	wl_signal_emit_mutable(&touch->events.motion, &event);
+}
+
+static void touch_handle_frame_wls(void *data, struct wl_touch *wl_touch) {
+	struct wlr_wl_seat *seat = data;
+	wl_signal_emit_mutable(&seat->wlr_touch.events.frame, NULL);
+}
+
+static void touch_handle_cancel_wls(void *data, struct wl_touch *wl_touch) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_touch *touch = &seat->wlr_touch;
+
+	// wayland's cancel event applies to all active touch points
+	for (size_t i = 0; i < seat->touch_points.len; i++) {
+		struct wlr_touch_cancel_event event = {
+			.touch = touch,
+			.time_msec = 0,
+			.touch_id = seat->touch_points.ids[i],
+		};
+		wl_signal_emit_mutable(&touch->events.cancel, &event);
+	}
+	seat->touch_points.len = 0;
+}
+
+static void touch_handle_shape_wls(void *data, struct wl_touch *wl_touch,
+		int32_t id, wl_fixed_t major, wl_fixed_t minor) {
+	// no-op
+}
+
+static void touch_handle_orientation_wls(void *data, struct wl_touch *wl_touch,
+		int32_t id, wl_fixed_t orientation) {
+	// no-op
+}
+
+static const struct wl_touch_listener touch_listener_wls = {
+	.down = touch_handle_down_wls,
+	.up = touch_handle_up_wls,
+	.motion = touch_handle_motion_wls,
+	.frame = touch_handle_frame_wls,
+	.cancel = touch_handle_cancel_wls,
+	.shape = touch_handle_shape_wls,
+	.orientation = touch_handle_orientation_wls,
+};
+
+static const struct wlr_touch_impl touch_impl_wls = {
+	.name = "wl-touch",
+};
+
+void init_seat_touch(struct wlr_wl_seat *seat) {
+	assert(seat->wl_touch);
+
+	char name[128] = {0};
+	snprintf(name, sizeof(name), "wayland-touch-%s", seat->name);
+
+	wyo_touch_init(&seat->wlr_touch, &touch_impl_wls, name);
+
+	struct wlr_wl_output *output;
+	wl_list_for_each(output, &seat->backend->outputs, link) {
+		/* Multi-output touch not supported */
+		seat->wlr_touch.output_name = strdup(output->wlr_output.name);
+		break;
+	}
+
+	wl_touch_add_listener(seat->wl_touch, &touch_listener_wls, seat);
+	wl_signal_emit_mutable(&seat->backend->backend.events.new_input,
+		&seat->wlr_touch.base);
+}
+
+static const struct wl_seat_listener seat_listener_wls;
+
+bool create_wl_seat(struct wl_seat *wl_seat, struct wlr_wl_backend *wl,
+		uint32_t global_name) {
+	struct wlr_wl_seat *seat = calloc(1, sizeof(*seat));
+	if (!seat) {
+		fprintf(stderr, "Allocation failed");
+		return false;
+	}
+	seat->wl_seat = wl_seat;
+	seat->backend = wl;
+	seat->global_name = global_name;
+	wl_list_insert(&wl->seats, &seat->link);
+	wl_seat_add_listener(wl_seat, &seat_listener_wls, seat);
+	return true;
+}
+
+void destroy_wl_seat(struct wlr_wl_seat *seat) {
+	if (seat->wl_touch) {
+		wl_touch_release(seat->wl_touch);
+		wyo_touch_finish(&seat->wlr_touch);
+	}
+	if (seat->wl_pointer) {
+		finish_seat_pointer(seat);
+	}
+	if (seat->wl_keyboard) {
+		wl_keyboard_release(seat->wl_keyboard);
+
+		if (seat->backend->started) {
+			wyo_keyboard_finish(&seat->wlr_keyboard);
+		}
+	}
+	if (seat->zwp_tablet_seat_v2) {
+		finish_seat_tablet(seat);
+	}
+
+	free(seat->name);
+	assert(seat->wl_seat);
+	wl_seat_destroy(seat->wl_seat);
+
+	wl_list_remove(&seat->link);
+	free(seat);
+}
+
+bool wlr_input_device_is_wl(struct wlr_input_device *dev) {
+	switch (dev->type) {
+	case WLR_INPUT_DEVICE_KEYBOARD:
+		return wyo_keyboard_from_input_device(dev)->impl == &keyboard_impl_wls;
+	case WLR_INPUT_DEVICE_POINTER:
+		return wyo_pointer_from_input_device(dev)->impl == &wl_pointer_impl;
+	case WLR_INPUT_DEVICE_TOUCH:
+		return wyo_touch_from_input_device(dev)->impl == &touch_impl_wls;
+	case WLR_INPUT_DEVICE_TABLET:
+		return wyo_tablet_from_input_device(dev)-> impl == &wl_tablet_impl;
+	case WLR_INPUT_DEVICE_TABLET_PAD:
+		return wyo_tablet_pad_from_input_device(dev)->impl == &wl_tablet_pad_impl;
+	default:
+		return false;
+	}
+}
+
+static void seat_handle_capabilities_wls(void *data, struct wl_seat *wl_seat,
+		enum wl_seat_capability caps) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_wl_backend *backend = seat->backend;
+
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && seat->wl_pointer == NULL) {
+		fprintf(stderr, "seat '%s' offering pointer", seat->name);
+
+		seat->wl_pointer = wl_seat_get_pointer(wl_seat);
+		init_seat_pointer(seat);
+	}
+	if (!(caps & WL_SEAT_CAPABILITY_POINTER) && seat->wl_pointer != NULL) {
+		fprintf(stderr, "seat '%s' dropping pointer", seat->name);
+		finish_seat_pointer(seat);
+	}
+
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && seat->wl_keyboard == NULL) {
+		fprintf(stderr, "seat '%s' offering keyboard", seat->name);
+
+		struct wl_keyboard *wl_keyboard = wl_seat_get_keyboard(wl_seat);
+		seat->wl_keyboard = wl_keyboard;
+
+		if (backend->started) {
+			init_seat_keyboard(seat);
+		}
+	}
+	if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && seat->wl_keyboard != NULL) {
+		fprintf(stderr, "seat '%s' dropping keyboard", seat->name);
+
+		wl_keyboard_release(seat->wl_keyboard);
+		wyo_keyboard_finish(&seat->wlr_keyboard);
+
+		seat->wl_keyboard = NULL;
+	}
+
+	if ((caps & WL_SEAT_CAPABILITY_TOUCH) && seat->wl_touch == NULL) {
+		fprintf(stderr, "seat '%s' offering touch", seat->name);
+
+		seat->wl_touch = wl_seat_get_touch(wl_seat);
+		if (backend->started) {
+			init_seat_touch(seat);
+		}
+	}
+	if (!(caps & WL_SEAT_CAPABILITY_TOUCH) && seat->wl_touch != NULL) {
+		fprintf(stderr, "seat '%s' dropping touch", seat->name);
+
+		wl_touch_release(seat->wl_touch);
+		wyo_touch_finish(&seat->wlr_touch);
+		seat->wl_touch = NULL;
+	}
+}
+
+static void seat_handle_name_wls(void *data, struct wl_seat *wl_seat,
+		const char *name) {
+	struct wlr_wl_seat *seat = data;
+	free(seat->name);
+	seat->name = strdup(name);
+}
+
+static const struct wl_seat_listener seat_listener_wls = {
+	.capabilities = seat_handle_capabilities_wls,
+	.name = seat_handle_name_wls,
+};
+
+struct wl_tablet_tool {
+	/* static */
+	struct wlr_wl_seat *seat;
+
+	/* semi-static */
+	struct wlr_wl_output *output;
+	double pre_x, pre_y;
+
+	/* per frame */
+	double x, y;
+
+	double pressure;
+	double distance;
+	double tilt_x, tilt_y;
+	double rotation;
+	double slider;
+	double wheel_delta;
+
+	bool is_in;
+	bool is_out;
+
+	bool is_up;
+	bool is_down;
+};
+
+struct wl_tablet_pad_ring {
+	struct wl_list link; // tablet_pad_group.rings
+	/* static */
+	struct zwp_tablet_pad_ring_v2 *ring;
+	struct wl_tablet_pad_group *group;
+	size_t index;
+
+	/* per frame */
+	enum wlr_tablet_pad_ring_source source;
+	double angle;
+	bool stopped;
+};
+
+struct wl_tablet_pad_strip {
+	struct wl_list link; // tablet_pad_group.strips
+	struct zwp_tablet_pad_strip_v2 *strip;
+	struct wl_tablet_pad_group *group;
+	size_t index;
+
+	enum wlr_tablet_pad_strip_source source;
+	double position;
+	bool stopped;
+};
+
+struct wl_tablet_pad_group {
+	struct zwp_tablet_pad_group_v2 *pad_group;
+	struct wlr_tablet_pad *pad;
+	unsigned int mode;
+
+	struct wlr_tablet_pad_group group;
+
+	struct wl_list rings; // tablet_pad_ring.link
+	struct wl_list strips; // tablet_pad_strips.link
+};
+
+static void handle_tablet_pad_ring_source_wlt(void *data,
+		struct zwp_tablet_pad_ring_v2 *zwp_tablet_pad_ring_v2,
+		uint32_t source) {
+	struct wl_tablet_pad_ring *ring = data;
+	ring->source = source;
+}
+
+static void handle_tablet_pad_ring_angle_wlt(void *data,
+		struct zwp_tablet_pad_ring_v2 *zwp_tablet_pad_ring_v2,
+		wl_fixed_t degrees) {
+	struct wl_tablet_pad_ring *ring = data;
+	ring->angle = wl_fixed_to_double(degrees);
+}
+
+static void handle_tablet_pad_ring_stop_wlt(void *data,
+		struct zwp_tablet_pad_ring_v2 *zwp_tablet_pad_ring_v2) {
+	struct wl_tablet_pad_ring *ring = data;
+	ring->stopped = true;
+}
+
+static void handle_tablet_pad_ring_frame_wlt(void *data,
+		struct zwp_tablet_pad_ring_v2 *zwp_tablet_pad_ring_v2,
+		uint32_t time) {
+	struct wl_tablet_pad_ring *ring = data;
+
+	struct wlr_tablet_pad_ring_event evt = {
+		.time_msec = time,
+		.source = ring->source,
+		.ring = ring->index,
+		.position = ring->angle,
+		.mode = ring->group->mode,
+	};
+
+	if (ring->angle >= 0) {
+		wl_signal_emit_mutable(&ring->group->pad->events.ring, &evt);
+	}
+	if (ring->stopped) {
+		evt.position = -1;
+		wl_signal_emit_mutable(&ring->group->pad->events.ring, &evt);
+	}
+
+	ring->angle = -1;
+	ring->stopped = false;
+	ring->source = 0;
+}
+
+static const struct zwp_tablet_pad_ring_v2_listener tablet_pad_ring_listener_wlt = {
+	.source = handle_tablet_pad_ring_source_wlt,
+	.angle = handle_tablet_pad_ring_angle_wlt,
+	.stop = handle_tablet_pad_ring_stop_wlt,
+	.frame = handle_tablet_pad_ring_frame_wlt,
+};
+
+static void handle_tablet_pad_strip_source_wlt(void *data,
+		struct zwp_tablet_pad_strip_v2 *zwp_tablet_pad_strip_v2,
+		uint32_t source) {
+	struct wl_tablet_pad_strip *strip = data;
+	strip->source = source;
+}
+
+static void handle_tablet_pad_strip_position_wlt(void *data,
+		struct zwp_tablet_pad_strip_v2 *zwp_tablet_pad_strip_v2,
+		uint32_t position) {
+	struct wl_tablet_pad_strip *strip = data;
+	strip->position = (double) position / 65536.0;
+}
+
+static void handle_tablet_pad_strip_stop_wlt(void *data,
+		struct zwp_tablet_pad_strip_v2 *zwp_tablet_pad_strip_v2) {
+	struct wl_tablet_pad_strip *strip = data;
+	strip->stopped = true;
+}
+
+static void handle_tablet_pad_strip_frame_wlt(void *data,
+		struct zwp_tablet_pad_strip_v2 *zwp_tablet_pad_strip_v2,
+		uint32_t time) {
+	struct wl_tablet_pad_strip *strip = data;
+
+	struct wlr_tablet_pad_strip_event evt = {
+		.time_msec = time,
+		.source = strip->source,
+		.strip = strip->index,
+		.position = strip->position,
+		.mode = strip->group->mode,
+	};
+
+	if (strip->position >= 0) {
+		wl_signal_emit_mutable(&strip->group->pad->events.strip, &evt);
+	}
+	if (strip->stopped) {
+		evt.position = -1;
+		wl_signal_emit_mutable(&strip->group->pad->events.strip, &evt);
+	}
+
+	strip->position = -1;
+	strip->stopped = false;
+	strip->source = 0;
+}
+
+static const struct zwp_tablet_pad_strip_v2_listener tablet_pad_strip_listener_wlt = {
+	.source = handle_tablet_pad_strip_source_wlt,
+	.position = handle_tablet_pad_strip_position_wlt,
+	.stop = handle_tablet_pad_strip_stop_wlt,
+	.frame = handle_tablet_pad_strip_frame_wlt,
+};
+
+static void handle_tablet_pad_group_buttons_wlt(void *data,
+		struct zwp_tablet_pad_group_v2 *pad_group,
+		struct wl_array *buttons) {
+	struct wl_tablet_pad_group *group = data;
+
+	free(group->group.buttons);
+	group->group.buttons = calloc(1, buttons->size);
+	if (!group->group.buttons) {
+		// FIXME: Add actual error handling
+		return;
+	}
+
+	group->group.button_count = buttons->size / sizeof(int);
+	memcpy(group->group.buttons, buttons->data, buttons->size);
+}
+
+static void handle_tablet_pad_group_modes_wlt(void *data,
+		struct zwp_tablet_pad_group_v2 *pad_group, uint32_t modes) {
+	struct wl_tablet_pad_group *group = data;
+
+	group->group.mode_count = modes;
+}
+
+static void handle_tablet_pad_group_ring_wlt(void *data,
+		struct zwp_tablet_pad_group_v2 *pad_group,
+		struct zwp_tablet_pad_ring_v2 *ring) {
+	struct wl_tablet_pad_group *group = data;
+	struct wl_tablet_pad_ring *tablet_ring = calloc(1, sizeof(*tablet_ring));
+	if (!tablet_ring) {
+		zwp_tablet_pad_ring_v2_destroy(ring);
+		return;
+	}
+	tablet_ring->index = group->pad->ring_count++;
+	tablet_ring->group = group;
+	zwp_tablet_pad_ring_v2_add_listener(ring, &tablet_pad_ring_listener_wlt,
+		tablet_ring);
+
+	group->group.rings = realloc(group->group.rings,
+		++group->group.ring_count * sizeof(unsigned int));
+	group->group.rings[group->group.ring_count - 1] =
+		tablet_ring->index;
+}
+
+static void handle_tablet_pad_group_strip_wlt(void *data,
+		struct zwp_tablet_pad_group_v2 *pad_group,
+		struct zwp_tablet_pad_strip_v2 *strip) {
+	struct wl_tablet_pad_group *group = data;
+	struct wl_tablet_pad_strip *tablet_strip = calloc(1, sizeof(*tablet_strip));
+	if (!tablet_strip) {
+		zwp_tablet_pad_strip_v2_destroy(strip);
+		return;
+	}
+	tablet_strip->index = group->pad->strip_count++;
+	tablet_strip->group = group;
+	zwp_tablet_pad_strip_v2_add_listener(strip, &tablet_pad_strip_listener_wlt,
+		tablet_strip);
+
+	group->group.strips = realloc(group->group.strips,
+		++group->group.strip_count * sizeof(unsigned int));
+	group->group.strips[group->group.strip_count - 1] =
+		tablet_strip->index;
+}
+
+static void handle_tablet_pad_group_done_wlt(void *data,
+		struct zwp_tablet_pad_group_v2 *pad_group) {
+	/* Empty for now */
+}
+
+static void handle_tablet_pad_group_mode_switch_wlt(void *data,
+		struct zwp_tablet_pad_group_v2 *pad_group,
+		uint32_t time, uint32_t serial, uint32_t mode) {
+	struct wl_tablet_pad_group *group = data;
+	group->mode = mode;
+}
+
+static void destroy_tablet_pad_group_wlt(struct wl_tablet_pad_group *group) {
+	/* No need to remove the link on strips rings as long as we do *not*
+	 * wl_list_remove on the wl_groups ring/strip attributes here */
+	struct wl_tablet_pad_ring *ring, *tmp_ring;
+	wl_list_for_each_safe(ring, tmp_ring, &group->rings, link) {
+		zwp_tablet_pad_ring_v2_destroy(ring->ring);
+		free(ring);
+	}
+
+	struct wl_tablet_pad_strip *strip, *tmp_strip;
+	wl_list_for_each_safe(strip, tmp_strip, &group->strips, link) {
+		zwp_tablet_pad_strip_v2_destroy(strip->strip);
+		free(strip);
+	}
+
+	zwp_tablet_pad_group_v2_destroy(group->pad_group);
+
+	free(group->group.buttons);
+	free(group->group.strips);
+	free(group->group.rings);
+	wl_list_remove(&group->group.link);
+
+	free(group);
+}
+
+static const struct zwp_tablet_pad_group_v2_listener tablet_pad_group_listener_wlt = {
+	.buttons = handle_tablet_pad_group_buttons_wlt,
+	.modes = handle_tablet_pad_group_modes_wlt,
+	.ring = handle_tablet_pad_group_ring_wlt,
+	.strip = handle_tablet_pad_group_strip_wlt,
+	.done = handle_tablet_pad_group_done_wlt,
+	.mode_switch = handle_tablet_pad_group_mode_switch_wlt,
+};
+
+static void handle_tablet_pad_group_wlt(void *data,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad,
+		struct zwp_tablet_pad_group_v2 *pad_group) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_tablet_pad *pad = &seat->wlr_tablet_pad;
+
+	struct wl_tablet_pad_group *group = calloc(1, sizeof(*group));
+	if (!group) {
+		fprintf(stderr, "failed to allocate tablet_pad_group");
+		zwp_tablet_pad_group_v2_destroy(pad_group);
+		return;
+	}
+	group->pad_group = pad_group;
+	group->pad = pad;
+
+	wl_list_init(&group->rings);
+	wl_list_init(&group->strips);
+
+	zwp_tablet_pad_group_v2_add_listener(pad_group,
+		&tablet_pad_group_listener_wlt, group);
+
+	wl_list_insert(&pad->groups, &group->group.link);
+}
+
+static void handle_tablet_pad_path_wlt(void *data,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad_v2, const char *path) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_tablet_pad *tablet_pad = &seat->wlr_tablet_pad;
+
+	char **dst = wl_array_add(&tablet_pad->paths, sizeof(char *));
+	*dst = strdup(path);
+}
+
+static void handle_tablet_pad_buttons_wlt(void *data,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad_v2, uint32_t buttons) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_tablet_pad *tablet_pad = &seat->wlr_tablet_pad;
+
+	tablet_pad->button_count = buttons;
+}
+
+static void handle_tablet_pad_button_wlt(void *data,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad_v2,
+		uint32_t time, uint32_t button, uint32_t state) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_tablet_pad_button_event evt = {
+		.time_msec = time,
+		.button = button,
+		.state = state,
+		.mode = 0,
+		.group = 0,
+	};
+
+	wl_signal_emit_mutable(&seat->wlr_tablet_pad.events.button, &evt);
+}
+
+static void handle_tablet_pad_done_wlt(void *data,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad_v2) {
+	struct wlr_wl_seat *seat = data;
+	wl_signal_emit_mutable(&seat->backend->backend.events.new_input,
+		&seat->wlr_tablet_pad.base);
+}
+
+static void handle_tablet_pad_enter_wlt(void *data,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad_v2,
+		uint32_t serial, struct zwp_tablet_v2 *tablet_p,
+		struct wl_surface *surface) {
+	struct wlr_wl_seat *seat = data;
+	assert(seat->zwp_tablet_v2 == tablet_p);
+
+	wl_signal_emit_mutable(&seat->wlr_tablet_pad.events.attach_tablet,
+		&seat->wlr_tablet_tool);
+}
+
+static void handle_tablet_pad_leave_wlt(void *data,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad_v2,
+		uint32_t serial, struct wl_surface *surface) {
+	/* Empty. Probably staying that way, unless we want to create/destroy
+	 * tablet on enter/leave events (ehh) */
+}
+
+static void handle_tablet_pad_removed_wlt(void *data,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad_v2) {
+	struct wlr_wl_seat *seat = data;
+
+	struct wlr_tablet_pad *tablet_pad = &seat->wlr_tablet_pad;
+	struct wl_tablet_pad_group *group, *it;
+	wl_list_for_each_safe(group, it, &tablet_pad->groups, group.link) {
+		destroy_tablet_pad_group_wlt(group);
+	}
+
+	wyo_tablet_pad_finish(tablet_pad);
+	zwp_tablet_pad_v2_destroy(seat->zwp_tablet_pad_v2);
+	seat->zwp_tablet_pad_v2 = NULL;
+}
+
+static const struct zwp_tablet_pad_v2_listener tablet_pad_listener_wlt = {
+	.group = handle_tablet_pad_group_wlt,
+	.path = handle_tablet_pad_path_wlt,
+	.buttons = handle_tablet_pad_buttons_wlt,
+	.button = handle_tablet_pad_button_wlt,
+	.done = handle_tablet_pad_done_wlt,
+	.enter = handle_tablet_pad_enter_wlt,
+	.leave = handle_tablet_pad_leave_wlt,
+	.removed = handle_tablet_pad_removed_wlt,
+};
+
+const struct wlr_tablet_pad_impl wl_tablet_pad_impl = {
+	.name = "wl-tablet-pad",
+};
+
+static void handle_pad_added_wlt(void *data,
+		struct zwp_tablet_seat_v2 *zwp_tablet_seat_v2,
+		struct zwp_tablet_pad_v2 *zwp_tablet_pad_v2) {
+	struct wlr_wl_seat *seat = data;
+	if (seat->zwp_tablet_pad_v2 != NULL) {
+		fprintf(stderr, "zwp_tablet_pad_v2 is already present");
+		zwp_tablet_pad_v2_destroy(zwp_tablet_pad_v2);
+		return;
+	}
+
+	seat->zwp_tablet_pad_v2 = zwp_tablet_pad_v2;
+	zwp_tablet_pad_v2_add_listener(zwp_tablet_pad_v2, &tablet_pad_listener_wlt,
+		seat);
+
+	wyo_tablet_pad_init(&seat->wlr_tablet_pad, &wl_tablet_pad_impl,
+		"wlr_tablet_v2");
+}
+
+static void handle_tablet_tool_done_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id) {
+	/* empty */
+}
+
+static enum wlr_tablet_tool_type tablet_type_to_wlr_type_wlt(
+		enum zwp_tablet_tool_v2_type type) {
+	switch (type) {
+	case ZWP_TABLET_TOOL_V2_TYPE_PEN:
+		return WLR_TABLET_TOOL_TYPE_PEN;
+	case ZWP_TABLET_TOOL_V2_TYPE_ERASER:
+		return WLR_TABLET_TOOL_TYPE_ERASER;
+	case ZWP_TABLET_TOOL_V2_TYPE_BRUSH:
+		return WLR_TABLET_TOOL_TYPE_BRUSH;
+	case ZWP_TABLET_TOOL_V2_TYPE_PENCIL:
+		return WLR_TABLET_TOOL_TYPE_PENCIL;
+	case ZWP_TABLET_TOOL_V2_TYPE_AIRBRUSH:
+		return WLR_TABLET_TOOL_TYPE_AIRBRUSH;
+	case ZWP_TABLET_TOOL_V2_TYPE_MOUSE:
+		return WLR_TABLET_TOOL_TYPE_MOUSE;
+	case ZWP_TABLET_TOOL_V2_TYPE_LENS:
+		return WLR_TABLET_TOOL_TYPE_LENS;
+	case ZWP_TABLET_TOOL_V2_TYPE_FINGER:
+		// unused, see:
+		// https://gitlab.freedesktop.org/wayland/wayland-protocols/-/issues/18
+		abort();
+	}
+	abort(); // unreachable
+}
+
+static void handle_tablet_tool_type_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id, uint32_t tool_type) {
+	struct wl_tablet_tool *tool = data;
+	struct wlr_tablet_tool *wlr_tool = &tool->seat->wlr_tablet_tool;
+	wlr_tool->type = tablet_type_to_wlr_type_wlt(tool_type);
+}
+
+static void handle_tablet_tool_serial_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id, uint32_t high, uint32_t low) {
+	struct wl_tablet_tool *tool = data;
+	struct wlr_tablet_tool *wlr_tool = &tool->seat->wlr_tablet_tool;
+	wlr_tool->hardware_serial = ((uint64_t) high) << 32 | (uint64_t) low;
+}
+
+static void handle_tablet_tool_id_wacom_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id, uint32_t high, uint32_t low) {
+	struct wl_tablet_tool *tool = data;
+	struct wlr_tablet_tool *wlr_tool = &tool->seat->wlr_tablet_tool;
+	wlr_tool->hardware_wacom = ((uint64_t) high) << 32 | (uint64_t) low;
+}
+
+static void handle_tablet_tool_capability_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id, uint32_t capability) {
+	struct wl_tablet_tool *tool = data;
+	struct wlr_tablet_tool *wlr_tool = &tool->seat->wlr_tablet_tool;
+
+	/* One event is sent for each capability */
+	switch (capability) {
+	case ZWP_TABLET_TOOL_V2_CAPABILITY_TILT:
+		wlr_tool->tilt = true;
+		break;
+	case ZWP_TABLET_TOOL_V2_CAPABILITY_PRESSURE:
+		wlr_tool->pressure = true;
+		break;
+	case ZWP_TABLET_TOOL_V2_CAPABILITY_DISTANCE:
+		wlr_tool->distance = true;
+		break;
+	case ZWP_TABLET_TOOL_V2_CAPABILITY_ROTATION:
+		wlr_tool->rotation = true;
+		break;
+	case ZWP_TABLET_TOOL_V2_CAPABILITY_SLIDER:
+		wlr_tool->slider = true;
+		break;
+	case ZWP_TABLET_TOOL_V2_CAPABILITY_WHEEL:
+		wlr_tool->wheel = true;
+		break;
+	}
+}
+
+static void handle_tablet_tool_proximity_in_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id, uint32_t serial,
+		struct zwp_tablet_v2 *tablet_id, struct wl_surface *surface) {
+	struct wl_tablet_tool *tool = data;
+	assert(tablet_id == tool->seat->zwp_tablet_v2);
+
+	struct wlr_wl_output *output = get_wl_output_from_surface(tool->seat->backend, surface);
+	if (output == NULL) {
+		return;
+	}
+
+	tool->is_in = true;
+	tool->output = output;
+}
+
+static void handle_tablet_tool_proximity_out_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id) {
+	struct wl_tablet_tool *tool = data;
+	tool->is_out = true;
+	tool->output = NULL;
+}
+
+static void handle_tablet_tool_down_wlt(void *data, struct zwp_tablet_tool_v2 *id,
+		unsigned int serial) {
+	struct wl_tablet_tool *tool = data;
+	tool->is_down = true;
+}
+
+static void handle_tablet_tool_up_wlt(void *data, struct zwp_tablet_tool_v2 *id) {
+	struct wl_tablet_tool *tool = data;
+	tool->is_up = true;
+}
+
+static void handle_tablet_tool_motion_wlt(void *data, struct zwp_tablet_tool_v2 *id,
+		wl_fixed_t x, wl_fixed_t y) {
+	struct wl_tablet_tool *tool = data;
+	struct wlr_wl_output *output = tool->output;
+	assert(output);
+
+	tool->x = wl_fixed_to_double(x) / output->wlr_output.width;
+	tool->y = wl_fixed_to_double(y) / output->wlr_output.height;
+}
+
+static void handle_tablet_tool_pressure_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id, uint32_t pressure) {
+	struct wl_tablet_tool *tool = data;
+	tool->pressure = (double) pressure / 65535.0;
+}
+
+static void handle_tablet_tool_distance_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id, uint32_t distance) {
+	struct wl_tablet_tool *tool = data;
+	tool->distance = (double) distance / 65535.0;
+}
+
+static void handle_tablet_tool_tilt_wlt(void *data, struct zwp_tablet_tool_v2 *id,
+		wl_fixed_t x, wl_fixed_t y) {
+	struct wl_tablet_tool *tool = data;
+	tool->tilt_x = wl_fixed_to_double(x);
+	tool->tilt_y = wl_fixed_to_double(y);
+}
+
+static void handle_tablet_tool_rotation_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id, wl_fixed_t rotation) {
+	struct wl_tablet_tool *tool = data;
+	tool->rotation = wl_fixed_to_double(rotation);
+}
+
+static void handle_tablet_tool_slider_wlt(void *data, struct zwp_tablet_tool_v2 *id,
+		int slider) {
+	struct wl_tablet_tool *tool = data;
+	tool->slider = (double) slider / 65535.0;;
+}
+
+// TODO: This looks wrong :/
+static void handle_tablet_tool_wheel_wlt(void *data, struct zwp_tablet_tool_v2 *id,
+		wl_fixed_t degree, int clicks) {
+	struct wl_tablet_tool *tool = data;
+	tool->wheel_delta = wl_fixed_to_double(degree);
+}
+
+static void handle_tablet_tool_button_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id,
+		uint32_t serial, uint32_t button, uint32_t state) {
+	struct wl_tablet_tool *tool = data;
+	struct wlr_wl_seat *seat = tool->seat;
+	struct wlr_tablet *tablet = &seat->wlr_tablet;
+
+	struct wlr_tablet_tool_button_event evt = {
+		.tablet = tablet,
+		.tool = &seat->wlr_tablet_tool,
+		.time_msec = get_current_time_msec(),
+		.button = button,
+		.state = state == ZWP_TABLET_TOOL_V2_BUTTON_STATE_RELEASED ?
+			WLR_BUTTON_RELEASED : WLR_BUTTON_PRESSED,
+	};
+
+	wl_signal_emit_mutable(&tablet->events.button, &evt);
+}
+
+static void clear_tablet_tool_values_wlt(struct wl_tablet_tool *tool) {
+	tool->is_out = tool->is_in = false;
+	tool->is_up = tool->is_down = false;
+	tool->x = tool->y = NAN;
+	tool->pressure = NAN;
+	tool->distance = NAN;
+	tool->tilt_x = tool->tilt_y = NAN;
+	tool->rotation = NAN;
+	tool->slider = NAN;
+	tool->wheel_delta = NAN;
+}
+
+static void handle_tablet_tool_frame_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id,
+		uint32_t time) {
+	struct wl_tablet_tool *tool = data;
+	struct wlr_wl_seat *seat = tool->seat;
+
+	if (tool->is_out && tool->is_in) {
+		/* we got a tablet tool coming in and out of proximity before
+		 * we could process it. Just ignore anything it did */
+		goto clear_values;
+	}
+	struct wlr_tablet *tablet = &seat->wlr_tablet;
+
+	if (tool->is_in) {
+		struct wlr_tablet_tool_proximity_event evt = {
+			.tablet = tablet,
+			.tool = &seat->wlr_tablet_tool,
+			.time_msec = time,
+			.x = tool->x,
+			.y = tool->y,
+			.state = WLR_TABLET_TOOL_PROXIMITY_IN,
+		};
+
+		wl_signal_emit_mutable(&tablet->events.proximity, &evt);
+	}
+
+	{
+		struct wlr_tablet_tool_axis_event evt = {
+			.tablet = tablet,
+			.tool = &seat->wlr_tablet_tool,
+			.time_msec = time,
+			.updated_axes = 0,
+		};
+
+		if (!isnan(tool->x) && !tool->is_in) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_X;
+			evt.x = tool->x;
+		}
+
+		if (!isnan(tool->y) && !tool->is_in) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_Y;
+			evt.y = tool->y;
+		}
+
+		if (!isnan(tool->pressure)) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_PRESSURE;
+			evt.pressure = tool->pressure;
+		}
+
+		if (!isnan(tool->distance)) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_DISTANCE;
+			evt.distance = tool->distance;
+		}
+
+		if (!isnan(tool->tilt_x)) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_TILT_X;
+			evt.tilt_x = tool->tilt_x;
+		}
+
+		if (!isnan(tool->tilt_y)) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_TILT_Y;
+			evt.tilt_y = tool->tilt_y;
+		}
+
+		if (!isnan(tool->rotation)) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_ROTATION;
+			evt.rotation = tool->rotation;
+		}
+
+		if (!isnan(tool->slider)) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_SLIDER;
+			evt.slider = tool->slider;
+		}
+
+		if (!isnan(tool->wheel_delta)) {
+			evt.updated_axes |= WLR_TABLET_TOOL_AXIS_WHEEL;
+			evt.wheel_delta = tool->wheel_delta;
+		}
+
+		if (evt.updated_axes) {
+			wl_signal_emit_mutable(&tablet->events.axis, &evt);
+		}
+	}
+
+	/* This will always send down then up if we got both.
+	 * Maybe we should send them right away, in case we get up then both in
+	 * series?
+	 * Downside: Here we have the frame time, if we sent right away, we
+	 * need to generate the time */
+	if (tool->is_down) {
+		struct wlr_tablet_tool_tip_event evt = {
+			.tablet = tablet,
+			.tool = &seat->wlr_tablet_tool,
+			.time_msec = time,
+			.x = tool->x,
+			.y = tool->y,
+			.state = WLR_TABLET_TOOL_TIP_DOWN,
+		};
+
+		wl_signal_emit_mutable(&tablet->events.tip, &evt);
+	}
+
+	if (tool->is_up) {
+		struct wlr_tablet_tool_tip_event evt = {
+			.tablet = tablet,
+			.tool = &seat->wlr_tablet_tool,
+			.time_msec = time,
+			.x = tool->x,
+			.y = tool->y,
+			.state = WLR_TABLET_TOOL_TIP_UP,
+		};
+
+		wl_signal_emit_mutable(&tablet->events.tip, &evt);
+	}
+
+	if (tool->is_out) {
+		struct wlr_tablet_tool_proximity_event evt = {
+			.tablet = tablet,
+			.tool = &seat->wlr_tablet_tool,
+			.time_msec = time,
+			.x = tool->x,
+			.y = tool->y,
+			.state = WLR_TABLET_TOOL_PROXIMITY_OUT,
+		};
+
+		wl_signal_emit_mutable(&tablet->events.proximity, &evt);
+	}
+
+clear_values:
+	clear_tablet_tool_values_wlt(tool);
+}
+
+static void handle_tablet_tool_removed_wlt(void *data,
+		struct zwp_tablet_tool_v2 *id) {
+	struct wl_tablet_tool *tool = data;
+	struct wlr_wl_seat *seat = tool->seat;
+
+	zwp_tablet_tool_v2_destroy(seat->zwp_tablet_tool_v2);
+	seat->zwp_tablet_tool_v2 = NULL;
+
+	free(tool);
+}
+
+static const struct zwp_tablet_tool_v2_listener tablet_tool_listener_wlt = {
+	.removed = handle_tablet_tool_removed_wlt,
+	.done = handle_tablet_tool_done_wlt,
+	.type = handle_tablet_tool_type_wlt,
+	.hardware_serial = handle_tablet_tool_serial_wlt,
+	.hardware_id_wacom = handle_tablet_tool_id_wacom_wlt,
+	.capability = handle_tablet_tool_capability_wlt,
+
+	.proximity_in = handle_tablet_tool_proximity_in_wlt,
+	.proximity_out = handle_tablet_tool_proximity_out_wlt,
+	.down = handle_tablet_tool_down_wlt,
+	.up = handle_tablet_tool_up_wlt,
+
+	.motion = handle_tablet_tool_motion_wlt,
+	.pressure = handle_tablet_tool_pressure_wlt,
+	.distance = handle_tablet_tool_distance_wlt,
+	.tilt = handle_tablet_tool_tilt_wlt,
+	.rotation = handle_tablet_tool_rotation_wlt,
+	.slider = handle_tablet_tool_slider_wlt,
+	.wheel = handle_tablet_tool_wheel_wlt,
+	.button = handle_tablet_tool_button_wlt,
+	.frame = handle_tablet_tool_frame_wlt,
+};
+
+static void handle_tool_added_wlt(void *data,
+		struct zwp_tablet_seat_v2 *zwp_tablet_seat_v2,
+		struct zwp_tablet_tool_v2 *zwp_tablet_tool_v2) {
+	struct wlr_wl_seat *seat = data;
+	if (seat->zwp_tablet_tool_v2 != NULL) {
+		fprintf(stderr, "zwp_tablet_tool_v2 already present");
+		zwp_tablet_tool_v2_destroy(zwp_tablet_tool_v2);
+		return;
+	}
+
+	wl_signal_init(&seat->wlr_tablet_tool.events.destroy);
+
+	struct wl_tablet_tool *tool = calloc(1, sizeof(*tool));
+	if (tool == NULL) {
+		fprintf(stderr, "failed to allocate tablet_tool");
+		zwp_tablet_tool_v2_destroy(zwp_tablet_tool_v2);
+		return;
+	}
+
+	tool->seat = seat;
+	clear_tablet_tool_values_wlt(tool);
+
+	seat->zwp_tablet_tool_v2 = zwp_tablet_tool_v2;
+	zwp_tablet_tool_v2_add_listener(seat->zwp_tablet_tool_v2, &tablet_tool_listener_wlt,
+		tool);
+}
+
+static void handle_tablet_name_wlt(void *data, struct zwp_tablet_v2 *zwp_tablet_v2,
+		const char *name) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_tablet *tablet = &seat->wlr_tablet;
+
+	free(tablet->base.name);
+	tablet->base.name = strdup(name);
+}
+
+static void handle_tablet_id_wlt(void *data, struct zwp_tablet_v2 *zwp_tablet_v2,
+		uint32_t vid, uint32_t pid) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_tablet *tablet = &seat->wlr_tablet;
+
+	tablet->usb_vendor_id = vid;
+	tablet->usb_product_id = pid;
+}
+
+static void handle_tablet_path_wlt(void *data, struct zwp_tablet_v2 *zwp_tablet_v2,
+		const char *path) {
+	struct wlr_wl_seat *seat = data;
+	struct wlr_tablet *tablet = &seat->wlr_tablet;
+
+	char **dst = wl_array_add(&tablet->paths, sizeof(char *));
+	*dst = strdup(path);
+}
+
+static void handle_tablet_done_wlt(void *data, struct zwp_tablet_v2 *zwp_tablet_v2) {
+	struct wlr_wl_seat *seat = data;
+
+	wl_signal_emit_mutable(&seat->backend->backend.events.new_input,
+		&seat->wlr_tablet.base);
+}
+
+static void handle_tablet_removed_wlt(void *data,
+		struct zwp_tablet_v2 *zwp_tablet_v2) {
+	struct wlr_wl_seat *seat = data;
+
+	wyo_tablet_finish(&seat->wlr_tablet);
+	zwp_tablet_v2_destroy(seat->zwp_tablet_v2);
+	seat->zwp_tablet_v2 = NULL;
+}
+
+static const struct zwp_tablet_v2_listener tablet_listener_wlt = {
+	.name = handle_tablet_name_wlt,
+	.id = handle_tablet_id_wlt,
+	.path = handle_tablet_path_wlt,
+	.done = handle_tablet_done_wlt,
+	.removed = handle_tablet_removed_wlt,
+};
+
+const struct wlr_tablet_impl wl_tablet_impl = {
+	.name = "wl-tablet-tool",
+};
+
+static void handle_tab_added_wlt(void *data,
+		struct zwp_tablet_seat_v2 *zwp_tablet_seat_v2,
+		struct zwp_tablet_v2 *zwp_tablet_v2) {
+	struct wlr_wl_seat *seat = data;
+	if (seat->zwp_tablet_v2 != NULL) {
+		fprintf(stderr, "zwp_tablet_v2 already present");
+		zwp_tablet_v2_destroy(zwp_tablet_v2);
+		return;
+	}
+
+	seat->zwp_tablet_v2 = zwp_tablet_v2;
+	zwp_tablet_v2_add_listener(zwp_tablet_v2, &tablet_listener_wlt, seat);
+
+	wyo_tablet_init(&seat->wlr_tablet, &wl_tablet_impl, "wlr_tablet_v2");
+}
+
+static const struct zwp_tablet_seat_v2_listener tablet_seat_listener_wlt = {
+	.tablet_added = handle_tab_added_wlt,
+	.tool_added = handle_tool_added_wlt,
+	.pad_added = handle_pad_added_wlt,
+};
+
+void init_seat_tablet(struct wlr_wl_seat *seat) {
+	struct zwp_tablet_manager_v2 *manager = seat->backend->tablet_manager;
+	assert(manager);
+
+	/**
+	 * TODO: multi tablet support
+	 * The wlr_wl_seat should support multiple tablet_v2 devices, but for
+	 * the sake of simplicity, it supports only one device of each.
+	 * If this is a feature you want/need, please open an issue on the wlroots
+	 * tracker here https://gitlab.freedesktop.org/wlroots/wlroots/-/issues
+	 */
+
+	seat->zwp_tablet_seat_v2 =
+		zwp_tablet_manager_v2_get_tablet_seat(manager, seat->wl_seat);
+	if (seat->zwp_tablet_seat_v2 == NULL) {
+		fprintf(stderr, "failed to get zwp_tablet_manager_v2 from seat '%s'",
+			seat->name);
+		return;
+	}
+
+	zwp_tablet_seat_v2_add_listener(seat->zwp_tablet_seat_v2,
+		&tablet_seat_listener_wlt, seat);
+}
+
+void finish_seat_tablet(struct wlr_wl_seat *seat) {
+	if (seat->zwp_tablet_v2 != NULL) {
+		wyo_tablet_finish(&seat->wlr_tablet);
+		zwp_tablet_v2_destroy(seat->zwp_tablet_v2);
+	}
+
+	if (seat->zwp_tablet_tool_v2 != NULL) {
+		struct wl_tablet_tool *tool =
+			zwp_tablet_tool_v2_get_user_data(seat->zwp_tablet_tool_v2);
+		free(tool);
+
+		zwp_tablet_tool_v2_destroy(seat->zwp_tablet_tool_v2);
+	}
+
+	if (seat->zwp_tablet_pad_v2 != NULL) {
+		struct wlr_tablet_pad *tablet_pad = &seat->wlr_tablet_pad;
+		struct wl_tablet_pad_group *group, *it;
+		wl_list_for_each_safe(group, it, &tablet_pad->groups, group.link) {
+			destroy_tablet_pad_group_wlt(group);
+		}
+
+		wyo_tablet_pad_finish(tablet_pad);
+		zwp_tablet_pad_v2_destroy(seat->zwp_tablet_pad_v2);
+	}
+
+	zwp_tablet_seat_v2_destroy(seat->zwp_tablet_seat_v2);
+	seat->zwp_tablet_seat_v2 = NULL;
+}
+
+#pragma GCC diagnostic pop

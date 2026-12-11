@@ -1,6 +1,6 @@
 CC = gcc
 PKG_CONFIG = pkg-config
-PKG_MODULES = wayland-server wayland-client wlroots-0.20 xkbcommon libinput libdrm gbm pixman-1 gdk-pixbuf-2.0 egl glesv2 xcb xcb-composite xcb-dri3 xcb-ewmh xcb-icccm xcb-present xcb-render xcb-renderutil xcb-res xcb-shm xcb-xfixes xcb-xinput lcms2 libseat libudev libdisplay-info
+PKG_MODULES = wayland-server wayland-client xkbcommon libinput libdrm gbm pixman-1 gdk-pixbuf-2.0 egl glesv2 xcb xcb-composite xcb-dri3 xcb-ewmh xcb-icccm xcb-present xcb-render xcb-renderutil xcb-res xcb-shm xcb-xfixes xcb-xinput lcms2 libseat libudev libdisplay-info
 # Portable by default. Set NATIVE = 1 below to tune for this machine's CPU.
 # (UMK does not read variables from the environment, so this is a file opt-in.)
 NATIVE = 0

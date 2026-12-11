@@ -675,3 +675,20 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   (wayland backend create/output only).
 - Next: wayland backend, then drop libwlroots from UMK entirely
   and measure size/symbols; then trimming + timing benchmarks.
+
+## Update 48 - Wayland backend ported; libwlroots DROPPED
+
+- backend/wayland/{backend,output,pointer,seat,tablet_v2}.c ported
+  into src/server.c/.h (wyo_wl_backend_*/wyo_wl_output_*; client
+  protocol headers generated into src/). Zero undefined wlr_*
+  symbols remain in the binary.
+- wlroots public headers vendored into src/wlr/ (MIT, from the
+  installed wlroots-0.20 package) and wlroots-0.20 removed from
+  UMK PKG_MODULES. _wlr_log/_wlr_vlog implemented in render.c.
+- `ldd wyowm` shows no libwlroots. Strict build green, debug
+  harness build without wlroots also green, run.sh 5/5.
+- wyowm 1,268,408 B (build), stripped measured next.
+- Remaining known stubs: tablet manager protocol in cursor-shape
+  (unreachable), surface-state protocol globals not created
+  (getters return NULL as before), vulkan renderer branch NULL,
+  X11 backend absent (matches system wlroots build config).
