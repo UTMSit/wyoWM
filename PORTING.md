@@ -862,3 +862,19 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   upstream-without-manager behavior. Device-level tablet input
   (wlr_tablet/wlr_tablet_tool from the libinput backend) already
   works through the ported input-device types.
+
+## Update 58 - dead-export scan; note-section trim
+
+- Systematic dead-code scan (defined T symbols vs source
+  references): only 15 zero-reference symbols totaling 401 B,
+  all generated libwayland protocol stubs. LTO already removes
+  everything else unreferenced; --gc-sections confirmed nothing
+  left to discard. Trimming by deletion is exhausted short of
+  cutting features.
+- Removed build-id note and compiler .comment via
+  -Wl,--build-id=none and -fno-ident: stripped 717,784 ->
+  717,704 B (-80 B). Remaining ~1 comment section comes from
+  system CRT objects.
+- Size context: original wyo-only stripped was 392,792 B but
+  required the 1.3 MB libwlroots.so at runtime; current
+  717,704 B is the complete self-contained binary.
