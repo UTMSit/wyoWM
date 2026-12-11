@@ -580,3 +580,17 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   (elogind/systemd/direct), drm, multi, wayland, x11. The backend
   interface (wlr_backend_impl) and output impls must match the
   wyo_output layout already ported.
+
+## Update 43 - backend core + headless ported (branch only)
+
+- backend/backend.c and backend/headless/{backend,output}.c ported
+  into src/server.c/.h (wyo_backend_* dispatch/autocreate,
+  wyo_headless_*; headless output uses wyo_output types).
+- Bridges to libwlroots for now: session create/find_gpus/destroy/
+  change_vt, libinput/drm/wayland backend creation, multi backend.
+  drm_backend_monitor_create is stubbed (returns nothing) until
+  the DRM backend lands - DO NOT merge this checkpoint to master.
+- Strict build green, harness 5/5 (headless path fully ours).
+  wyowm 857,112 B; wlr_* 41 -> 49 (backend/session bridges added).
+- Next: session (direct/systemd/elogind), libinput backend,
+  DRM backend + monitor, multi backend, wayland/x11 backends.

@@ -401,6 +401,7 @@ struct wyo_output_image_description {
 /**
  * Holds the double-buffered output state.
  */
+#define WYO_OUTPUT_STATE_BACKEND_OPTIONAL (WYO_OUTPUT_STATE_DAMAGE | WYO_OUTPUT_STATE_SCALE | WYO_OUTPUT_STATE_TRANSFORM | WYO_OUTPUT_STATE_RENDER_FORMAT | WYO_OUTPUT_STATE_SUBPIXEL | WYO_OUTPUT_STATE_LAYERS)
 struct wyo_output_state {
 	uint32_t committed; // enum wyo_output_state_field
 	// Set to true to allow output reconfiguration to occur which may result

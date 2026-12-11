@@ -10,6 +10,13 @@
 #include <xcb/res.h>
 #include <xcb/composite.h>
 #include <wlr/backend.h>
+#include <wlr/config.h>
+#include <wlr/backend/interface.h>
+#include <wlr/backend/drm.h>
+#include <wlr/backend/libinput.h>
+#include <wlr/backend/multi.h>
+#include <wlr/backend/wayland.h>
+#include <wlr/backend/headless.h>
 #include <wlr/backend/session.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
@@ -1787,4 +1794,41 @@ struct wyo_linux_dmabuf_feedback_v1_tranche {
 };
 
 /* the protocol interface */
+
+/* Backend and headless backend types, ported in-tree from wlroots 0.20.2 (MIT). */
+#define HEADLESS_DEFAULT_REFRESH (60 * 1000)
+struct wyo_headless_backend {
+	struct wlr_backend backend;
+	struct wl_event_loop *event_loop;
+	struct wl_list outputs;
+	struct wl_listener event_loop_destroy;
+	bool started;
+};
+
+struct wyo_headless_output {
+	struct wyo_output wlr_output;
+
+	struct wyo_headless_backend *backend;
+	struct wl_list link;
+
+	struct wl_event_source *frame_timer;
+	int frame_delay; // ms
+};
+
+struct wyo_headless_backend *headless_backend_from_backend(
+	struct wlr_backend *wlr_backend);
+
+
+struct wlr_backend *wyo_backend_autocreate(struct wl_event_loop *loop, struct wlr_session **session);
+bool wyo_backend_start(struct wlr_backend *backend);
+bool wyo_backend_test(struct wlr_backend *backend, const struct wlr_backend_output_state *states, size_t states_len);
+bool wyo_backend_commit(struct wlr_backend *backend, const struct wlr_backend_output_state *states, size_t states_len);
+int wyo_backend_get_drm_fd(struct wlr_backend *backend);
+void wyo_backend_init(struct wlr_backend *backend, const struct wlr_backend_impl *impl);
+void wyo_backend_finish(struct wlr_backend *backend);
+struct wlr_backend *wyo_headless_backend_create(struct wl_event_loop *loop);
+struct wyo_output *wyo_headless_add_output(struct wlr_backend *backend, unsigned int width, unsigned int height);
+struct wyo_headless_backend *headless_backend_from_backend(struct wlr_backend *backend);
+bool wlr_backend_is_headless(struct wlr_backend *backend);
+bool wyo_output_is_headless(struct wyo_output *output);
 #endif

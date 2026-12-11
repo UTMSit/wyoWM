@@ -76,9 +76,9 @@ static bool server_apply_output_config(Server *server, struct wyo_output_configu
         return false;
     }
 
-    bool ok = wlr_backend_test(server->backend, states, states_len);
+    bool ok = wyo_backend_test(server->backend, states, states_len);
     if (ok) {
-        ok = wlr_backend_commit(server->backend, states, states_len);
+        ok = wyo_backend_commit(server->backend, states, states_len);
     }
 
     if (ok) {
@@ -130,7 +130,7 @@ static void handle_output_manager_test(struct wl_listener *listener, void *data)
         return;
     }
 
-    bool ok = wlr_backend_test(server->backend, states, states_len);
+    bool ok = wyo_backend_test(server->backend, states, states_len);
     free(states);
 
     if (ok) {
@@ -1130,7 +1130,7 @@ bool server_init(Server *server) {
     if (!server->display) return false;
 
     server->loop = wl_display_get_event_loop(server->display);
-    server->backend = wlr_backend_autocreate(server->loop, &server->session);
+    server->backend = wyo_backend_autocreate(server->loop, &server->session);
     if (!server->backend) return false;
 
     server->renderer = wyo_renderer_autocreate(server->backend);
@@ -1506,7 +1506,7 @@ void server_run(Server *server) {
     const char *socket = wl_display_add_socket_auto(server->display);
     if (!socket) exit(1);
 
-    if (!wlr_backend_start(server->backend)) exit(1);
+    if (!wyo_backend_start(server->backend)) exit(1);
 
     setenv("WAYLAND_DISPLAY", socket, 1);
 
@@ -11106,7 +11106,7 @@ bool wyo_linux_dmabuf_feedback_v1_init_with_options(struct wyo_linux_dmabuf_feed
 		}
 	} else if (options->scanout_primary_output != NULL &&
 			!is_secondary_drm_backend(options->scanout_primary_output->backend)) {
-		int backend_drm_fd = wlr_backend_get_drm_fd(options->scanout_primary_output->backend);
+		int backend_drm_fd = wyo_backend_get_drm_fd(options->scanout_primary_output->backend);
 		if (backend_drm_fd < 0) {
 			fprintf(stderr, "Failed to get backend DRM FD");
 			goto error;
@@ -11156,4 +11156,728 @@ error:
 }
 
 #pragma GCC diagnostic pop
+#pragma GCC diagnostic pop
+
+/* Backend core and headless backend, ported in-tree from wlroots 0.20.2 (MIT). */
+/* Bridges/helpers for the backend port (removed as backends are ported). */
+static int64_t get_current_time_msec(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+/* Interim stub: replaced when the DRM backend is ported in-tree. */
+static void drm_backend_monitor_create(struct wlr_backend *backend, struct wlr_backend *primary, struct wlr_session *session) {
+	(void)backend; (void)primary; (void)session;
+	fprintf(stderr, "wyo: DRM backend monitor creation not yet ported\n");
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+#if WLR_HAS_SESSION
+#endif
+
+#if WLR_HAS_DRM_BACKEND
+#endif
+
+#if WLR_HAS_LIBINPUT_BACKEND
+#endif
+
+#if WLR_HAS_X11_BACKEND
+#endif
+
+#define WAIT_SESSION_TIMEOUT 10000 // ms
+
+void wyo_backend_init(struct wlr_backend *backend,
+		const struct wlr_backend_impl *impl) {
+	*backend = (struct wlr_backend){
+		.impl = impl,
+	};
+	wl_signal_init(&backend->events.destroy);
+	wl_signal_init(&backend->events.new_input);
+	wl_signal_init(&backend->events.new_output);
+}
+
+void wyo_backend_finish(struct wlr_backend *backend) {
+	wl_signal_emit_mutable(&backend->events.destroy, backend);
+
+	assert(wl_list_empty(&backend->events.destroy.listener_list));
+	assert(wl_list_empty(&backend->events.new_input.listener_list));
+	assert(wl_list_empty(&backend->events.new_output.listener_list));
+}
+
+bool wyo_backend_start(struct wlr_backend *backend) {
+	if (backend->impl->start) {
+		return backend->impl->start(backend);
+	}
+	return true;
+}
+
+void wlr_backend_destroy(struct wlr_backend *backend) {
+	if (!backend) {
+		return;
+	}
+
+	if (backend->impl && backend->impl->destroy) {
+		backend->impl->destroy(backend);
+	} else {
+		free(backend);
+	}
+}
+
+static struct wlr_session *session_create_and_wait(struct wl_event_loop *loop) {
+#if WLR_HAS_SESSION
+	struct wlr_session *session = wlr_session_create(loop);
+
+	if (!session) {
+		fprintf(stderr, "Failed to start a session");
+		return NULL;
+	}
+
+	if (!session->active) {
+		fprintf(stderr, "Waiting for a session to become active");
+
+		int64_t started_at = get_current_time_msec();
+		int64_t timeout = WAIT_SESSION_TIMEOUT;
+
+		while (!session->active) {
+			int ret = wl_event_loop_dispatch(loop, (int)timeout);
+			if (ret < 0) {
+				fprintf(stderr, "Failed to wait for session active: "
+					"wl_event_loop_dispatch failed");
+				return NULL;
+			}
+
+			int64_t now = get_current_time_msec();
+			if (now >= started_at + WAIT_SESSION_TIMEOUT) {
+				break;
+			}
+			timeout = started_at + WAIT_SESSION_TIMEOUT - now;
+		}
+
+		if (!session->active) {
+			fprintf(stderr, "Timeout waiting session to become active");
+			return NULL;
+		}
+	}
+
+	return session;
+#else
+	fprintf(stderr, "Cannot create session: disabled at compile-time");
+	return NULL;
+#endif
+}
+
+int wyo_backend_get_drm_fd(struct wlr_backend *backend) {
+	if (!backend->impl->get_drm_fd) {
+		return -1;
+	}
+	return backend->impl->get_drm_fd(backend);
+}
+
+static size_t parse_outputs_env(const char *name) {
+	const char *outputs_str = getenv(name);
+	if (outputs_str == NULL) {
+		return 1;
+	}
+
+	char *end;
+	int outputs = (int)strtol(outputs_str, &end, 10);
+	if (*end || outputs < 0) {
+		fprintf(stderr, "%s specified with invalid integer, ignoring", name);
+		return 1;
+	}
+
+	return outputs;
+}
+
+/**
+ * Helper to destroy the multi backend when one of its nested backends is
+ * destroyed.
+ */
+struct wlr_auto_backend_monitor {
+	struct wlr_backend *multi;
+	struct wlr_backend *primary;
+
+	struct wl_listener multi_destroy;
+	struct wl_listener primary_destroy;
+};
+
+static void auto_backend_monitor_destroy(struct wlr_auto_backend_monitor *monitor) {
+	wl_list_remove(&monitor->multi_destroy.link);
+	wl_list_remove(&monitor->primary_destroy.link);
+	free(monitor);
+}
+
+static void monitor_handle_multi_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_auto_backend_monitor *monitor = wl_container_of(listener, monitor, multi_destroy);
+	auto_backend_monitor_destroy(monitor);
+}
+
+static void monitor_handle_primary_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_auto_backend_monitor *monitor = wl_container_of(listener, monitor, primary_destroy);
+	wlr_backend_destroy(monitor->multi);
+}
+
+static struct wlr_auto_backend_monitor *auto_backend_monitor_create(
+		struct wlr_backend *multi, struct wlr_backend *primary) {
+	struct wlr_auto_backend_monitor *monitor = calloc(1, sizeof(*monitor));
+	if (monitor == NULL) {
+		return NULL;
+	}
+
+	monitor->multi = multi;
+	monitor->primary = primary;
+
+	monitor->multi_destroy.notify = monitor_handle_multi_destroy;
+	wl_signal_add(&multi->events.destroy, &monitor->multi_destroy);
+
+	monitor->primary_destroy.notify = monitor_handle_primary_destroy;
+	wl_signal_add(&primary->events.destroy, &monitor->primary_destroy);
+
+	return monitor;
+}
+
+static struct wlr_backend *attempt_wl_backend(struct wl_event_loop *loop) {
+	struct wlr_backend *backend = wlr_wl_backend_create(loop, NULL);
+	if (backend == NULL) {
+		return NULL;
+	}
+
+	size_t outputs = parse_outputs_env("WLR_WL_OUTPUTS");
+	for (size_t i = 0; i < outputs; ++i) {
+		wlr_wl_output_create(backend);
+	}
+
+	return backend;
+}
+
+static struct wlr_backend *attempt_x11_backend(struct wl_event_loop *loop,
+		const char *x11_display) {
+#if WLR_HAS_X11_BACKEND
+	struct wlr_backend *backend = wlr_x11_backend_create(loop, x11_display);
+	if (backend == NULL) {
+		return NULL;
+	}
+
+	size_t outputs = parse_outputs_env("WLR_X11_OUTPUTS");
+	for (size_t i = 0; i < outputs; ++i) {
+		wlr_x11_output_create(backend);
+	}
+
+	return backend;
+#else
+	fprintf(stderr, "Cannot create X11 backend: disabled at compile-time");
+	return NULL;
+#endif
+}
+
+static struct wlr_backend *attempt_headless_backend(struct wl_event_loop *loop) {
+	struct wlr_backend *backend = wyo_headless_backend_create(loop);
+	if (backend == NULL) {
+		return NULL;
+	}
+
+	size_t outputs = parse_outputs_env("WLR_HEADLESS_OUTPUTS");
+	for (size_t i = 0; i < outputs; ++i) {
+		wyo_headless_add_output(backend, 1280, 720);
+	}
+
+	return backend;
+}
+
+static struct wlr_backend *attempt_drm_backend(struct wlr_backend *backend, struct wlr_session *session) {
+#if WLR_HAS_DRM_BACKEND
+	struct wlr_device *gpus[8];
+	ssize_t num_gpus = wlr_session_find_gpus(session, 8, gpus);
+	if (num_gpus < 0) {
+		fprintf(stderr, "Failed to find GPUs");
+		return NULL;
+	}
+
+	if (num_gpus == 0) {
+		fprintf(stderr, "Found 0 GPUs, cannot create backend");
+		return NULL;
+	} else {
+		fprintf(stderr, "Found %zu GPUs", num_gpus);
+	}
+
+	struct wlr_backend *primary_drm = NULL;
+	for (size_t i = 0; i < (size_t)num_gpus; ++i) {
+		struct wlr_backend *drm = wlr_drm_backend_create(session, gpus[i], primary_drm);
+		if (!drm) {
+			fprintf(stderr, "Failed to create DRM backend");
+			continue;
+		}
+
+		if (!primary_drm) {
+			primary_drm = drm;
+		}
+
+		wlr_multi_backend_add(backend, drm);
+	}
+	if (!primary_drm) {
+		fprintf(stderr, "Could not successfully create backend on any GPU");
+		return NULL;
+	}
+
+	if (getenv("WLR_DRM_DEVICES") == NULL) {
+		drm_backend_monitor_create(backend, primary_drm, session);
+	}
+
+	return primary_drm;
+#else
+	fprintf(stderr, "Cannot create DRM backend: disabled at compile-time");
+	return NULL;
+#endif
+}
+
+static struct wlr_backend *attempt_libinput_backend(struct wlr_session *session) {
+#if WLR_HAS_LIBINPUT_BACKEND
+	return wlr_libinput_backend_create(session);
+#else
+	fprintf(stderr, "Cannot create libinput backend: disabled at compile-time");
+	return NULL;
+#endif
+}
+
+static bool attempt_backend_by_name(struct wl_event_loop *loop,
+		struct wlr_backend *multi, char *name,
+		struct wlr_session **session_ptr) {
+	struct wlr_backend *backend = NULL;
+	if (strcmp(name, "wayland") == 0) {
+		backend = attempt_wl_backend(loop);
+	} else if (strcmp(name, "x11") == 0) {
+		backend = attempt_x11_backend(loop, NULL);
+	} else if (strcmp(name, "headless") == 0) {
+		backend = attempt_headless_backend(loop);
+	} else if (strcmp(name, "drm") == 0 || strcmp(name, "libinput") == 0) {
+		// DRM and libinput need a session
+		if (*session_ptr == NULL) {
+			*session_ptr = session_create_and_wait(loop);
+			if (*session_ptr == NULL) {
+				fprintf(stderr, "failed to start a session");
+				return false;
+			}
+		}
+
+		if (strcmp(name, "libinput") == 0) {
+			backend = attempt_libinput_backend(*session_ptr);
+		} else {
+			// attempt_drm_backend() adds the multi drm backends itself
+			return attempt_drm_backend(multi, *session_ptr) != NULL;
+		}
+	} else {
+		fprintf(stderr, "unrecognized backend '%s'", name);
+		return false;
+	}
+	if (backend == NULL) {
+		return false;
+	}
+
+	return wlr_multi_backend_add(multi, backend);
+}
+
+struct wlr_backend *wyo_backend_autocreate(struct wl_event_loop *loop,
+		struct wlr_session **session_ptr) {
+	if (session_ptr != NULL) {
+		*session_ptr = NULL;
+	}
+
+	struct wlr_session *session = NULL;
+	struct wlr_backend *multi = wlr_multi_backend_create(loop);
+	if (!multi) {
+		fprintf(stderr, "could not allocate multibackend");
+		return NULL;
+	}
+
+	char *names = getenv("WLR_BACKENDS");
+	if (names) {
+		fprintf(stderr, "Loading user-specified backends due to WLR_BACKENDS: %s",
+			names);
+
+		names = strdup(names);
+		if (names == NULL) {
+			fprintf(stderr, "allocation failed");
+			goto error;
+		}
+
+		char *saveptr;
+		char *name = strtok_r(names, ",", &saveptr);
+		while (name != NULL) {
+			if (!attempt_backend_by_name(loop, multi, name, &session)) {
+				fprintf(stderr, "failed to add backend '%s'", name);
+				free(names);
+				goto error;
+			}
+
+			name = strtok_r(NULL, ",", &saveptr);
+		}
+
+		free(names);
+		goto success;
+	}
+
+	if (getenv("WAYLAND_DISPLAY") || getenv("WAYLAND_SOCKET")) {
+		struct wlr_backend *wl_backend = attempt_wl_backend(loop);
+		if (!wl_backend) {
+			goto error;
+		}
+		wlr_multi_backend_add(multi, wl_backend);
+
+		if (!auto_backend_monitor_create(multi, wl_backend)) {
+			goto error;
+		}
+
+		goto success;
+	}
+
+	const char *x11_display = getenv("DISPLAY");
+	if (x11_display) {
+		struct wlr_backend *x11_backend = attempt_x11_backend(loop, x11_display);
+		if (!x11_backend) {
+			goto error;
+		}
+		wlr_multi_backend_add(multi, x11_backend);
+
+		if (!auto_backend_monitor_create(multi, x11_backend)) {
+			goto error;
+		}
+
+		goto success;
+	}
+
+	// Attempt DRM+libinput
+	session = session_create_and_wait(loop);
+	if (!session) {
+		fprintf(stderr, "Failed to start a DRM session");
+		goto error;
+	}
+
+	struct wlr_backend *libinput = attempt_libinput_backend(session);
+	if (libinput) {
+		wlr_multi_backend_add(multi, libinput);
+		if (!auto_backend_monitor_create(multi, libinput)) {
+			goto error;
+		}
+	} else if (wyo_env_parse_bool_common("WLR_LIBINPUT_NO_DEVICES")) {
+		fprintf(stderr, "WLR_LIBINPUT_NO_DEVICES is set, "
+			"starting without libinput backend");
+	} else {
+		fprintf(stderr, "Failed to start libinput backend");
+		fprintf(stderr, "Set WLR_LIBINPUT_NO_DEVICES=1 to skip libinput");
+		goto error;
+	}
+
+	struct wlr_backend *primary_drm = attempt_drm_backend(multi, session);
+	if (primary_drm == NULL) {
+		fprintf(stderr, "Failed to open any DRM device");
+		goto error;
+	}
+
+	if (!auto_backend_monitor_create(multi, primary_drm)) {
+		goto error;
+	}
+
+success:
+	if (session_ptr != NULL) {
+		*session_ptr = session;
+	}
+	return multi;
+
+error:
+	wlr_backend_destroy(multi);
+#if WLR_HAS_SESSION
+	wlr_session_destroy(session);
+#endif
+	return NULL;
+}
+
+bool wyo_backend_test(struct wlr_backend *backend,
+		const struct wlr_backend_output_state *states, size_t states_len) {
+	if (backend->impl->test) {
+		return backend->impl->test(backend, states, states_len);
+	}
+
+	for (size_t i = 0; i < states_len; i++) {
+		const struct wlr_backend_output_state *state = &states[i];
+		assert(state->output->backend == backend);
+		if (!wlr_output_test_state(states[i].output, &state->base)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool wyo_backend_commit(struct wlr_backend *backend,
+		const struct wlr_backend_output_state *states, size_t states_len) {
+	if (!backend->impl->commit) {
+		for (size_t i = 0; i < states_len; i++) {
+			const struct wlr_backend_output_state *state = &states[i];
+			if (!wlr_output_commit_state(state->output, &state->base)) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	for (size_t i = 0; i < states_len; i++) {
+		const struct wlr_backend_output_state *state = &states[i];
+		if (!output_prepare_commit((struct wyo_output *)state->output, (struct wyo_output_state *)&state->base)) {
+			return false;
+		}
+	}
+
+	if (!backend->impl->commit(backend, states, states_len)) {
+		return false;
+	}
+
+	for (size_t i = 0; i < states_len; i++) {
+		const struct wlr_backend_output_state *state = &states[i];
+		output_apply_commit((struct wyo_output *)state->output, (struct wyo_output_state *)&state->base);
+	}
+
+	for (size_t i = 0; i < states_len; i++) {
+		const struct wlr_backend_output_state *state = &states[i];
+		output_send_commit_event((struct wyo_output *)state->output, (struct wyo_output_state *)&state->base);
+	}
+
+	return true;
+}
+
+struct wyo_headless_backend *headless_backend_from_backend(
+		struct wlr_backend *wlr_backend) {
+	assert(wlr_backend_is_headless(wlr_backend));
+	struct wyo_headless_backend *backend = wl_container_of(wlr_backend, backend, backend);
+	return backend;
+}
+
+static bool backend_start(struct wlr_backend *wlr_backend) {
+	struct wyo_headless_backend *backend =
+		headless_backend_from_backend(wlr_backend);
+	fprintf(stderr, "Starting headless backend");
+
+	struct wyo_headless_output *output;
+	wl_list_for_each(output, &backend->outputs, link) {
+		wl_signal_emit_mutable(&backend->backend.events.new_output,
+			&output->wlr_output);
+	}
+
+	backend->started = true;
+	return true;
+}
+
+static void backend_destroy(struct wlr_backend *wlr_backend) {
+	struct wyo_headless_backend *backend =
+		headless_backend_from_backend(wlr_backend);
+	if (!wlr_backend) {
+		return;
+	}
+
+	wyo_backend_finish(wlr_backend);
+
+	struct wyo_headless_output *output, *output_tmp;
+	wl_list_for_each_safe(output, output_tmp, &backend->outputs, link) {
+		wyo_output_destroy(&output->wlr_output);
+	}
+
+	wl_list_remove(&backend->event_loop_destroy.link);
+
+	free(backend);
+}
+
+static const struct wlr_backend_impl backend_impl = {
+	.start = backend_start,
+	.destroy = backend_destroy,
+};
+
+static void handle_event_loop_destroy(struct wl_listener *listener, void *data) {
+	struct wyo_headless_backend *backend =
+		wl_container_of(listener, backend, event_loop_destroy);
+	backend_destroy(&backend->backend);
+}
+
+struct wlr_backend *wyo_headless_backend_create(struct wl_event_loop *loop) {
+	fprintf(stderr, "Creating headless backend");
+
+	struct wyo_headless_backend *backend = calloc(1, sizeof(*backend));
+	if (!backend) {
+		fprintf(stderr, "Failed to allocate wyo_headless_backend");
+		return NULL;
+	}
+
+	wyo_backend_init(&backend->backend, &backend_impl);
+
+	backend->backend.buffer_caps =
+		WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
+
+	backend->event_loop = loop;
+	wl_list_init(&backend->outputs);
+
+	backend->event_loop_destroy.notify = handle_event_loop_destroy;
+	wl_event_loop_add_destroy_listener(loop, &backend->event_loop_destroy);
+
+	backend->backend.features.timeline = true;
+
+	return &backend->backend;
+}
+
+bool wlr_backend_is_headless(struct wlr_backend *backend) {
+	return backend->impl == &backend_impl;
+}
+
+static const uint32_t SUPPORTED_OUTPUT_STATE =
+	WYO_OUTPUT_STATE_BACKEND_OPTIONAL |
+	WYO_OUTPUT_STATE_BUFFER |
+	WYO_OUTPUT_STATE_ENABLED |
+	WYO_OUTPUT_STATE_MODE;
+
+static size_t last_output_num = 0;
+
+static struct wyo_headless_output *headless_output_from_output(
+		struct wyo_output *wlr_output) {
+	assert(wyo_output_is_headless(wlr_output));
+	struct wyo_headless_output *output = wl_container_of(wlr_output, output, wlr_output);
+	return output;
+}
+
+static void output_update_refresh(struct wyo_headless_output *output,
+		int32_t refresh) {
+	if (refresh <= 0) {
+		refresh = HEADLESS_DEFAULT_REFRESH;
+	}
+
+	output->frame_delay = 1000000 / refresh;
+}
+
+static bool headless_output_test(struct wyo_output *wlr_output,
+		const struct wyo_output_state *state) {
+	uint32_t unsupported = state->committed & ~SUPPORTED_OUTPUT_STATE;
+	if (unsupported != 0) {
+		fprintf(stderr, "Unsupported output state fields: 0x%"PRIx32,
+			unsupported);
+		return false;
+	}
+
+	if (state->committed & WYO_OUTPUT_STATE_MODE) {
+		assert(state->mode_type == WYO_OUTPUT_STATE_MODE_CUSTOM);
+	}
+
+	if (state->committed & WYO_OUTPUT_STATE_LAYERS) {
+		for (size_t i = 0; i < state->layers_len; i++) {
+			state->layers[i].accepted = true;
+		}
+	}
+
+	return true;
+}
+
+static bool headless_output_commit(struct wyo_output *wlr_output,
+		const struct wyo_output_state *state) {
+	struct wyo_headless_output *output =
+		headless_output_from_output(wlr_output);
+
+	if (!headless_output_test(wlr_output, state)) {
+		return false;
+	}
+
+	if (state->committed & WYO_OUTPUT_STATE_MODE) {
+		output_update_refresh(output, state->custom_mode.refresh);
+	}
+
+	if (output_pending_enabled(wlr_output, state)) {
+		struct wyo_output_event_present present_event = {
+			.commit_seq = wlr_output->commit_seq + 1,
+			.presented = true,
+		};
+		output_defer_present(wlr_output, present_event);
+
+		wl_event_source_timer_update(output->frame_timer, output->frame_delay);
+	}
+
+	return true;
+}
+
+static bool headless_output_set_cursor(struct wyo_output *wlr_output,
+		struct wlr_buffer *buffer, int hotspot_x, int hotspot_y) {
+	return true;
+}
+
+static bool headless_output_move_cursor(struct wyo_output *wlr_output, int x, int y) {
+	return true;
+}
+
+static void headless_output_destroy(struct wyo_output *wlr_output) {
+	struct wyo_headless_output *output = headless_output_from_output(wlr_output);
+
+	wyo_output_finish(wlr_output);
+
+	wl_list_remove(&output->link);
+	wl_event_source_remove(output->frame_timer);
+	free(output);
+}
+
+static const struct wyo_output_impl output_impl = {
+	.destroy = headless_output_destroy,
+	.test = headless_output_test,
+	.commit = headless_output_commit,
+	.set_cursor = headless_output_set_cursor,
+	.move_cursor = headless_output_move_cursor,
+};
+
+bool wyo_output_is_headless(struct wyo_output *wlr_output) {
+	return wlr_output->impl == &output_impl;
+}
+
+static int signal_frame(void *data) {
+	struct wyo_headless_output *output = data;
+	wyo_output_send_frame(&output->wlr_output);
+	return 0;
+}
+
+struct wyo_output *wyo_headless_add_output(struct wlr_backend *wlr_backend,
+		unsigned int width, unsigned int height) {
+	struct wyo_headless_backend *backend =
+		headless_backend_from_backend(wlr_backend);
+
+	struct wyo_headless_output *output = calloc(1, sizeof(*output));
+	if (output == NULL) {
+		fprintf(stderr, "Failed to allocate wyo_headless_output");
+		return NULL;
+	}
+	output->backend = backend;
+	struct wyo_output *wlr_output = &output->wlr_output;
+
+	struct wyo_output_state state;
+	wyo_output_state_init(&state);
+	wyo_output_state_set_custom_mode(&state, width, height, 0);
+
+	wyo_output_init(wlr_output, &backend->backend, &output_impl, backend->event_loop, &state);
+	wyo_output_state_finish(&state);
+
+	output_update_refresh(output, 0);
+
+	size_t output_num = ++last_output_num;
+
+	char name[64];
+	snprintf(name, sizeof(name), "HEADLESS-%zu", output_num);
+	wyo_output_set_name(wlr_output, name);
+
+	char description[128];
+	snprintf(description, sizeof(description), "Headless output %zu", output_num);
+	wyo_output_set_description(wlr_output, description);
+
+	output->frame_timer = wl_event_loop_add_timer(backend->event_loop, signal_frame, output);
+
+	wl_list_insert(&backend->outputs, &output->link);
+
+	if (backend->started) {
+		wl_signal_emit_mutable(&backend->backend.events.new_output, wlr_output);
+	}
+
+	return wlr_output;
+}
+
 #pragma GCC diagnostic pop

@@ -3192,7 +3192,7 @@ struct wyo_scene_output *wyo_scene_output_create(struct wyo_scene *scene,
 		prev_output_link = &current_output->link;
 	}
 
-	int drm_fd = wlr_backend_get_drm_fd(output->backend);
+	int drm_fd = wyo_backend_get_drm_fd(output->backend);
 	if (drm_fd >= 0 && output->backend->features.timeline &&
 			output->renderer != NULL && output->renderer->features.timeline) {
 		scene_output->in_timeline = wyo_drm_syncobj_timeline_create(drm_fd);
@@ -9020,7 +9020,7 @@ static bool open_preferred_drm_fd(struct wlr_backend *backend, int *drm_fd_ptr,
 	}
 
 	// Prefer the backend's DRM node, if any
-	int backend_drm_fd = wlr_backend_get_drm_fd(backend);
+	int backend_drm_fd = wyo_backend_get_drm_fd(backend);
 	if (backend_drm_fd >= 0) {
 		*drm_fd_ptr = backend_drm_fd;
 		*own_drm_fd = false;
@@ -9051,7 +9051,7 @@ static bool has_render_node(struct wlr_backend *backend) {
 		return false;
 	}
 
-	int backend_drm_fd = wlr_backend_get_drm_fd(backend);
+	int backend_drm_fd = wyo_backend_get_drm_fd(backend);
 	if (backend_drm_fd < 0) {
 		return false;
 	}
@@ -12024,7 +12024,7 @@ struct wlr_allocator *wyo_allocator_autocreate(struct wlr_backend *backend,
 	uint32_t renderer_caps = renderer->render_buffer_caps;
 
 	// Note, drm_fd may be negative if unavailable
-	int drm_fd = wlr_backend_get_drm_fd(backend);
+	int drm_fd = wyo_backend_get_drm_fd(backend);
 	if (drm_fd < 0) {
 		drm_fd = wyo_renderer_get_drm_fd(renderer);
 	}
