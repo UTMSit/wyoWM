@@ -1757,4 +1757,37 @@ void wyo_xwayland_shell_v1_set_client(struct wyo_xwayland_shell_v1 *shell,
 struct wyo_surface *wyo_xwayland_shell_v1_surface_from_serial(
 	struct wyo_xwayland_shell_v1 *shell, uint64_t serial);
 
+
+
+struct wlr_surface;
+
+struct wlr_dmabuf_v1_buffer {
+	struct wlr_buffer base;
+
+	struct wl_resource *resource; // can be NULL if the client destroyed it
+	struct wlr_dmabuf_attributes attributes;
+
+
+		struct wl_listener release;
+	};
+
+/**
+ * Returns the struct wlr_dmabuf_buffer if the given resource was created
+ * via the linux-dmabuf buffer protocol or NULL otherwise.
+ */
+struct wlr_dmabuf_v1_buffer *wlr_dmabuf_v1_buffer_try_from_buffer_resource(
+	struct wl_resource *buffer_resource);
+
+struct wyo_linux_dmabuf_feedback_v1 {
+	dev_t main_device;
+	struct wl_array tranches; // struct wyo_linux_dmabuf_feedback_v1_tranche
+};
+
+struct wyo_linux_dmabuf_feedback_v1_tranche {
+	dev_t target_device;
+	uint32_t flags; // bitfield of enum zwp_linux_dmabuf_feedback_v1_tranche_flags
+	struct wlr_drm_format_set formats;
+};
+
+/* the protocol interface */
 #endif

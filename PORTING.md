@@ -395,3 +395,12 @@ Internal deps to resolve:
   #include <wlr/backend/drm.h>
 
 Consumers: scene (wyo_scene_set_linux_dmabuf_v1), server.c create call, Xwayland DRI3.
+
+## Update 31 - HARNESS GREEN
+
+- wlr_linux_dmabuf_v1 ported in-tree (with the shm and drm_format
+  helpers it needs), and the bisect's `if (false && ...)` leftover
+  removed so the global is registered.
+- Full headless harness passes: all three X11 menu cases close
+  correctly and the Wayland window receives the real press/release.
+- The core cluster port is runtime-verified end to end.

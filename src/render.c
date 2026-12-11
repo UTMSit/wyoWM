@@ -3051,7 +3051,7 @@ static void scene_handle_linux_dmabuf_v1_destroy(struct wl_listener *listener,
 }
 
 void wyo_scene_set_linux_dmabuf_v1(struct wyo_scene *scene,
-		struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1) {
+		struct wyo_linux_dmabuf_v1 *linux_dmabuf_v1) {
 	assert(scene->linux_dmabuf_v1 == NULL);
 	scene->linux_dmabuf_v1 = linux_dmabuf_v1;
 	scene->linux_dmabuf_v1_destroy.notify = scene_handle_linux_dmabuf_v1_destroy;
@@ -3370,7 +3370,7 @@ static bool construct_render_list_iterator(struct wyo_scene_node *node,
 
 static void scene_buffer_send_dmabuf_feedback(const struct wyo_scene *scene,
 		struct wyo_scene_buffer *scene_buffer,
-		const struct wlr_linux_dmabuf_feedback_v1_init_options *options) {
+		const struct wyo_linux_dmabuf_feedback_v1_init_options *options) {
 	if (!scene->linux_dmabuf_v1) {
 		return;
 	}
@@ -3388,8 +3388,8 @@ static void scene_buffer_send_dmabuf_feedback(const struct wyo_scene *scene,
 
 	scene_buffer->prev_feedback_options = *options;
 
-	struct wlr_linux_dmabuf_feedback_v1 feedback = {0};
-	if (!wlr_linux_dmabuf_feedback_v1_init_with_options(&feedback, options)) {
+	struct wyo_linux_dmabuf_feedback_v1 feedback = {0};
+	if (!wyo_linux_dmabuf_feedback_v1_init_with_options(&feedback, options)) {
 		return;
 	}
 
@@ -3401,10 +3401,10 @@ static void scene_buffer_send_dmabuf_feedback(const struct wyo_scene *scene,
 	// TODO: also send wl_surface.preferred_buffer_transform when running with
 	// pure software rendering
 	wyo_surface_set_preferred_buffer_transform(surface->surface, preferred_buffer_transform);
-	wlr_linux_dmabuf_v1_set_surface_feedback(scene->linux_dmabuf_v1,
+	wyo_linux_dmabuf_v1_set_surface_feedback(scene->linux_dmabuf_v1,
 		surface->surface, &feedback);
 
-	wlr_linux_dmabuf_feedback_v1_finish(&feedback);
+	wyo_linux_dmabuf_feedback_v1_finish(&feedback);
 }
 
 static bool color_management_is_scanout_allowed(const struct wlr_output_image_description *img_desc,
@@ -3502,7 +3502,7 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 	// Maybe we should only send feedback in this case if tests fail.
 	if (scene_output->dmabuf_feedback_debounce >= DMABUF_FEEDBACK_DEBOUNCE_FRAMES
 			&& buffer->primary_output == scene_output) {
-		struct wlr_linux_dmabuf_feedback_v1_init_options options = {
+		struct wyo_linux_dmabuf_feedback_v1_init_options options = {
 			.main_renderer = scene_output->output->renderer,
 			.scanout_primary_output = scene_output->output,
 		};
@@ -3844,7 +3844,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 			// entry could never be a scanout candidate, we could send feedback to it
 			// unconditionally without debounce, but for now it is all or nothing
 			if (scene_output->dmabuf_feedback_debounce == 0 && buffer->primary_output == scene_output) {
-				struct wlr_linux_dmabuf_feedback_v1_init_options options = {
+				struct wyo_linux_dmabuf_feedback_v1_init_options options = {
 					.main_renderer = output->renderer,
 					.scanout_primary_output = NULL,
 				};
