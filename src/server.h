@@ -1305,10 +1305,10 @@ enum wyo_xwayland_surface_decorations {
  * https://www.x.org/releases/X11R7.6/doc/xorg-docs/specs/ICCCM/icccm.html#input_focus
  */
 enum wyo_xwayland_icccm_input_model {
-	WLR_ICCCM_INPUT_MODEL_NONE = 0,
-	WLR_ICCCM_INPUT_MODEL_PASSIVE = 1,
-	WLR_ICCCM_INPUT_MODEL_LOCAL = 2,
-	WLR_ICCCM_INPUT_MODEL_GLOBAL = 3,
+	WYO_ICCCM_INPUT_MODEL_NONE = 0,
+	WYO_ICCCM_INPUT_MODEL_PASSIVE = 1,
+	WYO_ICCCM_INPUT_MODEL_LOCAL = 2,
+	WYO_ICCCM_INPUT_MODEL_GLOBAL = 3,
 };
 
 /**

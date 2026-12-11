@@ -8084,15 +8084,15 @@ enum wyo_xwayland_icccm_input_model wyo_xwayland_surface_icccm_input_model(
 
 	if (!xsurface->hints || xsurface->hints->input) {
 		if (take_focus) {
-			return WLR_ICCCM_INPUT_MODEL_LOCAL;
+			return WYO_ICCCM_INPUT_MODEL_LOCAL;
 		}
-		return WLR_ICCCM_INPUT_MODEL_PASSIVE;
+		return WYO_ICCCM_INPUT_MODEL_PASSIVE;
 	} else {
 		if (take_focus) {
-			return WLR_ICCCM_INPUT_MODEL_GLOBAL;
+			return WYO_ICCCM_INPUT_MODEL_GLOBAL;
 		}
 	}
-	return WLR_ICCCM_INPUT_MODEL_NONE;
+	return WYO_ICCCM_INPUT_MODEL_NONE;
 }
 
 void wyo_xwayland_set_workareas(struct wyo_xwayland *wyo_xwayland,
