@@ -413,3 +413,19 @@ Order: output core (types/output/*, wlr_output_layout, wlr_cursor),
 renderer (render/*, gles2, allocator), then backends
 (headless for tests, libinput, session, DRM, wayland/x11).
 Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
+
+## Update 33 - output core ported (WIP branch)
+
+- types/output/* (output, render, state, swapchain, cursor),
+  wlr_output_layout, wlr_cursor, wlr_output_layer merged into
+  src/output.c/.h with wlr_output*/wlr_cursor* -> wyo_* rename.
+- Bridges kept for now: wlroots xcursor-manager in the (dead) cursor
+  xcursor path, wlroots-private renderer helpers (render formats,
+  drm_format, syncobj timeline, color luminance) declared locally,
+  ext-workspace output_enter casts, management backend-state casts.
+- output_transform invert/compose/coords ported; global_destroy_safe
+  reused from input.c port; env_parse_bool renamed to avoid the
+  render.c static.
+- Strict -Werror build green; headless harness 5/5.
+- wyowm 718,608 B; undefined wlr_* symbols 146 -> 120.
+- Next: renderer (render/*, gles2, allocator), then backends.

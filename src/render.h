@@ -7,6 +7,9 @@
 struct wyo_surface;
 #include "presentation-time-protocol.h"
 
+struct wyo_output;
+struct wyo_output_state;
+struct wyo_scene_output_state_options;
 struct Output;
 struct Server;
 
@@ -30,7 +33,6 @@ void render_cleanup(struct Server *server);
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
-#include <wlr/types/wyo_output.h>
 #include <wlr/types/wlr_color_management_v1.h>
 #include <wlr/types/wlr_color_representation_v1.h>
 #include <wlr/types/wlr_alpha_modifier_v1.h>

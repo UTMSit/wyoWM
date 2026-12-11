@@ -13,11 +13,8 @@
 #include <wlr/backend/session.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
-#include <wlr/types/wyo_output.h>
-#include <wlr/types/wyo_output_layout.h>
-#include <wlr/types/wyo_output_management_v1.h>
+#include "output.h"
 #include "render.h"
-#include <wlr/types/wyo_cursor.h>
 
 
 #if __has_include(<wlr/xwayland.h>)
@@ -164,7 +161,7 @@ typedef struct Server {
     bool client_cursor_hidden;
     int64_t client_cursor_hidden_time;
     struct wyo_pointer_constraint_v1 *active_constraint;
-    struct wyo_cursor_shape_manager_v1 *cursor_shape_manager;
+    struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
     struct wl_listener request_set_cursor_shape;
     struct wl_listener constraint_destroy;
     struct wyo_drag *dnd_drag;

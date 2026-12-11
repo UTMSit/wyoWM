@@ -2,8 +2,6 @@
 #define OUTPUT_H
 
 #include <wayland-server.h>
-#include <wlr/types/wyo_output.h>
-#include <wlr/types/wyo_output_layout.h>
 #include "render.h"
 #include "xdg-output-unstable-v1-protocol.h"
 #include "wlr-gamma-control-unstable-v1-protocol.h"
@@ -1310,4 +1308,240 @@ void wyo_cursor_map_to_region(struct wyo_cursor *cur, const struct wlr_box *box)
 void wyo_cursor_map_input_to_region(struct wyo_cursor *cur,
 	struct wlr_input_device *dev, const struct wlr_box *box);
 
+
+/**
+ * An output layer.
+ *
+ * Output layers are displayed between the output primary buffer (see
+ * wyo_output_attach_buffer()) and the cursor buffer. They can offload some
+ * rendering work to the backend.
+ *
+ * To configure output layers, callers should call wyo_output_layer_create() to
+ * create layers, attach struct wyo_output_layer_state onto
+ * struct wyo_output_state via wyo_output_state_set_layers() to describe their new
+ * state, and commit the output via wyo_output_commit_state().
+ *
+ * Backends may have arbitrary limitations when it comes to displaying output
+ * layers. Backends indicate whether or not a layer can be displayed via
+ * wyo_output_layer_state.accepted after wyo_output_test_state() or
+ * wyo_output_commit_state() is called. Compositors using the output layers API
+ * directly are expected to setup layers, call wyo_output_test_state(), paint
+ * the layers that the backend rejected with the renderer, then call
+ * wyo_output_commit_state().
+ *
+ * Callers are responsible for disabling output layers when they need the full
+ * output contents to be composited onto a single buffer, e.g. during screen
+ * capture.
+ *
+ * Callers must always include the state for all layers on output test/commit.
+ */
+struct wyo_output_layer {
+	struct wl_list link; // wyo_output.layers
+	struct wlr_addon_set addons;
+
+	struct {
+		struct wl_signal feedback; // struct wyo_output_layer_feedback_event
+	} events;
+
+	void *data;
+
+
+		struct wlr_fbox src_box;
+		struct wlr_box dst_box;
+	};
+
+/**
+ * State for an output layer.
+ */
+struct wyo_output_layer_state {
+	struct wyo_output_layer *layer;
+
+	// Buffer to display, or NULL to disable the layer
+	struct wlr_buffer *buffer;
+	// Source box, leave empty to use the whole buffer
+	struct wlr_fbox src_box;
+	// Destination box in output-buffer-local coordinates
+	struct wlr_box dst_box;
+	// Damaged region since last commit in buffer-local coordinates. Leave NULL
+	// to damage the whole buffer.
+	const pixman_region32_t *damage;
+
+	// Populated by the backend after wyo_output_test_state() and
+	// wyo_output_commit_state(), indicates whether the backend has acknowledged
+	// and will take care of displaying the layer
+	bool accepted;
+};
+
+/**
+ * Feedback for an output layer.
+ *
+ * After an output commit, if the backend is not able to display a layer, it
+ * can send feedback events. These events can be used to re-allocate the
+ * layer's buffers so that they have a higher chance to get displayed.
+ */
+struct wyo_output_layer_feedback_event {
+	dev_t target_device;
+	const struct wlr_drm_format_set *formats;
+};
+
+/**
+ * Create a new output layer.
+ */
+struct wyo_output_layer *wyo_output_layer_create(struct wyo_output *output);
+
+/**
+ * Destroy an output layer.
+ */
+void wyo_output_layer_destroy(struct wyo_output_layer *layer);
+
+enum wl_output_transform wyo_output_transform_invert(enum wl_output_transform tr);
+enum wl_output_transform wyo_output_transform_compose(enum wl_output_transform tr_a, enum wl_output_transform tr_b);
+void wyo_output_transform_coords(enum wl_output_transform tr, int *x, int *y);
+
+/* Output backend interface and private helpers, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wyo_output_cursor_size {
+	int width, height;
+};
+
+/**
+ * A backend implementation of struct wyo_output.
+ *
+ * The commit function is mandatory. Other functions are optional.
+ */
+struct wyo_output_impl {
+	/**
+	 * Set the output cursor plane image.
+	 *
+	 * If buffer is NULL, the cursor should be hidden.
+	 *
+	 * The hotspot indicates the offset that needs to be applied to the
+	 * top-left corner of the image to match the cursor position. In other
+	 * words, the image should be displayed at (x - hotspot_x, y - hotspot_y).
+	 * The hotspot is given in the buffer's coordinate space.
+	 */
+	bool (*set_cursor)(struct wyo_output *output, struct wlr_buffer *buffer,
+		int hotspot_x, int hotspot_y);
+	/**
+	 * Set the output cursor plane position.
+	 *
+	 * The position is relative to the cursor hotspot, see set_cursor.
+	 */
+	bool (*move_cursor)(struct wyo_output *output, int x, int y);
+	/**
+	 * Cleanup backend-specific resources tied to the output.
+	 */
+	void (*destroy)(struct wyo_output *output);
+	/**
+	 * Check that the supplied output state is a valid configuration.
+	 *
+	 * If this function returns true, commit can only fail due to a runtime
+	 * error.
+	 */
+	bool (*test)(struct wyo_output *output, const struct wyo_output_state *state);
+	/**
+	 * Commit the supplied output state.
+	 *
+	 * If a buffer has been attached, a frame event is scheduled.
+	 */
+	bool (*commit)(struct wyo_output *output, const struct wyo_output_state *state);
+	/**
+	 * Get the maximum number of gamma LUT elements for each channel.
+	 *
+	 * Zero can be returned if the output doesn't support gamma LUTs.
+	 */
+	size_t (*get_gamma_size)(struct wyo_output *output);
+	/**
+	 * Get the list of formats suitable for the cursor, assuming a buffer with
+	 * the specified capabilities.
+	 *
+	 * If unimplemented, the cursor buffer has no format constraint. If NULL is
+	 * returned, no format is suitable.
+	 */
+	const struct wlr_drm_format_set *(*get_cursor_formats)(
+		struct wyo_output *output, uint32_t buffer_caps);
+	/**
+	 * Get the list of sizes suitable for the cursor buffer. Attempts to use a
+	 * different size for the cursor may fail.
+	 */
+	const struct wyo_output_cursor_size *(*get_cursor_sizes)(struct wyo_output *output,
+		size_t *len);
+	/**
+	 * Get the list of DRM formats suitable for the primary buffer,
+	 * assuming a buffer with the specified capabilities.
+	 *
+	 * If unimplemented, the primary buffer has no format constraint. If NULL
+	 * is returned, no format is suitable.
+	 */
+	const struct wlr_drm_format_set *(*get_primary_formats)(
+		struct wyo_output *output, uint32_t buffer_caps);
+};
+
+/**
+ * Initialize a new output.
+ */
+void wyo_output_init(struct wyo_output *output, struct wlr_backend *backend,
+	const struct wyo_output_impl *impl, struct wl_event_loop *event_loop,
+	const struct wyo_output_state *state);
+/**
+ * Emit the destroy event and clean up common output state.
+ */
+void wyo_output_finish(struct wyo_output *output);
+/**
+ * Notify compositors that they need to submit a new frame in order to apply
+ * output changes.
+ */
+void wyo_output_update_needs_frame(struct wyo_output *output);
+/**
+ * Send a frame event.
+ *
+ * See wyo_output.events.frame.
+ */
+void wyo_output_send_frame(struct wyo_output *output);
+/**
+ * Send a present event.
+ *
+ * See wyo_output.events.present.
+ */
+void wyo_output_send_present(struct wyo_output *output,
+	struct wyo_output_event_present *event);
+/**
+ * Request the compositor to apply new state.
+ */
+void wyo_output_send_request_state(struct wyo_output *output,
+	const struct wyo_output_state *state);
+
+
+void output_pending_resolution(struct wyo_output *output,
+	const struct wyo_output_state *state, int *width, int *height);
+bool output_pending_enabled(struct wyo_output *output,
+	const struct wyo_output_state *state);
+const struct wyo_output_image_description *output_pending_image_description(
+	struct wyo_output *output, const struct wyo_output_state *state);
+
+bool output_pick_format(struct wyo_output *output,
+	const struct wlr_drm_format_set *display_formats,
+	struct wlr_drm_format *format, uint32_t fmt);
+bool output_ensure_buffer(struct wyo_output *output,
+	struct wyo_output_state *state, bool *new_back_buffer);
+
+bool output_cursor_set_texture(struct wyo_output_cursor *cursor,
+	struct wlr_texture *texture, bool own_texture, const struct wlr_fbox *src_box,
+	int dst_width, int dst_height, enum wl_output_transform transform,
+	int32_t hotspot_x, int32_t hotspot_y, struct wlr_drm_syncobj_timeline *wait_timeline,
+	uint64_t wait_point);
+bool output_cursor_refresh_color_transform(struct wyo_output_cursor *cursor,
+	const struct wyo_output_image_description *img_desc);
+
+void output_defer_present(struct wyo_output *output, struct wyo_output_event_present event);
+
+bool output_prepare_commit(struct wyo_output *output, const struct wyo_output_state *state);
+void output_apply_commit(struct wyo_output *output, const struct wyo_output_state *state);
+void output_send_commit_event(struct wyo_output *output, const struct wyo_output_state *state);
+
+void output_state_get_buffer_src_box(const struct wyo_output_state *state,
+	struct wlr_fbox *out);
+void output_state_get_buffer_dst_box(const struct wyo_output_state *state,
+	struct wlr_box *out);
+void wyo_global_destroy_safe(struct wl_global *global);
+bool wyo_output_env_parse_bool(const char *option);
 #endif

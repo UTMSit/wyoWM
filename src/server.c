@@ -19,7 +19,6 @@
 #include <stdio.h>
 #include <sys/mman.h>
 #include <wlr/interfaces/wlr_buffer.h>
-#include <wlr/types/wyo_output_layer.h>
 #include "linux-dmabuf-v1-protocol.h"
 #include <xf86drm.h>
 #include <wlr/util/region.h>
@@ -43,7 +42,7 @@
 #include <sys/signalfd.h>
 #endif
 #include <wlr/types/wlr_screencopy_v1.h>
-#include <wlr/types/wyo_cursor_shape_v1.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_buffer.h>
@@ -466,7 +465,7 @@ static const char *cursor_shape_fallback(const char *name) {
 
 static void handle_request_set_cursor_shape(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, request_set_cursor_shape);
-    struct wyo_cursor_shape_manager_v1_request_set_shape_event *event = data;
+    struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
     if (!server || !server->seat || !server->cursor || !event) {
         return;
     }
@@ -477,7 +476,7 @@ static void handle_request_set_cursor_shape(struct wl_listener *listener, void *
         return;
     }
     if (server->xcursor_manager) {
-        const char *name = wyo_cursor_shape_v1_name(event->shape);
+        const char *name = wlr_cursor_shape_v1_name(event->shape);
         const char *fallback_name = cursor_shape_fallback(name);
         if (fallback_name && fallback_name[0]) {
             input_set_cursor(server, fallback_name);
@@ -1185,7 +1184,7 @@ bool server_init(Server *server) {
     wyo_pointer_gestures_v1_create(server->display);
     if (false) wlr_screencopy_manager_v1_create(server->display);
 
-    server->cursor_shape_manager = wyo_cursor_shape_manager_v1_create(server->display, 1);
+    server->cursor_shape_manager = wlr_cursor_shape_manager_v1_create(server->display, 1);
     if (server->cursor_shape_manager) {
         server->request_set_cursor_shape.notify = handle_request_set_cursor_shape;
         wl_signal_add(&server->cursor_shape_manager->events.request_set_shape, &server->request_set_cursor_shape);

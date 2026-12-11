@@ -6,7 +6,6 @@
 #include "ext_workspace.h"
 #include <stdlib.h>
 #include "input.h"
-#include <wlr/types/wyo_cursor.h>
 
 typedef struct WorkspaceView {
     View *view;

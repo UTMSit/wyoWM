@@ -10,9 +10,33 @@
 #include <string.h>
 #include <time.h>
 #include <wlr/util/box.h>
-#include <wlr/types/wyo_output.h>
+#include <wlr/render/swapchain.h>
+#include <drm_fourcc.h>
+#include <limits.h>
+#include <float.h>
+#include <xf86drm.h>
+#include <wlr/render/drm_format_set.h>
+#include <wlr/render/drm_syncobj.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_tablet_tool.h>
+#include <wlr/types/wlr_touch.h>
+#include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_xcursor_manager.h>
 #include "render.h"
 #include "listener.h"
+
+/* Bridges to wlroots renderer-private helpers (removed when the renderer is ported in-tree). */
+const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_renderer *renderer);
+void wlr_drm_format_init(struct wlr_drm_format *fmt, uint32_t format);
+bool wlr_drm_format_has(const struct wlr_drm_format *fmt, uint64_t modifier);
+bool wlr_drm_format_add(struct wlr_drm_format *fmt, uint64_t modifier);
+bool wlr_drm_format_copy(struct wlr_drm_format *dst, const struct wlr_drm_format *src);
+bool wlr_drm_format_intersect(struct wlr_drm_format *dst, const struct wlr_drm_format *a, const struct wlr_drm_format *b);
+struct wlr_color_luminances;
+void wlr_color_transfer_function_get_default_luminance(int tf, struct wlr_color_luminances *lum);
+
 
 static void handle_frame(struct wl_listener *listener, void *data) {
     Output *output = wl_container_of(listener, output, frame);
@@ -2026,9 +2050,9 @@ struct wlr_backend_output_state *wyo_output_configuration_v1_build_state(
 		struct wlr_backend_output_state *state = &states[i];
 		i++;
 
-		state->output = config_head->state.output;
-		wyo_output_state_init(&state->base);
-		wyo_output_head_v1_state_apply(&config_head->state, &state->base);
+		state->output = (struct wlr_output *)config_head->state.output;
+		wyo_output_state_init((struct wyo_output_state *)&state->base);
+		wyo_output_head_v1_state_apply(&config_head->state, (struct wyo_output_state *)&state->base);
 	}
 
 	return states;
@@ -2094,7 +2118,7 @@ static void send_done(struct wl_resource *resource) {
 	}
 }
 
-static void output_handle_resource_destroy(struct wl_resource *resource) {
+static void output_handle_resource_destroy_core(struct wl_resource *resource) {
 	wl_list_remove(wl_resource_get_link(resource));
 }
 
@@ -2119,7 +2143,7 @@ static void output_bind(struct wl_client *wl_client, void *data,
 		return;
 	}
 	wl_resource_set_implementation(resource, &output_impl, output,
-		output_handle_resource_destroy);
+		output_handle_resource_destroy_core);
 
 	if (output == NULL) {
 		wl_list_init(wl_resource_get_link(resource));
@@ -2143,7 +2167,7 @@ static void output_bind(struct wl_client *wl_client, void *data,
 	wl_signal_emit_mutable(&output->events.bind, &evt);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void handle_display_destroy_core(struct wl_listener *listener, void *data) {
 	struct wyo_output *output = wl_container_of(listener, output, display_destroy);
 	wyo_output_destroy_global(output);
 }
@@ -2180,7 +2204,7 @@ void wyo_output_destroy_global(struct wyo_output *output) {
 	wl_list_remove(&output->display_destroy.link);
 	wl_list_init(&output->display_destroy.link);
 
-	wlr_global_destroy_safe(output->global);
+	wyo_global_destroy_safe(output->global);
 	output->global = NULL;
 }
 
@@ -2401,7 +2425,7 @@ void wyo_output_init(struct wyo_output *output, struct wlr_backend *backend,
 	wl_signal_init(&output->events.request_state);
 	wl_signal_init(&output->events.destroy);
 
-	output->software_cursor_locks = env_parse_bool("WLR_NO_HARDWARE_CURSORS");
+	output->software_cursor_locks = wyo_output_env_parse_bool("WLR_NO_HARDWARE_CURSORS");
 	if (output->software_cursor_locks) {
 		fprintf(stderr, "WLR_NO_HARDWARE_CURSORS set, forcing software cursors");
 	}
@@ -2409,7 +2433,7 @@ void wyo_output_init(struct wyo_output *output, struct wlr_backend *backend,
 	wlr_addon_set_init(&output->addons);
 
 	wl_list_init(&output->display_destroy.link);
-	output->display_destroy.notify = handle_display_destroy;
+	output->display_destroy.notify = handle_display_destroy_core;
 
 	if (state) {
 		output_apply_state(output, state);
@@ -2896,7 +2920,7 @@ void wyo_output_send_present(struct wyo_output *output,
 
 	if (event->presented && (event->when.tv_sec == 0 && event->when.tv_nsec == 0)) {
 		if (clock_gettime(CLOCK_MONOTONIC, &event->when) != 0) {
-			wlr_log_errno(WLR_ERROR, "failed to send output present event: "
+			fprintf(stderr, "failed to send output present event: "
 				"failed to read clock");
 			return;
 		}
@@ -4076,7 +4100,7 @@ bool output_cursor_refresh_color_transform(struct wyo_output_cursor *output_curs
 
 static const struct wlr_addon_interface addon_impl;
 
-static void output_layout_handle_display_destroy(struct wl_listener *listener,
+static void output_layout_handle_display_destroy_core(struct wl_listener *listener,
 		void *data) {
 	struct wyo_output_layout *layout = wl_container_of(listener, layout, display_destroy);
 	wyo_output_layout_destroy(layout);
@@ -4094,7 +4118,7 @@ struct wyo_output_layout *wyo_output_layout_create(struct wl_display *display) {
 	wl_signal_init(&layout->events.change);
 	wl_signal_init(&layout->events.destroy);
 
-	layout->display_destroy.notify = output_layout_handle_display_destroy;
+	layout->display_destroy.notify = output_layout_handle_display_destroy_core;
 	wl_display_add_destroy_listener(display, &layout->display_destroy);
 
 	return layout;
@@ -4772,7 +4796,7 @@ static void cursor_reset_image(struct wyo_cursor *cur) {
 	if (cur->state->surface != NULL) {
 		struct wyo_cursor_output_cursor *output_cursor;
 		wl_list_for_each(output_cursor, &cur->state->output_cursors, link) {
-			wlr_surface_send_leave(cur->state->surface,
+			wyo_surface_send_leave((struct wyo_surface *)cur->state->surface,
 				output_cursor->output_cursor->output);
 		}
 	}
@@ -5098,19 +5122,19 @@ static void cursor_output_cursor_update(struct wyo_cursor_output_cursor *output_
 			&src_box, dst_width, dst_height, WL_OUTPUT_TRANSFORM_NORMAL,
 			hotspot_x, hotspot_y, NULL, 0);
 	} else if (cur->state->surface != NULL) {
-		struct wlr_surface *surface = cur->state->surface;
+		struct wyo_surface *surface = (struct wyo_surface *)cur->state->surface;
 
-		struct wlr_texture *texture = wlr_surface_get_texture(surface);
+		struct wlr_texture *texture = wyo_surface_get_texture(surface);
 		int32_t hotspot_x = cur->state->surface_hotspot.x;
 		int32_t hotspot_y = cur->state->surface_hotspot.y;
 
 		struct wlr_fbox src_box;
-		wlr_surface_get_buffer_source_box(surface, &src_box);
+		wyo_surface_get_buffer_source_box(surface, &src_box);
 		int dst_width = surface->current.width;
 		int dst_height = surface->current.height;
 
 		struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
-			wlr_linux_drm_syncobj_v1_get_surface_state(surface);
+			wlr_linux_drm_syncobj_v1_get_surface_state((struct wlr_surface *)surface);
 		struct wlr_drm_syncobj_timeline *wait_timeline = NULL;
 		uint64_t wait_point = 0;
 		if (syncobj_surface_state != NULL) {
@@ -5124,26 +5148,26 @@ static void cursor_output_cursor_update(struct wyo_cursor_output_cursor *output_
 
 		if (syncobj_surface_state != NULL &&
 				surface->buffer != NULL && surface->buffer->source != NULL &&
-				(surface->current.committed & WLR_SURFACE_STATE_BUFFER)) {
+				(surface->current.committed & WYO_SURFACE_STATE_BUFFER)) {
 			wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(syncobj_surface_state,
 				surface->buffer->source);
 		}
 
 		if (output_cursor->output_cursor->visible) {
-			wlr_surface_send_enter(surface, output);
+			wyo_surface_send_enter(surface, output);
 		} else {
-			wlr_surface_send_leave(surface, output);
+			wyo_surface_send_leave(surface, output);
 		}
 
 		float scale = 1;
-		struct wlr_surface_output *surface_output;
+		struct wyo_surface_output *surface_output;
 		wl_list_for_each(surface_output, &surface->current_outputs, link) {
 			if (surface_output->output->scale > scale) {
 				scale = surface_output->output->scale;
 			}
 		}
-		wlr_fractional_scale_v1_notify_scale(surface, scale);
-		wlr_surface_set_preferred_buffer_scale(surface, ceil(scale));
+		wyo_fractional_scale_v1_notify_scale(surface, scale);
+		wyo_surface_set_preferred_buffer_scale(surface, ceil(scale));
 	} else if (cur->state->xcursor_name != NULL) {
 		struct wlr_xcursor_manager *manager = cur->state->xcursor_manager;
 		const char *name = cur->state->xcursor_name;
@@ -5181,10 +5205,10 @@ static void output_cursor_output_handle_output_commit(
 		cursor_output_cursor_update(output_cursor);
 	}
 
-	struct wlr_surface *surface = output_cursor->cursor->state->surface;
+	struct wyo_surface *surface = (struct wyo_surface *)output_cursor->cursor->state->surface;
 	if (surface && output_cursor->output_cursor->visible &&
 			(event->state->committed & WYO_OUTPUT_STATE_BUFFER)) {
-		wlr_surface_send_frame_done(surface, &event->when);
+		wyo_surface_send_frame_done(surface, &event->when);
 	}
 }
 
@@ -5219,7 +5243,7 @@ static void cursor_handle_surface_destroy(struct wl_listener *listener, void *da
 
 static void cursor_handle_surface_commit(struct wl_listener *listener, void *data) {
 	struct wyo_cursor_state *state = wl_container_of(listener, state, surface_commit);
-	struct wlr_surface *surface = state->surface;
+	struct wyo_surface *surface = (struct wyo_surface *)state->surface;
 
 	state->surface_hotspot.x -= surface->current.dx;
 	state->surface_hotspot.y -= surface->current.dy;
@@ -5246,9 +5270,9 @@ void wyo_cursor_set_surface(struct wyo_cursor *cur, struct wlr_surface *surface,
 
 		cur->state->surface = surface;
 
-		wl_signal_add(&surface->events.destroy, &cur->state->surface_destroy);
+		wl_signal_add(&((struct wyo_surface *)surface)->events.destroy, &cur->state->surface_destroy);
 		cur->state->surface_destroy.notify = cursor_handle_surface_destroy;
-		wl_signal_add(&surface->events.commit, &cur->state->surface_commit);
+		wl_signal_add(&((struct wyo_surface *)surface)->events.commit, &cur->state->surface_commit);
 		cur->state->surface_commit.notify = cursor_handle_surface_commit;
 	}
 
@@ -5665,7 +5689,7 @@ void wyo_cursor_detach_input_device(struct wyo_cursor *cur,
 	}
 }
 
-static void handle_layout_destroy(struct wl_listener *listener, void *data) {
+static void handle_layout_destroy_core(struct wl_listener *listener, void *data) {
 	struct wyo_cursor_state *state =
 		wl_container_of(listener, state, layout_destroy);
 	cursor_detach_output_layout(&state->cursor);
@@ -5715,14 +5739,14 @@ static void layout_add(struct wyo_cursor_state *state,
 	cursor_output_cursor_update(output_cursor);
 }
 
-static void handle_layout_add(struct wl_listener *listener, void *data) {
+static void handle_layout_add_core(struct wl_listener *listener, void *data) {
 	struct wyo_cursor_state *state =
 		wl_container_of(listener, state, layout_add);
 	struct wyo_output_layout_output *l_output = data;
 	layout_add(state, l_output);
 }
 
-static void handle_layout_change(struct wl_listener *listener, void *data) {
+static void handle_layout_change_core(struct wl_listener *listener, void *data) {
 	struct wyo_cursor_state *state =
 		wl_container_of(listener, state, layout_change);
 	struct wyo_output_layout *layout = data;
@@ -5748,11 +5772,11 @@ void wyo_cursor_attach_output_layout(struct wyo_cursor *cur,
 	}
 
 	wl_signal_add(&l->events.add, &cur->state->layout_add);
-	cur->state->layout_add.notify = handle_layout_add;
+	cur->state->layout_add.notify = handle_layout_add_core;
 	wl_signal_add(&l->events.change, &cur->state->layout_change);
-	cur->state->layout_change.notify = handle_layout_change;
+	cur->state->layout_change.notify = handle_layout_change_core;
 	wl_signal_add(&l->events.destroy, &cur->state->layout_destroy);
-	cur->state->layout_destroy.notify = handle_layout_destroy;
+	cur->state->layout_destroy.notify = handle_layout_destroy_core;
 
 	cur->state->layout = l;
 
@@ -5797,3 +5821,70 @@ void wyo_cursor_map_input_to_region(struct wyo_cursor *cur,
 }
 
 #pragma GCC diagnostic pop
+
+/* Output layer, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+struct wyo_output_layer *wyo_output_layer_create(struct wyo_output *output) {
+	struct wyo_output_layer *layer = calloc(1, sizeof(*layer));
+	if (layer == NULL) {
+		return NULL;
+	}
+
+	wl_list_insert(&output->layers, &layer->link);
+	wlr_addon_set_init(&layer->addons);
+
+	wl_signal_init(&layer->events.feedback);
+
+	return layer;
+}
+
+void wyo_output_layer_destroy(struct wyo_output_layer *layer) {
+	if (layer == NULL) {
+		return;
+	}
+
+	wlr_addon_set_finish(&layer->addons);
+
+	assert(wl_list_empty(&layer->events.feedback.listener_list));
+
+	wl_list_remove(&layer->link);
+	free(layer);
+}
+
+#pragma GCC diagnostic pop
+
+/* Output transform helpers, ported in-tree from wlroots 0.20.2 (MIT). */
+enum wl_output_transform wyo_output_transform_invert(enum wl_output_transform tr) {
+	if ((tr & WL_OUTPUT_TRANSFORM_90) && !(tr & WL_OUTPUT_TRANSFORM_FLIPPED)) {
+		tr ^= WL_OUTPUT_TRANSFORM_180;
+	}
+	return tr;
+}
+enum wl_output_transform wyo_output_transform_compose(enum wl_output_transform tr_a, enum wl_output_transform tr_b) {
+	uint32_t flipped = (tr_a ^ tr_b) & WL_OUTPUT_TRANSFORM_FLIPPED;
+	uint32_t rotation_mask = WL_OUTPUT_TRANSFORM_90 | WL_OUTPUT_TRANSFORM_180;
+	uint32_t rotated;
+	if (tr_b & WL_OUTPUT_TRANSFORM_FLIPPED) {
+		rotated = (tr_b - tr_a) & rotation_mask;
+	} else {
+		rotated = (tr_a + tr_b) & rotation_mask;
+	}
+	return flipped | rotated;
+}
+void wyo_output_transform_coords(enum wl_output_transform tr, int *x, int *y) {
+	if (tr & WL_OUTPUT_TRANSFORM_90) {
+		int tmp = *x;
+		*x = *y;
+		*y = tmp;
+	}
+}
+
+bool wyo_output_env_parse_bool(const char *option) {
+	const char *env = getenv(option);
+	if (!env || strcmp(env, "0") == 0) return false;
+	if (strcmp(env, "1") == 0) return true;
+	fprintf(stderr, "Unknown %s option: %s\n", option, env);
+	return false;
+}

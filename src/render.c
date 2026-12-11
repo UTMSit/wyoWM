@@ -18,7 +18,6 @@
 #include <wlr/render/gles2.h>
 #include <wlr/render/egl.h>
 #include "render.h"
-#include <wlr/types/wyo_output.h>
 #include "layer.h"
 #include <wlr/util/box.h>
 #include <wlr/util/region.h>
@@ -31,7 +30,6 @@
 #include <wlr/types/wlr_color_representation_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_viewporter.h>
-#include <wlr/types/wyo_output_layout.h>
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <drm_fourcc.h>
