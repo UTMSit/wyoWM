@@ -31,6 +31,7 @@ void render_cleanup(struct Server *server);
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_color_management_v1.h>
@@ -553,4 +554,124 @@ void wyo_damage_ring_add_box(struct wlr_damage_ring *ring, const struct wlr_box 
 void wyo_damage_ring_add_whole(struct wlr_damage_ring *ring);
 void wyo_damage_ring_rotate_buffer(struct wlr_damage_ring *ring, struct wlr_buffer *buffer, pixman_region32_t *damage);
 const pixman_region32_t *wyo_region_from_resource(struct wl_resource *resource);
+
+/* Buffer types, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wlr_readonly_data_buffer {
+	struct wlr_buffer base;
+
+	const void *data;
+	uint32_t format;
+	size_t stride;
+
+	void *saved_data;
+};
+
+/**
+ * Wraps a read-only data pointer into a wlr_buffer. The data pointer may be
+ * accessed until readonly_data_buffer_drop() is called.
+ */
+struct wlr_readonly_data_buffer *readonly_data_buffer_create(uint32_t format,
+		size_t stride, uint32_t width, uint32_t height, const void *data);
+/**
+ * Drops ownership of the buffer (see wyo_buffer_drop() for more details) and
+ * perform a copy of the data pointer if a consumer still has the buffer locked.
+ */
+bool readonly_data_buffer_drop(struct wlr_readonly_data_buffer *buffer);
+
+struct wlr_dmabuf_buffer {
+	struct wlr_buffer base;
+	struct wlr_dmabuf_attributes dmabuf;
+	bool saved;
+};
+
+/**
+ * Wraps a DMA-BUF into a wlr_buffer. The DMA-BUF may be accessed until
+ * dmabuf_buffer_drop() is called.
+ */
+struct wlr_dmabuf_buffer *dmabuf_buffer_create(
+	struct wlr_dmabuf_attributes *dmabuf);
+/**
+ * Drops ownership of the buffer (see wyo_buffer_drop() for more details) and
+ * takes a reference to the DMA-BUF (by dup'ing its file descriptors) if a
+ * consumer still has the buffer locked.
+ */
+bool dmabuf_buffer_drop(struct wlr_dmabuf_buffer *buffer);
+
+/**
+ * Creates a struct wlr_client_buffer from a given struct wlr_buffer by creating
+ * a texture from it, and copying its struct wl_resource.
+ */
+struct wlr_client_buffer *wyo_client_buffer_create(struct wlr_buffer *buffer,
+	struct wlr_renderer *renderer);
+/**
+ * Try to update the buffer's content.
+ *
+ * Fails if there's more than one reference to the buffer or if the texture
+ * isn't mutable.
+ */
+bool wyo_client_buffer_apply_damage(struct wlr_client_buffer *client_buffer,
+	struct wlr_buffer *next, const pixman_region32_t *damage);
+
+/**
+ * Return the DRM format of the buffer. If this buffer isn't shared
+ * memory or a DMA-BUF, returns DRM_FORMAT_INVALID.
+ */
+uint32_t buffer_get_drm_format(struct wlr_buffer *buffer);
+
+
+struct wlr_client_buffer *wyo_client_buffer_create(struct wlr_buffer *buffer,
+	struct wlr_renderer *renderer);
+bool wyo_client_buffer_apply_damage(struct wlr_client_buffer *client_buffer,
+	struct wlr_buffer *next, const pixman_region32_t *damage);
+uint32_t buffer_get_drm_format(struct wlr_buffer *buffer);
+void wyo_buffer_init(struct wlr_buffer *buffer, const struct wlr_buffer_impl *impl, int width, int height);
+void wyo_buffer_finish(struct wlr_buffer *buffer);
+struct wlr_buffer *wyo_buffer_try_from_resource(struct wl_resource *resource);
+void wyo_buffer_register_resource_interface(const struct wlr_buffer_resource_interface *iface);
+struct wlr_single_pixel_buffer_v1 *wyo_single_pixel_buffer_v1_try_from_buffer(struct wlr_buffer *buffer);
+struct wlr_buffer *wyo_buffer_lock(struct wlr_buffer *buffer);
+void wyo_buffer_unlock(struct wlr_buffer *buffer);
+void wyo_buffer_drop(struct wlr_buffer *buffer);
+bool wyo_buffer_get_dmabuf(struct wlr_buffer *buffer, struct wlr_dmabuf_attributes *attribs);
+bool wyo_buffer_begin_data_ptr_access(struct wlr_buffer *buffer, uint32_t flags, void **data, uint32_t *format, size_t *stride);
+void wyo_buffer_end_data_ptr_access(struct wlr_buffer *buffer);
+bool wyo_buffer_get_shm(struct wlr_buffer *buffer, struct wlr_shm_attributes *attribs);
+bool wyo_buffer_is_opaque(struct wlr_buffer *buffer);
+struct wlr_client_buffer *wyo_client_buffer_get(struct wlr_buffer *buffer);
+
+/* Pixel format info, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wlr_pixel_format_info {
+	uint32_t drm_format;
+
+	
+	uint32_t opaque_substitute;
+
+	
+	uint32_t bytes_per_block;
+	
+	uint32_t block_width, block_height;
+};
+
+
+const struct wlr_pixel_format_info *drm_get_pixel_format_info(uint32_t fmt);
+
+uint32_t pixel_format_info_pixels_per_block(const struct wlr_pixel_format_info *info);
+
+int32_t pixel_format_info_min_stride(const struct wlr_pixel_format_info *info, int32_t width);
+
+bool pixel_format_info_check_stride(const struct wlr_pixel_format_info *info,
+	int32_t stride, int32_t width);
+
+
+uint32_t convert_wl_shm_format_to_drm(enum wl_shm_format fmt);
+
+enum wl_shm_format convert_drm_format_to_wl_shm(uint32_t fmt);
+
+
+bool pixel_format_has_alpha(uint32_t fmt);
+
+
+bool pixel_format_is_ycbcr(uint32_t fmt);
+
+
 #endif

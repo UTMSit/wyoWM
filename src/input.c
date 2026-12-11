@@ -3516,7 +3516,7 @@ void wyo_xcursor_manager_destroy(WyoXCursorManager *manager) {
 	}
 	free(manager->cached_name);
 	if (manager->cached_buffer) {
-		wlr_buffer_drop(manager->cached_buffer);
+		wyo_buffer_drop(manager->cached_buffer);
 	}
 	WyoXCursorManagerTheme *theme, *tmp;
 	wl_list_for_each_safe(theme, tmp, &manager->scaled_themes, link) {
@@ -3579,8 +3579,8 @@ struct wlr_buffer *input_cursor_image_to_buffer(Server *server, WyoXCursorImage 
     void *data = NULL;
     uint32_t out_fmt = 0;
     size_t stride = 0;
-    if (!wlr_buffer_begin_data_ptr_access(buf, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &out_fmt, &stride)) {
-        wlr_buffer_drop(buf);
+    if (!wyo_buffer_begin_data_ptr_access(buf, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &out_fmt, &stride)) {
+        wyo_buffer_drop(buf);
         return NULL;
     }
     uint8_t *dst = (uint8_t *)data;
@@ -3589,7 +3589,7 @@ struct wlr_buffer *input_cursor_image_to_buffer(Server *server, WyoXCursorImage 
     for (uint32_t y = 0; y < image->height; y++) {
         memcpy(dst + (size_t)y * stride, src + (size_t)y * row, row);
     }
-    wlr_buffer_end_data_ptr_access(buf);
+    wyo_buffer_end_data_ptr_access(buf);
     return buf;
 }
 
@@ -3635,7 +3635,7 @@ void input_set_cursor(Server *server, const char *name) {
     manager->cached_name = strdup(name);
     manager->cached_scale = scale;
     if (manager->cached_buffer) {
-        wlr_buffer_drop(manager->cached_buffer);
+        wyo_buffer_drop(manager->cached_buffer);
     }
     manager->cached_buffer = buf; /* the cache keeps this reference */
     manager->cached_hotspot_x = hotspot_x;

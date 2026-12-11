@@ -293,7 +293,7 @@ static void reload_config(Server *server) {
     }
 
     if (old_wallpaper) {
-        wlr_buffer_unlock(old_wallpaper);
+        wyo_buffer_unlock(old_wallpaper);
     }
 
     View *view;
@@ -430,7 +430,7 @@ void server_xwayland_update_cursor(Server *server) {
     struct wlr_buffer *buf = input_cursor_image_to_buffer(server, image);
     if (!buf) return;
     wyo_xwayland_set_cursor(server->xwayland, buf, image->hotspot_x, image->hotspot_y);
-    wlr_buffer_drop(buf);
+    wyo_buffer_drop(buf);
 }
 
 static void handle_xwayland_new_surface(struct wl_listener *listener, void *data) {
@@ -1588,7 +1588,7 @@ void server_destroy(Server *server) {
     config_destroy(&server->config);
 
     if (server->wallpaper_buffer) {
-        wlr_buffer_unlock(server->wallpaper_buffer);
+        wyo_buffer_unlock(server->wallpaper_buffer);
         server->wallpaper_buffer = NULL;
     }
 
@@ -2259,7 +2259,7 @@ static void surface_finalize_pending(struct wyo_surface *surface) {
 		if (buffer_resource != NULL) {
 			set_pending_buffer_resource(surface, NULL);
 
-			pending->buffer = wlr_buffer_try_from_resource(buffer_resource);
+			pending->buffer = wyo_buffer_try_from_resource(buffer_resource);
 			if (pending->buffer == NULL) {
 				wyo_surface_reject_pending(surface,
 					buffer_resource, -1, "unknown buffer type");
@@ -2407,12 +2407,12 @@ static void surface_state_move(struct wyo_surface_state *state,
 		state->dx = state->dy = 0;
 	}
 	if (next->committed & WYO_SURFACE_STATE_BUFFER) {
-		wlr_buffer_unlock(state->buffer);
+		wyo_buffer_unlock(state->buffer);
 		state->buffer = NULL;
 		if (next->buffer) {
-			state->buffer = wlr_buffer_lock(next->buffer);
+			state->buffer = wyo_buffer_lock(next->buffer);
 		}
-		wlr_buffer_unlock(next->buffer);
+		wyo_buffer_unlock(next->buffer);
 		next->buffer = NULL;
 	}
 	if (next->committed & WYO_SURFACE_STATE_SURFACE_DAMAGE) {
@@ -2476,19 +2476,19 @@ static void surface_apply_damage(struct wyo_surface *surface) {
 	if (surface->current.buffer == NULL) {
 		// NULL commit
 		if (surface->buffer != NULL) {
-			wlr_buffer_unlock(&surface->buffer->base);
+			wyo_buffer_unlock(&surface->buffer->base);
 		}
 		surface->buffer = NULL;
 		surface->opaque = false;
 		return;
 	}
 
-	surface->opaque = wlr_buffer_is_opaque(surface->current.buffer);
+	surface->opaque = wyo_buffer_is_opaque(surface->current.buffer);
 
 	if (surface->buffer != NULL) {
-		if (wlr_client_buffer_apply_damage(surface->buffer,
+		if (wyo_client_buffer_apply_damage(surface->buffer,
 				surface->current.buffer, &surface->buffer_damage)) {
-			wlr_buffer_unlock(surface->current.buffer);
+			wyo_buffer_unlock(surface->current.buffer);
 			surface->current.buffer = NULL;
 			return;
 		}
@@ -2498,7 +2498,7 @@ static void surface_apply_damage(struct wyo_surface *surface) {
 		return;
 	}
 
-	struct wlr_client_buffer *buffer = wlr_client_buffer_create(
+	struct wlr_client_buffer *buffer = wyo_client_buffer_create(
 			surface->current.buffer, surface->compositor->renderer);
 
 	if (buffer == NULL) {
@@ -2507,7 +2507,7 @@ static void surface_apply_damage(struct wyo_surface *surface) {
 	}
 
 	if (surface->buffer != NULL) {
-		wlr_buffer_unlock(&surface->buffer->base);
+		wyo_buffer_unlock(&surface->buffer->base);
 	}
 	surface->buffer = buffer;
 }
@@ -2636,7 +2636,7 @@ static void surface_commit_state(struct wyo_surface *surface,
 	// Release the buffer after emitting the commit event, so that listeners can
 	// access it. Don't leave the buffer locked so that wl_shm buffers can be
 	// released immediately on commit when they are uploaded to the GPU.
-	wlr_buffer_unlock(surface->current.buffer);
+	wyo_buffer_unlock(surface->current.buffer);
 	surface->current.buffer = NULL;
 }
 
@@ -2763,7 +2763,7 @@ static bool surface_state_init(struct wyo_surface_state *state,
 }
 
 static void surface_state_finish(struct wyo_surface_state *state) {
-	wlr_buffer_unlock(state->buffer);
+	wyo_buffer_unlock(state->buffer);
 
 	struct wl_resource *resource, *tmp;
 	wl_resource_for_each_safe(resource, tmp, &state->frame_callback_list) {
@@ -2826,7 +2826,7 @@ static void surface_handle_resource_destroy(struct wl_resource *resource) {
 	pixman_region32_fini(&surface->opaque_region);
 	pixman_region32_fini(&surface->input_region);
 	if (surface->buffer != NULL) {
-		wlr_buffer_unlock(&surface->buffer->base);
+		wyo_buffer_unlock(&surface->buffer->base);
 	}
 
 	struct wyo_surface_output *surface_output, *surface_output_tmp;
@@ -4206,7 +4206,7 @@ void wyo_xwayland_destroy(struct wyo_xwayland *xwayland) {
 	wl_list_remove(&xwayland->server_start.link);
 	wl_list_remove(&xwayland->server_ready.link);
 	wl_list_remove(&xwayland->shell_destroy.link);
-	wlr_buffer_unlock(xwayland->cursor_buffer);
+	wyo_buffer_unlock(xwayland->cursor_buffer);
 
 	wyo_xwayland_set_seat(xwayland, NULL);
 	if (xwayland->own_server) {
@@ -4298,8 +4298,8 @@ void wyo_xwayland_set_cursor(struct wyo_xwayland *xwayland,
 		return;
 	}
 
-	wlr_buffer_unlock(xwayland->cursor_buffer);
-	xwayland->cursor_buffer = wlr_buffer_lock(buffer);
+	wyo_buffer_unlock(xwayland->cursor_buffer);
+	xwayland->cursor_buffer = wyo_buffer_lock(buffer);
 	xwayland->cursor_hotspot.x = hotspot_x;
 	xwayland->cursor_hotspot.y = hotspot_y;
 }
@@ -7792,13 +7792,13 @@ void xwm_set_cursor(struct wyo_xwm *xwm, struct wlr_buffer *buffer,
 	void *pixels = NULL;
 	uint32_t format = DRM_FORMAT_INVALID;
 	size_t stride = 0;
-	if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+	if (!wyo_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
 			&pixels, &format, &stride)) {
 		return;
 	}
 
 	if (format != DRM_FORMAT_ARGB8888) {
-		wlr_buffer_end_data_ptr_access(buffer);
+		wyo_buffer_end_data_ptr_access(buffer);
 		fprintf(stderr, "Only ARGB8888 is supported for Xwayland cursors");
 		return;
 	}
@@ -7820,7 +7820,7 @@ void xwm_set_cursor(struct wyo_xwm *xwm, struct wlr_buffer *buffer,
 		pixels);
 	xcb_free_gc(xwm->xcb_conn, gc);
 
-	wlr_buffer_end_data_ptr_access(buffer);
+	wyo_buffer_end_data_ptr_access(buffer);
 
 	xwm->cursor = xcb_generate_id(xwm->xcb_conn);
 	xcb_render_create_cursor(xwm->xcb_conn, xwm->cursor, pic, hotspot_x,
@@ -10145,7 +10145,7 @@ static void buffer_destroy(struct wlr_buffer *wlr_buffer) {
 		dmabuf_v1_buffer_from_buffer(wlr_buffer);
 	wl_list_remove(&buffer->release.link);
 
-	wlr_buffer_finish(wlr_buffer);
+	wyo_buffer_finish(wlr_buffer);
 
 	if (buffer->resource != NULL) {
 		wl_resource_set_user_data(buffer->resource, NULL);
@@ -10245,7 +10245,7 @@ static void buffer_handle_resource_destroy(struct wl_resource *buffer_resource) 
 		wlr_dmabuf_v1_buffer_try_from_buffer_resource(buffer_resource);
 	assert(buffer != NULL);
 	buffer->resource = NULL;
-	wlr_buffer_drop(&buffer->base);
+	wyo_buffer_drop(&buffer->base);
 }
 
 static bool check_import_dmabuf(struct wlr_dmabuf_attributes *attribs, void *data) {
@@ -10259,11 +10259,11 @@ static bool check_import_dmabuf(struct wlr_dmabuf_attributes *attribs, void *dat
 	for (int i = 0; i < attribs->n_planes; i++) {
 		uint32_t handle = 0;
 		if (drmPrimeFDToHandle(linux_dmabuf->main_device_fd, attribs->fd[i], &handle) != 0) {
-			wlr_log_errno(WLR_ERROR, "Failed to import DMA-BUF FD for plane %d", i);
+			fprintf(stderr, "Failed to import DMA-BUF FD for plane %d", i);
 			return false;
 		}
 		if (drmCloseBufferHandle(linux_dmabuf->main_device_fd, handle) != 0) {
-			wlr_log_errno(WLR_ERROR, "Failed to close buffer handle for plane %d", i);
+			fprintf(stderr, "Failed to close buffer handle for plane %d", i);
 			return false;
 		}
 	}
@@ -10396,7 +10396,7 @@ static void params_create_common(struct wl_resource *params_resource,
 		wl_resource_post_no_memory(params_resource);
 		goto err_failed;
 	}
-	wlr_buffer_init(&buffer->base, &buffer_impl, attribs.width, attribs.height);
+	wyo_buffer_init(&buffer->base, &buffer_impl, attribs.width, attribs.height);
 
 	struct wl_client *client = wl_resource_get_client(params_resource);
 	buffer->resource = wl_resource_create(client, &wl_buffer_interface,
@@ -10584,7 +10584,7 @@ static struct wyo_linux_dmabuf_feedback_v1_compiled *feedback_compile(
 	struct wyo_linux_dmabuf_feedback_v1_table_entry *table =
 		mmap(NULL, table_size, PROT_READ | PROT_WRITE, MAP_SHARED, rw_fd, 0);
 	if (table == MAP_FAILED) {
-		wlr_log_errno(WLR_ERROR, "mmap failed");
+		fprintf(stderr, "mmap failed");
 		close(rw_fd);
 		close(ro_fd);
 		goto err_all_formats;
@@ -10936,7 +10936,7 @@ static bool set_default_feedback(struct wyo_linux_dmabuf_v1 *linux_dmabuf,
 
 	drmDevice *device = NULL;
 	if (drmGetDeviceFromDevId(feedback->main_device, 0, &device) != 0) {
-		wlr_log_errno(WLR_ERROR, "drmGetDeviceFromDevId failed");
+		fprintf(stderr, "drmGetDeviceFromDevId failed");
 		goto error_compiled;
 	}
 
@@ -10946,7 +10946,7 @@ static bool set_default_feedback(struct wyo_linux_dmabuf_v1 *linux_dmabuf,
 		main_device_fd = open(name, O_RDWR | O_CLOEXEC);
 		drmFreeDevice(&device);
 		if (main_device_fd < 0) {
-			wlr_log_errno(WLR_ERROR, "Failed to open DRM device %s", name);
+			fprintf(stderr, "Failed to open DRM device %s", name);
 			goto error_compiled;
 		}
 	} else {
@@ -11023,7 +11023,7 @@ struct wyo_linux_dmabuf_v1 *wyo_linux_dmabuf_v1_create(struct wl_display *displa
 	wyo_linux_dmabuf_v1_set_check_dmabuf_callback(linux_dmabuf,
 		check_import_dmabuf, linux_dmabuf);
 
-	wlr_buffer_register_resource_interface(&buffer_resource_interface);
+	wyo_buffer_register_resource_interface(&buffer_resource_interface);
 
 	return linux_dmabuf;
 
@@ -11090,7 +11090,7 @@ struct wyo_linux_dmabuf_feedback_v1_tranche *wyo_linux_dmabuf_feedback_add_tranc
 	struct wyo_linux_dmabuf_feedback_v1_tranche *tranche =
 		wl_array_add(&feedback->tranches, sizeof(*tranche));
 	if (tranche == NULL) {
-		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		fprintf(stderr, "Allocation failed");
 		return NULL;
 	}
 	*tranche = (struct wyo_linux_dmabuf_feedback_v1_tranche){0};
@@ -11108,7 +11108,7 @@ void wyo_linux_dmabuf_feedback_v1_finish(struct wyo_linux_dmabuf_feedback_v1 *fe
 static bool devid_from_fd(int fd, dev_t *devid) {
 	struct stat stat;
 	if (fstat(fd, &stat) != 0) {
-		wlr_log_errno(WLR_ERROR, "fstat failed");
+		fprintf(stderr, "fstat failed");
 		return false;
 	}
 	*devid = stat.st_rdev;

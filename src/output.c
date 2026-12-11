@@ -333,7 +333,7 @@ void output_destroy(Output *output) {
                 v->closing_scene = NULL;
             }
             if (v->close_buffer) {
-                wlr_buffer_unlock(v->close_buffer);
+                wyo_buffer_unlock(v->close_buffer);
                 v->close_buffer = NULL;
             }
         }
@@ -2472,7 +2472,7 @@ void wyo_output_finish(struct wyo_output *output) {
 	}
 
 	wlr_swapchain_destroy(output->cursor_swapchain);
-	wlr_buffer_unlock(output->cursor_front_buffer);
+	wyo_buffer_unlock(output->cursor_front_buffer);
 	wlr_color_transform_unref(output->color_transform);
 
 	wlr_swapchain_destroy(output->swapchain);
@@ -2790,7 +2790,7 @@ bool wyo_output_test_state(struct wyo_output *output,
 
 	bool success = output->impl->test(output, &copy);
 	if (new_back_buffer) {
-		wlr_buffer_unlock(copy.buffer);
+		wyo_buffer_unlock(copy.buffer);
 	}
 	return success;
 }
@@ -2867,7 +2867,7 @@ bool wyo_output_commit_state(struct wyo_output *output,
 
 	if (!output->impl->commit(output, &pending)) {
 		if (new_back_buffer) {
-			wlr_buffer_unlock(pending.buffer);
+			wyo_buffer_unlock(pending.buffer);
 		}
 		return false;
 	}
@@ -2876,7 +2876,7 @@ bool wyo_output_commit_state(struct wyo_output *output,
 	output_send_commit_event(output, &pending);
 
 	if (new_back_buffer) {
-		wlr_buffer_unlock(pending.buffer);
+		wyo_buffer_unlock(pending.buffer);
 	}
 
 	return true;
@@ -3118,7 +3118,7 @@ static struct wlr_buffer *output_acquire_empty_buffer(struct wyo_output *output,
 	struct wlr_render_pass *pass =
 		wlr_renderer_begin_buffer_pass(output->renderer, buffer, NULL);
 	if (pass == NULL) {
-		wlr_buffer_unlock(buffer);
+		wyo_buffer_unlock(buffer);
 		return NULL;
 	}
 
@@ -3128,7 +3128,7 @@ static struct wlr_buffer *output_acquire_empty_buffer(struct wyo_output *output,
 	});
 
 	if (!wlr_render_pass_submit(pass)) {
-		wlr_buffer_unlock(buffer);
+		wyo_buffer_unlock(buffer);
 		return NULL;
 	}
 
@@ -3187,7 +3187,7 @@ bool output_ensure_buffer(struct wyo_output *output,
 
 	*new_buffer = true;
 	wyo_output_state_set_buffer(state, buffer);
-	wlr_buffer_unlock(buffer);
+	wyo_buffer_unlock(buffer);
 	return true;
 }
 
@@ -3272,7 +3272,7 @@ struct wlr_render_pass *wyo_output_begin_render_pass(struct wyo_output *output,
 	}
 
 	wyo_output_state_set_buffer(state, buffer);
-	wlr_buffer_unlock(buffer);
+	wyo_buffer_unlock(buffer);
 	return pass;
 }
 
@@ -3282,9 +3282,9 @@ void wyo_output_state_init(struct wyo_output_state *state) {
 }
 
 void wyo_output_state_finish(struct wyo_output_state *state) {
-	wlr_buffer_unlock(state->buffer);
+	wyo_buffer_unlock(state->buffer);
 	// struct wlr_buffer is ref'counted, so the pointer may remain valid after
-	// wlr_buffer_unlock(). Reset the field to NULL to ensure nobody mistakenly
+	// wyo_buffer_unlock(). Reset the field to NULL to ensure nobody mistakenly
 	// reads it after output_state_finish().
 	state->buffer = NULL;
 	pixman_region32_fini(&state->damage);
@@ -3351,8 +3351,8 @@ void wyo_output_state_set_subpixel(struct wyo_output_state *state,
 void wyo_output_state_set_buffer(struct wyo_output_state *state,
 		struct wlr_buffer *buffer) {
 	state->committed |= WYO_OUTPUT_STATE_BUFFER;
-	wlr_buffer_unlock(state->buffer);
-	state->buffer = wlr_buffer_lock(buffer);
+	wyo_buffer_unlock(state->buffer);
+	state->buffer = wyo_buffer_lock(buffer);
 }
 
 void wyo_output_state_set_damage(struct wyo_output_state *state,
@@ -3517,7 +3517,7 @@ static bool test_swapchain(struct wyo_output *output,
 	copy.committed |= WYO_OUTPUT_STATE_BUFFER;
 	copy.buffer = buffer;
 	bool ok = wyo_output_test_state(output, &copy);
-	wlr_buffer_unlock(buffer);
+	wyo_buffer_unlock(buffer);
 	return ok;
 }
 
@@ -3587,11 +3587,11 @@ static bool output_set_hardware_cursor(struct wyo_output *output,
 
 	wyo_output_update_needs_frame(output);
 
-	wlr_buffer_unlock(output->cursor_front_buffer);
+	wyo_buffer_unlock(output->cursor_front_buffer);
 	output->cursor_front_buffer = NULL;
 
 	if (buffer != NULL) {
-		output->cursor_front_buffer = wlr_buffer_lock(buffer);
+		output->cursor_front_buffer = wyo_buffer_lock(buffer);
 	}
 
 	return true;
@@ -3822,7 +3822,7 @@ static struct wlr_buffer *render_cursor_buffer(struct wyo_output_cursor *cursor)
 	};
 	struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, buffer, &options);
 	if (pass == NULL) {
-		wlr_buffer_unlock(buffer);
+		wyo_buffer_unlock(buffer);
 		return NULL;
 	}
 
@@ -3843,7 +3843,7 @@ static struct wlr_buffer *render_cursor_buffer(struct wyo_output_cursor *cursor)
 	});
 
 	if (!wlr_render_pass_submit(pass)) {
-		wlr_buffer_unlock(buffer);
+		wyo_buffer_unlock(buffer);
 		return NULL;
 	}
 
@@ -3881,7 +3881,7 @@ static bool output_cursor_attempt_hardware(struct wyo_output_cursor *cursor) {
 		buffer ? buffer->width : 0, buffer ? buffer->height : 0);
 
 	bool ok = output_set_hardware_cursor(output, buffer, hotspot.x, hotspot.y);
-	wlr_buffer_unlock(buffer);
+	wyo_buffer_unlock(buffer);
 	if (ok) {
 		output->hardware_cursor = cursor;
 	}
@@ -4790,7 +4790,7 @@ static void cursor_device_destroy(struct wyo_cursor_device *c_device) {
 }
 
 static void cursor_reset_image(struct wyo_cursor *cur) {
-	wlr_buffer_unlock(cur->state->buffer);
+	wyo_buffer_unlock(cur->state->buffer);
 	cur->state->buffer = NULL;
 
 	if (cur->state->surface != NULL) {
@@ -5039,7 +5039,7 @@ void wyo_cursor_set_buffer(struct wyo_cursor *cur, struct wlr_buffer *buffer,
 	cursor_reset_image(cur);
 
 	if (buffer != NULL) {
-		cur->state->buffer = wlr_buffer_lock(buffer);
+		cur->state->buffer = wyo_buffer_lock(buffer);
 		cur->state->buffer_hotspot.x = hotspot_x;
 		cur->state->buffer_hotspot.y = hotspot_y;
 		cur->state->buffer_scale = scale;

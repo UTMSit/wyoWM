@@ -105,7 +105,7 @@ bool wallpaper_load_file(
         return false;
     }
 
-    wlr_buffer_lock(buf);
+    wyo_buffer_lock(buf);
     struct wlr_buffer_pass_options opts = {0};
     struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, buf, &opts);
     if (pass) {
@@ -116,9 +116,9 @@ bool wallpaper_load_file(
     } else {
         fprintf(stderr, "wyoWM: wallpaper: wlr_renderer_begin_buffer_pass failed\n");
     }
-    wlr_buffer_unlock(buf);
+    wyo_buffer_unlock(buf);
 
-    (void)wlr_buffer_lock(buf);
+    (void)wyo_buffer_lock(buf);
 
     wlr_texture_destroy(texture);
 

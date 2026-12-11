@@ -458,3 +458,21 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Next: buffer core (types/buffer/*, single-pixel-buffer),
   then texture/pass/swapchain/drm_format_set/color/syncobj,
   gles2, egl, allocator.
+
+## Update 36 - buffer core ported
+
+- types/buffer/{buffer,client,dmabuf,readonly_data,resource}.c,
+  types/wlr_single_pixel_buffer_v1.c and render/pixel_format.c
+  ported into src/render.c/.h (wyo_buffer_*/wyo_client_buffer_*/
+  wyo_single_pixel_buffer_v1_* functions; struct tags kept).
+- Generated single-pixel-buffer-v1 protocol files into src/
+  (wayland-scanner, system staging XML); SRCS wildcard picks them up.
+- Bridge: wl_shm buffers still come from libwlroots' wlr_shm
+  (registered by wlr_renderer_init_wl_display); wyo_buffer_try_
+  from_resource falls back to the lib function for unregistered
+  types until wlr_shm.c is ported with the renderer.
+- wlr_single_pixel_buffer_manager_v1_create keeps its wlr_ name
+  (rename pattern does not cover it yet).
+- Strict build green, harness 5/5. wyowm 743,088 B; wlr_* 95 -> 82.
+- Next: texture/pass/swapchain/drm_format_set/color/drm_syncobj,
+  then gles2/egl/allocator, then wlr_shm.

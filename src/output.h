@@ -2,6 +2,7 @@
 #define OUTPUT_H
 
 #include <wayland-server.h>
+struct wlr_buffer_pass_options;
 #include "render.h"
 #include "xdg-output-unstable-v1-protocol.h"
 #include "wlr-gamma-control-unstable-v1-protocol.h"

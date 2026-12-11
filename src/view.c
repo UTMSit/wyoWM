@@ -533,9 +533,9 @@ static void view_cache_buffer(View *view) {
     if (view->close_buffer == sb->buffer) return;
     struct wlr_buffer *old = view->close_buffer;
     view->close_buffer = sb->buffer;
-    wlr_buffer_lock(sb->buffer);
+    wyo_buffer_lock(sb->buffer);
     if (old) {
-        wlr_buffer_unlock(old);
+        wyo_buffer_unlock(old);
     }
 }
 
@@ -765,7 +765,7 @@ static void handle_xwayland_dissociate(struct wl_listener *listener, void *data)
     view->closing_output = NULL;
     view->closing_scene = NULL;
     if (view->close_buffer) {
-        wlr_buffer_unlock(view->close_buffer);
+        wyo_buffer_unlock(view->close_buffer);
         view->close_buffer = NULL;
     }
     if (view->scene_tree) {
@@ -895,9 +895,9 @@ static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
         if (buf != view->close_buffer) {
             struct wlr_buffer *old = view->close_buffer;
             view->close_buffer = buf;
-            wlr_buffer_lock(buf);
+            wyo_buffer_lock(buf);
             if (old) {
-                wlr_buffer_unlock(old);
+                wyo_buffer_unlock(old);
             }
         }
         view->closing_scene = wyo_scene_buffer_create(view->root_tree, buf);
@@ -1192,7 +1192,7 @@ void view_destroy(View *view) {
         view->closing_scene = NULL;
     }
     if (view->close_buffer) {
-        wlr_buffer_unlock(view->close_buffer);
+        wyo_buffer_unlock(view->close_buffer);
         view->close_buffer = NULL;
     }
 
@@ -1898,7 +1898,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
         view->closing_scene = NULL;
     }
     if (view->close_buffer) {
-        wlr_buffer_unlock(view->close_buffer);
+        wyo_buffer_unlock(view->close_buffer);
         view->close_buffer = NULL;
     }
     if (view->root_tree) {
@@ -1951,9 +1951,9 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
         if (buf != view->close_buffer) {
             struct wlr_buffer *old = view->close_buffer;
             view->close_buffer = buf;
-            wlr_buffer_lock(buf);
+            wyo_buffer_lock(buf);
             if (old) {
-                wlr_buffer_unlock(old);
+                wyo_buffer_unlock(old);
             }
         }
         view->closing_scene = wyo_scene_buffer_create(view->root_tree, buf);
@@ -2153,7 +2153,7 @@ bool view_frame_update(View *view, int64_t now_ms) {
                 view->closing_scene = NULL;
             }
             if (view->close_buffer) {
-                wlr_buffer_unlock(view->close_buffer);
+                wyo_buffer_unlock(view->close_buffer);
                 view->close_buffer = NULL;
             }
             for (int i = 0; i < 4; i++) {
@@ -6531,7 +6531,7 @@ static struct wyo_xdg_toplevel_icon_v1 *icon_from_resource(struct wl_resource *r
 static void icon_destroy(struct wyo_xdg_toplevel_icon_v1 *icon) {
 	struct wyo_xdg_toplevel_icon_v1_buffer *icon_buffer, *tmp;
 	wl_list_for_each_safe(icon_buffer, tmp, &icon->buffers, link) {
-		wlr_buffer_unlock(icon_buffer->buffer);
+		wyo_buffer_unlock(icon_buffer->buffer);
 		wl_list_remove(&icon_buffer->link);
 		free(icon_buffer);
 	}
@@ -6572,12 +6572,12 @@ static void icon_handle_add_buffer(struct wl_client *client, struct wl_resource 
 		return;
 	}
 
-	struct wlr_buffer *buffer = wlr_buffer_try_from_resource(buffer_resource);
+	struct wlr_buffer *buffer = wyo_buffer_try_from_resource(buffer_resource);
 
 	const char *bad_buffer_msg = NULL;
 
 	struct wlr_shm_attributes shm_attribs;
-	if (!wlr_buffer_get_shm(buffer, &shm_attribs)) {
+	if (!wyo_buffer_get_shm(buffer, &shm_attribs)) {
 		bad_buffer_msg = "not backed by wl_shm";
 	} else if (buffer->width != buffer->height) {
 		bad_buffer_msg = "not square";
@@ -6586,14 +6586,14 @@ static void icon_handle_add_buffer(struct wl_client *client, struct wl_resource 
 	if (bad_buffer_msg != NULL) {
 		wl_resource_post_error(resource, XDG_TOPLEVEL_ICON_V1_ERROR_INVALID_BUFFER,
 			"the provided buffer does not satisfy requirements: %s", bad_buffer_msg);
-		wlr_buffer_unlock(buffer);
+		wyo_buffer_unlock(buffer);
 		return;
 	}
 
 	struct wyo_xdg_toplevel_icon_v1_buffer *icon_buffer;
 	wl_list_for_each(icon_buffer, &icon->buffers, link) {
 		if (icon_buffer->buffer->width == buffer->width && icon_buffer->scale == scale) {
-			wlr_buffer_unlock(icon_buffer->buffer);
+			wyo_buffer_unlock(icon_buffer->buffer);
 			icon_buffer->buffer = buffer;
 			return;
 		}

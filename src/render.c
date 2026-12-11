@@ -1,4 +1,5 @@
 #include "render.h"
+#include "single-pixel-buffer-v1-protocol.h"
 #include "view.h"
 #include "output.h"
 #include "server.h"
@@ -729,7 +730,7 @@ static struct wlr_buffer *ensure_buffer(
 	}
 
 	if (*buf) {
-		wlr_buffer_unlock(*buf);
+		wyo_buffer_unlock(*buf);
 		*buf = NULL;
 	}
 
@@ -767,7 +768,7 @@ static struct wlr_buffer *ensure_buffer(
 		return NULL;
 	}
 
-	wlr_buffer_lock(new_buf);
+	wyo_buffer_lock(new_buf);
 	*buf = new_buf;
 	*bw = w;
 	*bh = h;
@@ -1119,7 +1120,7 @@ static bool surface_opaque_covers_buffer(
 static bool buffer_get_dmabuf_format(struct wlr_buffer *buffer, uint32_t *format_out) {
 	struct wlr_dmabuf_attributes attrs = {0};
 
-	if (!wlr_buffer_get_dmabuf(buffer, &attrs)) {
+	if (!wyo_buffer_get_dmabuf(buffer, &attrs)) {
 		return false;
 	}
 
@@ -1355,11 +1356,11 @@ void render_output_cleanup(Output *output) {
 	output->blur_tex_h = 0;
 
 	if (output->blur_backdrop) {
-		wlr_buffer_unlock(output->blur_backdrop);
+		wyo_buffer_unlock(output->blur_backdrop);
 		output->blur_backdrop = NULL;
 	}
 	if (output->blur_blurred) {
-		wlr_buffer_unlock(output->blur_blurred);
+		wyo_buffer_unlock(output->blur_blurred);
 		output->blur_blurred = NULL;
 	}
 
@@ -2294,7 +2295,7 @@ static void scene_buffer_set_buffer(struct wyo_scene_buffer *scene_buffer,
 	wl_list_remove(&scene_buffer->buffer_release.link);
 	wl_list_init(&scene_buffer->buffer_release.link);
 	if (scene_buffer->own_buffer) {
-		wlr_buffer_unlock(scene_buffer->buffer);
+		wyo_buffer_unlock(scene_buffer->buffer);
 	}
 	scene_buffer->buffer = NULL;
 	scene_buffer->own_buffer = false;
@@ -2306,10 +2307,10 @@ static void scene_buffer_set_buffer(struct wyo_scene_buffer *scene_buffer,
 	}
 
 	scene_buffer->own_buffer = true;
-	scene_buffer->buffer = wlr_buffer_lock(buffer);
+	scene_buffer->buffer = wyo_buffer_lock(buffer);
 	scene_buffer->buffer_width = buffer->width;
 	scene_buffer->buffer_height = buffer->height;
-	scene_buffer->buffer_is_opaque = wlr_buffer_is_opaque(buffer);
+	scene_buffer->buffer_is_opaque = wyo_buffer_is_opaque(buffer);
 
 	scene_buffer->buffer_release.notify = scene_buffer_handle_buffer_release;
 	wl_signal_add(&buffer->events.release, &scene_buffer->buffer_release);
@@ -2409,11 +2410,11 @@ void wyo_scene_buffer_set_buffer_with_options(struct wyo_scene_buffer *scene_buf
 		scene_buffer->is_single_pixel_buffer = false;
 		struct wlr_client_buffer *client_buffer = NULL;
 		if (buffer != NULL) {
-			client_buffer = wlr_client_buffer_get(buffer);
+			client_buffer = wyo_client_buffer_get(buffer);
 		}
 		if (client_buffer != NULL && client_buffer->source != NULL) {
 			struct wlr_single_pixel_buffer_v1 *single_pixel_buffer =
-				wlr_single_pixel_buffer_v1_try_from_buffer(client_buffer->source);
+				wyo_single_pixel_buffer_v1_try_from_buffer(client_buffer->source);
 			if (single_pixel_buffer != NULL) {
 				scene_buffer->is_single_pixel_buffer = true;
 				scene_buffer->single_pixel_buffer_color[0] = single_pixel_buffer->r;
@@ -2672,7 +2673,7 @@ static struct wlr_texture *scene_buffer_get_texture(
 	}
 
 	struct wlr_client_buffer *client_buffer =
-		wlr_client_buffer_get(scene_buffer->buffer);
+		wyo_client_buffer_get(scene_buffer->buffer);
 	if (client_buffer != NULL) {
 		return client_buffer->texture;
 	}
@@ -2681,7 +2682,7 @@ static struct wlr_texture *scene_buffer_get_texture(
 		wlr_texture_from_buffer(renderer, scene_buffer->buffer);
 	if (texture != NULL && scene_buffer->own_buffer) {
 		scene_buffer->own_buffer = false;
-		wlr_buffer_unlock(scene_buffer->buffer);
+		wyo_buffer_unlock(scene_buffer->buffer);
 	}
 	scene_buffer_set_texture(scene_buffer, texture);
 	return texture;
@@ -3527,7 +3528,7 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 	transform_output_box(&pending.buffer_dst_box, data);
 
 	struct wlr_buffer *wlr_buffer = buffer->buffer;
-	struct wlr_client_buffer *client_buffer = wlr_client_buffer_get(wlr_buffer);
+	struct wlr_client_buffer *client_buffer = wyo_client_buffer_get(wlr_buffer);
 	if (client_buffer != NULL && client_buffer->source != NULL && client_buffer->source->n_locks > 0) {
 		wlr_buffer = client_buffer->source;
 	}
@@ -3777,7 +3778,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 		.signal_point = scene_output->in_point,
 	});
 	if (render_pass == NULL) {
-		wlr_buffer_unlock(buffer);
+		wyo_buffer_unlock(buffer);
 		return false;
 	}
 
@@ -3872,7 +3873,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 	pixman_region32_fini(&render_data.damage);
 
 	if (!wlr_render_pass_submit(render_pass)) {
-		wlr_buffer_unlock(buffer);
+		wyo_buffer_unlock(buffer);
 
 		// if we failed to render the buffer, it will have undefined contents
 		// Trash the damage ring
@@ -3881,7 +3882,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 	}
 
 	wyo_output_state_set_buffer(state, buffer);
-	wlr_buffer_unlock(buffer);
+	wyo_buffer_unlock(buffer);
 
 	if (scene_output->in_timeline != NULL) {
 		wyo_output_state_set_wait_timeline(state, scene_output->in_timeline,
@@ -6086,6 +6087,1055 @@ void wyo_damage_ring_rotate_buffer(struct wlr_damage_ring *ring,
 
 	entry->destroy.notify = buffer_handle_destroy;
 	wl_signal_add(&buffer->events.destroy, &entry->destroy);
+}
+
+#pragma GCC diagnostic pop
+
+/* Pixel formats, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+static const struct wlr_pixel_format_info pixel_format_info[] = {
+	{
+		.drm_format = DRM_FORMAT_XRGB8888,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_ARGB8888,
+		.opaque_substitute = DRM_FORMAT_XRGB8888,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_XBGR8888,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_ABGR8888,
+		.opaque_substitute = DRM_FORMAT_XBGR8888,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_RGBX8888,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_RGBA8888,
+		.opaque_substitute = DRM_FORMAT_RGBX8888,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGRX8888,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGRA8888,
+		.opaque_substitute = DRM_FORMAT_BGRX8888,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_R8,
+		.bytes_per_block = 1,
+	},
+	{
+		.drm_format = DRM_FORMAT_R16F,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_R32F,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_GR88,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_GR1616F,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_GR3232F,
+		.bytes_per_block = 8,
+	},
+	{
+		.drm_format = DRM_FORMAT_RGB888,
+		.bytes_per_block = 3,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGR888,
+		.bytes_per_block = 3,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGR161616,
+		.bytes_per_block = 6,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGR161616F,
+		.bytes_per_block = 6,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGR323232F,
+		.bytes_per_block = 12,
+	},
+	{
+		.drm_format = DRM_FORMAT_RGBX4444,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_RGBA4444,
+		.opaque_substitute = DRM_FORMAT_RGBX4444,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGRX4444,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGRA4444,
+		.opaque_substitute = DRM_FORMAT_BGRX4444,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_RGBX5551,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_RGBA5551,
+		.opaque_substitute = DRM_FORMAT_RGBX5551,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGRX5551,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGRA5551,
+		.opaque_substitute = DRM_FORMAT_BGRX5551,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_XRGB1555,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_ARGB1555,
+		.opaque_substitute = DRM_FORMAT_XRGB1555,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_RGB565,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGR565,
+		.bytes_per_block = 2,
+	},
+	{
+		.drm_format = DRM_FORMAT_XRGB2101010,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_ARGB2101010,
+		.opaque_substitute = DRM_FORMAT_XRGB2101010,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_XBGR2101010,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_ABGR2101010,
+		.opaque_substitute = DRM_FORMAT_XBGR2101010,
+		.bytes_per_block = 4,
+	},
+	{
+		.drm_format = DRM_FORMAT_XBGR16161616F,
+		.bytes_per_block = 8,
+	},
+	{
+		.drm_format = DRM_FORMAT_ABGR16161616F,
+		.opaque_substitute = DRM_FORMAT_XBGR16161616F,
+		.bytes_per_block = 8,
+	},
+	{
+		.drm_format = DRM_FORMAT_ABGR32323232F,
+		.bytes_per_block = 16,
+	},
+	{
+		.drm_format = DRM_FORMAT_XBGR16161616,
+		.bytes_per_block = 8,
+	},
+	{
+		.drm_format = DRM_FORMAT_ABGR16161616,
+		.opaque_substitute = DRM_FORMAT_XBGR16161616,
+		.bytes_per_block = 8,
+	},
+	{
+		.drm_format = DRM_FORMAT_YVYU,
+		.bytes_per_block = 4,
+		.block_width = 2,
+		.block_height = 1,
+	},
+	{
+		.drm_format = DRM_FORMAT_VYUY,
+		.bytes_per_block = 4,
+		.block_width = 2,
+		.block_height = 1,
+	},
+};
+
+static const uint32_t opaque_pixel_formats[] = {
+	DRM_FORMAT_XRGB8888,
+	DRM_FORMAT_XBGR8888,
+	DRM_FORMAT_RGBX8888,
+	DRM_FORMAT_BGRX8888,
+	DRM_FORMAT_R8,
+	DRM_FORMAT_GR88,
+	DRM_FORMAT_RGB888,
+	DRM_FORMAT_BGR888,
+	DRM_FORMAT_RGBX4444,
+	DRM_FORMAT_BGRX4444,
+	DRM_FORMAT_RGBX5551,
+	DRM_FORMAT_BGRX5551,
+	DRM_FORMAT_XRGB1555,
+	DRM_FORMAT_RGB565,
+	DRM_FORMAT_BGR565,
+	DRM_FORMAT_XRGB2101010,
+	DRM_FORMAT_XBGR2101010,
+	DRM_FORMAT_XBGR16161616F,
+	DRM_FORMAT_XBGR16161616,
+	DRM_FORMAT_YVYU,
+	DRM_FORMAT_VYUY,
+	DRM_FORMAT_NV12,
+	DRM_FORMAT_P010,
+};
+
+static const size_t pixel_format_info_size =
+	sizeof(pixel_format_info) / sizeof(pixel_format_info[0]);
+
+static const size_t opaque_pixel_formats_size =
+	sizeof(opaque_pixel_formats) / sizeof(opaque_pixel_formats[0]);
+
+const struct wlr_pixel_format_info *drm_get_pixel_format_info(uint32_t fmt) {
+	for (size_t i = 0; i < pixel_format_info_size; ++i) {
+		if (pixel_format_info[i].drm_format == fmt) {
+			return &pixel_format_info[i];
+		}
+	}
+
+	return NULL;
+}
+
+uint32_t convert_wl_shm_format_to_drm(enum wl_shm_format fmt) {
+	switch (fmt) {
+	case WL_SHM_FORMAT_XRGB8888:
+		return DRM_FORMAT_XRGB8888;
+	case WL_SHM_FORMAT_ARGB8888:
+		return DRM_FORMAT_ARGB8888;
+	default:
+		return (uint32_t)fmt;
+	}
+}
+
+enum wl_shm_format convert_drm_format_to_wl_shm(uint32_t fmt) {
+	switch (fmt) {
+	case DRM_FORMAT_XRGB8888:
+		return WL_SHM_FORMAT_XRGB8888;
+	case DRM_FORMAT_ARGB8888:
+		return WL_SHM_FORMAT_ARGB8888;
+	default:
+		return (enum wl_shm_format)fmt;
+	}
+}
+
+uint32_t pixel_format_info_pixels_per_block(const struct wlr_pixel_format_info *info) {
+	uint32_t pixels = info->block_width * info->block_height;
+	return pixels > 0 ? pixels : 1;
+}
+
+static int32_t div_round_up(int32_t dividend, int32_t divisor) {
+	int32_t quotient = dividend / divisor;
+	if (dividend % divisor != 0) {
+		quotient++;
+	}
+	return quotient;
+}
+
+int32_t pixel_format_info_min_stride(const struct wlr_pixel_format_info *fmt, int32_t width) {
+	int32_t pixels_per_block = (int32_t)pixel_format_info_pixels_per_block(fmt);
+	int32_t bytes_per_block = (int32_t)fmt->bytes_per_block;
+	if (width > INT32_MAX / bytes_per_block) {
+		fprintf(stderr, "Invalid width %d (overflow)", width);
+		return 0;
+	}
+	return div_round_up(width * bytes_per_block, pixels_per_block);
+}
+
+bool pixel_format_info_check_stride(const struct wlr_pixel_format_info *fmt,
+		int32_t stride, int32_t width) {
+	int32_t bytes_per_block = (int32_t)fmt->bytes_per_block;
+	if (stride % bytes_per_block != 0) {
+		fprintf(stderr, "Invalid stride %d (incompatible with %d "
+			"bytes-per-block)", stride, bytes_per_block);
+		return false;
+	}
+
+	int32_t min_stride = pixel_format_info_min_stride(fmt, width);
+	if (min_stride <= 0) {
+		return false;
+	} else if (stride < min_stride) {
+		fprintf(stderr, "Invalid stride %d (too small for %d "
+			"bytes-per-block and width %d)", stride, bytes_per_block, width);
+		return false;
+	}
+
+	return true;
+}
+
+bool pixel_format_has_alpha(uint32_t fmt) {
+	for (size_t i = 0; i < opaque_pixel_formats_size; i++) {
+		if (fmt == opaque_pixel_formats[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool pixel_format_is_ycbcr(uint32_t format) {
+	switch (format) {
+	case DRM_FORMAT_AYUV:
+	case DRM_FORMAT_NV12:
+	case DRM_FORMAT_NV15:
+	case DRM_FORMAT_NV16:
+	case DRM_FORMAT_NV20:
+	case DRM_FORMAT_NV21:
+	case DRM_FORMAT_NV24:
+	case DRM_FORMAT_NV30:
+	case DRM_FORMAT_NV42:
+	case DRM_FORMAT_NV61:
+	case DRM_FORMAT_P010:
+	case DRM_FORMAT_P012:
+	case DRM_FORMAT_P016:
+	case DRM_FORMAT_P030:
+	case DRM_FORMAT_P210:
+	case DRM_FORMAT_Q401:
+	case DRM_FORMAT_Q410:
+	case DRM_FORMAT_S010:
+	case DRM_FORMAT_S012:
+	case DRM_FORMAT_S016:
+	case DRM_FORMAT_S210:
+	case DRM_FORMAT_S212:
+	case DRM_FORMAT_S216:
+	case DRM_FORMAT_S410:
+	case DRM_FORMAT_S412:
+	case DRM_FORMAT_S416:
+	case DRM_FORMAT_UYVY:
+	case DRM_FORMAT_VUY101010:
+	case DRM_FORMAT_VUY888:
+	case DRM_FORMAT_VYUY:
+	case DRM_FORMAT_X0L0:
+	case DRM_FORMAT_X0L2:
+	case DRM_FORMAT_XVYU12_16161616:
+	case DRM_FORMAT_XVYU16161616:
+	case DRM_FORMAT_XVYU2101010:
+	case DRM_FORMAT_XYUV8888:
+	case DRM_FORMAT_Y0L0:
+	case DRM_FORMAT_Y0L2:
+	case DRM_FORMAT_Y210:
+	case DRM_FORMAT_Y212:
+	case DRM_FORMAT_Y216:
+	case DRM_FORMAT_Y410:
+	case DRM_FORMAT_Y412:
+	case DRM_FORMAT_Y416:
+	case DRM_FORMAT_YUV410:
+	case DRM_FORMAT_YUV411:
+	case DRM_FORMAT_YUV420:
+	case DRM_FORMAT_YUV420_10BIT:
+	case DRM_FORMAT_YUV420_8BIT:
+	case DRM_FORMAT_YUV422:
+	case DRM_FORMAT_YUV444:
+	case DRM_FORMAT_YUYV:
+	case DRM_FORMAT_YVU410:
+	case DRM_FORMAT_YVU411:
+	case DRM_FORMAT_YVU420:
+	case DRM_FORMAT_YVU422:
+	case DRM_FORMAT_YVU444:
+	case DRM_FORMAT_YVYU:
+		return true;
+	}
+	return false;
+}
+
+#pragma GCC diagnostic pop
+
+/* Buffer core, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+/* Bridge to wlroots-private pixel-format helper (removed with the renderer port). */
+
+void wyo_buffer_init(struct wlr_buffer *buffer,
+		const struct wlr_buffer_impl *impl, int width, int height) {
+	assert(impl->destroy);
+	if (impl->begin_data_ptr_access || impl->end_data_ptr_access) {
+		assert(impl->begin_data_ptr_access && impl->end_data_ptr_access);
+	}
+
+	*buffer = (struct wlr_buffer){
+		.impl = impl,
+		.width = width,
+		.height = height,
+	};
+
+	wl_signal_init(&buffer->events.destroy);
+	wl_signal_init(&buffer->events.release);
+
+	wlr_addon_set_init(&buffer->addons);
+}
+
+void wyo_buffer_finish(struct wlr_buffer *buffer) {
+	wl_signal_emit_mutable(&buffer->events.destroy, NULL);
+	wlr_addon_set_finish(&buffer->addons);
+
+	assert(wl_list_empty(&buffer->events.destroy.listener_list));
+	assert(wl_list_empty(&buffer->events.release.listener_list));
+}
+
+static void buffer_consider_destroy(struct wlr_buffer *buffer) {
+	if (!buffer->dropped || buffer->n_locks > 0) {
+		return;
+	}
+
+	assert(!buffer->accessing_data_ptr);
+
+	buffer->impl->destroy(buffer);
+}
+
+void wyo_buffer_drop(struct wlr_buffer *buffer) {
+	if (buffer == NULL) {
+		return;
+	}
+
+	assert(!buffer->dropped);
+	buffer->dropped = true;
+	buffer_consider_destroy(buffer);
+}
+
+struct wlr_buffer *wyo_buffer_lock(struct wlr_buffer *buffer) {
+	buffer->n_locks++;
+	return buffer;
+}
+
+void wyo_buffer_unlock(struct wlr_buffer *buffer) {
+	if (buffer == NULL) {
+		return;
+	}
+
+	assert(buffer->n_locks > 0);
+	buffer->n_locks--;
+
+	if (buffer->n_locks == 0) {
+		wl_signal_emit_mutable(&buffer->events.release, NULL);
+	}
+
+	buffer_consider_destroy(buffer);
+}
+
+bool wyo_buffer_get_dmabuf(struct wlr_buffer *buffer,
+		struct wlr_dmabuf_attributes *attribs) {
+	if (!buffer->impl->get_dmabuf) {
+		return false;
+	}
+	return buffer->impl->get_dmabuf(buffer, attribs);
+}
+
+bool wyo_buffer_begin_data_ptr_access(struct wlr_buffer *buffer, uint32_t flags,
+		void **data, uint32_t *format, size_t *stride) {
+	assert(!buffer->accessing_data_ptr);
+	if (!buffer->impl->begin_data_ptr_access) {
+		return false;
+	}
+	if (!buffer->impl->begin_data_ptr_access(buffer, flags, data, format, stride)) {
+		return false;
+	}
+	buffer->accessing_data_ptr = true;
+	return true;
+}
+
+void wyo_buffer_end_data_ptr_access(struct wlr_buffer *buffer) {
+	assert(buffer->accessing_data_ptr);
+	buffer->impl->end_data_ptr_access(buffer);
+	buffer->accessing_data_ptr = false;
+}
+
+bool wyo_buffer_get_shm(struct wlr_buffer *buffer,
+		struct wlr_shm_attributes *attribs) {
+	if (!buffer->impl->get_shm) {
+		return false;
+	}
+	return buffer->impl->get_shm(buffer, attribs);
+}
+
+bool wyo_buffer_is_opaque(struct wlr_buffer *buffer) {
+	void *data;
+	uint32_t format = buffer_get_drm_format(buffer);
+	size_t stride;
+
+	if (format != DRM_FORMAT_INVALID) {
+		// pass
+	} else if (wyo_buffer_begin_data_ptr_access(buffer,
+			WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {
+		bool opaque = false;
+		if (buffer->width == 1 && buffer->height == 1 && format == DRM_FORMAT_ARGB8888) {
+			// Special case for single-pixel-buffer-v1
+			const uint8_t *argb8888 = data; // little-endian byte order
+			opaque = argb8888[3] == 0xFF;
+		}
+		wyo_buffer_end_data_ptr_access(buffer);
+		if (opaque) {
+			return true;
+		}
+	} else {
+		return false;
+	}
+
+	return !pixel_format_has_alpha(format);
+}
+
+uint32_t buffer_get_drm_format(struct wlr_buffer *buffer) {
+	uint32_t format = DRM_FORMAT_INVALID;
+	struct wlr_dmabuf_attributes dmabuf;
+	struct wlr_shm_attributes shm;
+	if (wyo_buffer_get_dmabuf(buffer, &dmabuf)) {
+		format = dmabuf.format;
+	} else if (wyo_buffer_get_shm(buffer, &shm)) {
+		format = shm.format;
+	}
+	return format;
+}
+
+static const struct wlr_buffer_impl client_buffer_impl;
+
+struct wlr_client_buffer *wyo_client_buffer_get(struct wlr_buffer *wlr_buffer) {
+	if (wlr_buffer->impl != &client_buffer_impl) {
+		return NULL;
+	}
+	struct wlr_client_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	return buffer;
+}
+
+static struct wlr_client_buffer *client_buffer_from_buffer(
+		struct wlr_buffer *buffer) {
+	struct wlr_client_buffer *client_buffer = wyo_client_buffer_get(buffer);
+	assert(client_buffer != NULL);
+	return client_buffer;
+}
+
+static void client_buffer_destroy(struct wlr_buffer *buffer) {
+	struct wlr_client_buffer *client_buffer = client_buffer_from_buffer(buffer);
+
+	wyo_buffer_finish(buffer);
+
+	wl_list_remove(&client_buffer->source_destroy.link);
+	wl_list_remove(&client_buffer->renderer_destroy.link);
+	wlr_texture_destroy(client_buffer->texture);
+	free(client_buffer);
+}
+
+static bool client_buffer_get_dmabuf(struct wlr_buffer *buffer,
+		struct wlr_dmabuf_attributes *attribs) {
+	struct wlr_client_buffer *client_buffer = client_buffer_from_buffer(buffer);
+
+	if (client_buffer->source == NULL) {
+		return false;
+	}
+
+	return wyo_buffer_get_dmabuf(client_buffer->source, attribs);
+}
+
+static bool client_buffer_get_shm(struct wlr_buffer *buffer,
+		struct wlr_shm_attributes *attribs) {
+	struct wlr_client_buffer *client_buffer = client_buffer_from_buffer(buffer);
+
+	if (client_buffer->source == NULL) {
+		return false;
+	}
+
+	return wyo_buffer_get_shm(client_buffer->source, attribs);
+}
+
+static bool client_buffer_begin_data_ptr_access(struct wlr_buffer *buffer, uint32_t flags,
+		void **data, uint32_t *format, size_t *stride) {
+	struct wlr_client_buffer *client_buffer = client_buffer_from_buffer(buffer);
+
+	if (client_buffer->source == NULL) {
+		return false;
+	}
+
+	return wyo_buffer_begin_data_ptr_access(client_buffer->source, flags, data, format, stride);
+}
+
+static void client_buffer_end_data_ptr_access(struct wlr_buffer *buffer) {
+	struct wlr_client_buffer *client_buffer = client_buffer_from_buffer(buffer);
+
+	if (client_buffer->source == NULL) {
+		return;
+	}
+
+	wyo_buffer_end_data_ptr_access(client_buffer->source);
+}
+
+static const struct wlr_buffer_impl client_buffer_impl = {
+	.destroy = client_buffer_destroy,
+	.get_dmabuf = client_buffer_get_dmabuf,
+	.get_shm = client_buffer_get_shm,
+	.begin_data_ptr_access = client_buffer_begin_data_ptr_access,
+	.end_data_ptr_access = client_buffer_end_data_ptr_access,
+};
+
+static void client_buffer_handle_source_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_client_buffer *client_buffer =
+		wl_container_of(listener, client_buffer, source_destroy);
+	wl_list_remove(&client_buffer->source_destroy.link);
+	wl_list_init(&client_buffer->source_destroy.link);
+	client_buffer->source = NULL;
+}
+
+static void client_buffer_handle_renderer_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_client_buffer *client_buffer =
+		wl_container_of(listener, client_buffer, renderer_destroy);
+	wl_list_remove(&client_buffer->renderer_destroy.link);
+	wl_list_init(&client_buffer->renderer_destroy.link);
+	client_buffer->texture = NULL;
+}
+
+struct wlr_client_buffer *wyo_client_buffer_create(struct wlr_buffer *buffer,
+		struct wlr_renderer *renderer) {
+	struct wlr_texture *texture = wlr_texture_from_buffer(renderer, buffer);
+	if (texture == NULL) {
+		fprintf(stderr, "Failed to create texture");
+		return NULL;
+	}
+
+	struct wlr_client_buffer *client_buffer = calloc(1, sizeof(*client_buffer));
+	if (client_buffer == NULL) {
+		wlr_texture_destroy(texture);
+		return NULL;
+	}
+	wyo_buffer_init(&client_buffer->base, &client_buffer_impl,
+		texture->width, texture->height);
+	client_buffer->source = buffer;
+	client_buffer->texture = texture;
+
+	wl_signal_add(&buffer->events.destroy, &client_buffer->source_destroy);
+	client_buffer->source_destroy.notify = client_buffer_handle_source_destroy;
+
+	wl_signal_add(&texture->renderer->events.destroy, &client_buffer->renderer_destroy);
+	client_buffer->renderer_destroy.notify = client_buffer_handle_renderer_destroy;
+
+	// Ensure the buffer will be released before being destroyed
+	wyo_buffer_lock(&client_buffer->base);
+	wyo_buffer_drop(&client_buffer->base);
+
+	return client_buffer;
+}
+
+bool wyo_client_buffer_apply_damage(struct wlr_client_buffer *client_buffer,
+		struct wlr_buffer *next, const pixman_region32_t *damage) {
+	if (client_buffer->base.n_locks - client_buffer->n_ignore_locks > 1) {
+		// Someone else still has a reference to the buffer
+		return false;
+	}
+	if (client_buffer->texture == NULL) {
+		return false;
+	}
+
+	return wlr_texture_update_from_buffer(client_buffer->texture, next, damage);
+}
+
+static const struct wlr_buffer_impl dmabuf_buffer_impl;
+
+static struct wlr_dmabuf_buffer *dmabuf_buffer_from_buffer(
+		struct wlr_buffer *wlr_buffer) {
+	assert(wlr_buffer->impl == &dmabuf_buffer_impl);
+	struct wlr_dmabuf_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	return buffer;
+}
+
+static void dmabuf_buffer_destroy(struct wlr_buffer *wlr_buffer) {
+	struct wlr_dmabuf_buffer *buffer = dmabuf_buffer_from_buffer(wlr_buffer);
+	wyo_buffer_finish(wlr_buffer);
+	if (buffer->saved) {
+		wlr_dmabuf_attributes_finish(&buffer->dmabuf);
+	}
+	free(buffer);
+}
+
+static bool dmabuf_buffer_get_dmabuf(struct wlr_buffer *wlr_buffer,
+		struct wlr_dmabuf_attributes *dmabuf) {
+	struct wlr_dmabuf_buffer *buffer = dmabuf_buffer_from_buffer(wlr_buffer);
+	if (buffer->dmabuf.n_planes == 0) {
+		return false;
+	}
+	*dmabuf = buffer->dmabuf;
+	return true;
+}
+
+static const struct wlr_buffer_impl dmabuf_buffer_impl = {
+	.destroy = dmabuf_buffer_destroy,
+	.get_dmabuf = dmabuf_buffer_get_dmabuf,
+};
+
+struct wlr_dmabuf_buffer *dmabuf_buffer_create(
+		struct wlr_dmabuf_attributes *dmabuf) {
+	struct wlr_dmabuf_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		return NULL;
+	}
+	wyo_buffer_init(&buffer->base, &dmabuf_buffer_impl,
+		dmabuf->width, dmabuf->height);
+
+	buffer->dmabuf = *dmabuf;
+
+	return buffer;
+}
+
+bool dmabuf_buffer_drop(struct wlr_dmabuf_buffer *buffer) {
+	bool ok = true;
+
+	if (buffer->base.n_locks > 0) {
+		struct wlr_dmabuf_attributes saved_dmabuf = {0};
+		if (!wlr_dmabuf_attributes_copy(&saved_dmabuf, &buffer->dmabuf)) {
+			fprintf(stderr, "Failed to save DMA-BUF");
+			ok = false;
+			buffer->dmabuf = (struct wlr_dmabuf_attributes){0};
+		} else {
+			buffer->dmabuf = saved_dmabuf;
+			buffer->saved = true;
+		}
+	}
+
+	wyo_buffer_drop(&buffer->base);
+	return ok;
+}
+
+static const struct wlr_buffer_impl readonly_data_buffer_impl;
+
+static struct wlr_readonly_data_buffer *readonly_data_buffer_from_buffer(
+		struct wlr_buffer *wlr_buffer) {
+	assert(wlr_buffer->impl == &readonly_data_buffer_impl);
+	struct wlr_readonly_data_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	return buffer;
+}
+
+static void readonly_data_buffer_destroy(struct wlr_buffer *wlr_buffer) {
+	struct wlr_readonly_data_buffer *buffer =
+		readonly_data_buffer_from_buffer(wlr_buffer);
+	wyo_buffer_finish(wlr_buffer);
+	free(buffer->saved_data);
+	free(buffer);
+}
+
+static bool readonly_data_buffer_begin_data_ptr_access(struct wlr_buffer *wlr_buffer,
+		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+	struct wlr_readonly_data_buffer *buffer =
+		readonly_data_buffer_from_buffer(wlr_buffer);
+	if (buffer->data == NULL) {
+		return false;
+	}
+	if (flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE) {
+		return false;
+	}
+	*data = (void *)buffer->data;
+	*format = buffer->format;
+	*stride = buffer->stride;
+	return true;
+}
+
+static void readonly_data_buffer_end_data_ptr_access(struct wlr_buffer *wlr_buffer) {
+	// This space is intentionally left blank
+}
+
+static const struct wlr_buffer_impl readonly_data_buffer_impl = {
+	.destroy = readonly_data_buffer_destroy,
+	.begin_data_ptr_access = readonly_data_buffer_begin_data_ptr_access,
+	.end_data_ptr_access = readonly_data_buffer_end_data_ptr_access,
+};
+
+struct wlr_readonly_data_buffer *readonly_data_buffer_create(uint32_t format,
+		size_t stride, uint32_t width, uint32_t height, const void *data) {
+	struct wlr_readonly_data_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		return NULL;
+	}
+	wyo_buffer_init(&buffer->base, &readonly_data_buffer_impl, width, height);
+
+	buffer->data = data;
+	buffer->format = format;
+	buffer->stride = stride;
+
+	return buffer;
+}
+
+bool readonly_data_buffer_drop(struct wlr_readonly_data_buffer *buffer) {
+	bool ok = true;
+
+	if (buffer->base.n_locks > 0) {
+		size_t size = buffer->stride * buffer->base.height;
+		buffer->saved_data = malloc(size);
+		if (buffer->saved_data == NULL) {
+			fprintf(stderr, "Allocation failed");
+			ok = false;
+			buffer->data = NULL;
+			// We can't destroy the buffer, or we risk use-after-free in the
+			// consumers. We can't allow accesses to buffer->data anymore, so
+			// set it to NULL and make subsequent begin_data_ptr_access()
+			// calls fail.
+		} else {
+			memcpy(buffer->saved_data, buffer->data, size);
+			buffer->data = buffer->saved_data;
+		}
+	}
+
+	wyo_buffer_drop(&buffer->base);
+	return ok;
+}
+
+
+/* struct wlr_buffer_resource_interface */
+static struct wl_array buffer_resource_interfaces = {0};
+
+void wyo_buffer_register_resource_interface(
+		const struct wlr_buffer_resource_interface *iface) {
+	assert(iface);
+	assert(iface->is_instance);
+	assert(iface->from_resource);
+
+	const struct wlr_buffer_resource_interface **iface_ptr;
+	wl_array_for_each(iface_ptr, &buffer_resource_interfaces) {
+		if (*iface_ptr == iface) {
+			fprintf(stderr, "wlr_resource_buffer_interface %s has already"
+					"been registered", iface->name);
+			return;
+		}
+	}
+
+	iface_ptr = wl_array_add(&buffer_resource_interfaces, sizeof(iface));
+	*iface_ptr = iface;
+}
+
+static const struct wlr_buffer_resource_interface *get_buffer_resource_iface(
+		struct wl_resource *resource) {
+	struct wlr_buffer_resource_interface **iface_ptr;
+	wl_array_for_each(iface_ptr, &buffer_resource_interfaces) {
+		if ((*iface_ptr)->is_instance(resource)) {
+			return *iface_ptr;
+		}
+	}
+
+	return NULL;
+}
+
+struct wlr_buffer *wyo_buffer_try_from_resource(struct wl_resource *resource) {
+	if (strcmp(wl_resource_get_class(resource), wl_buffer_interface.name) != 0) {
+		return NULL;
+	}
+
+	const struct wlr_buffer_resource_interface *iface =
+			get_buffer_resource_iface(resource);
+	if (!iface) {
+		/* Bridge: wl_shm buffers are still created by libwlroots'
+		 * wlr_shm (via wlr_renderer_init_wl_display) until the
+		 * renderer/shm port replaces it. */
+		extern struct wlr_buffer *wlr_buffer_try_from_resource(struct wl_resource *resource);
+		return wlr_buffer_try_from_resource(resource);
+	}
+
+	struct wlr_buffer *buffer = iface->from_resource(resource);
+	if (!buffer) {
+		fprintf(stderr, "Failed to create %s buffer", iface->name);
+		return NULL;
+	}
+
+	return wyo_buffer_lock(buffer);
+}
+
+#define SINGLE_PIXEL_MANAGER_VERSION 1
+
+static void destroy_resource(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct wl_buffer_interface wl_buffer_impl = {
+	.destroy = destroy_resource,
+};
+
+static const struct wlr_buffer_impl buffer_impl;
+
+static bool buffer_resource_is_instance(struct wl_resource *resource) {
+	return wl_resource_instance_of(resource, &wl_buffer_interface,
+		&wl_buffer_impl);
+}
+
+static struct wlr_single_pixel_buffer_v1 *single_pixel_buffer_v1_from_resource(
+		struct wl_resource *resource) {
+	assert(buffer_resource_is_instance(resource));
+	return wl_resource_get_user_data(resource);
+}
+
+static struct wlr_buffer *buffer_from_resource(
+		struct wl_resource *resource) {
+	return &single_pixel_buffer_v1_from_resource(resource)->base;
+}
+
+static const struct wlr_buffer_resource_interface buffer_resource_interface = {
+	.name = "single_pixel_buffer_v1",
+	.is_instance = buffer_resource_is_instance,
+	.from_resource = buffer_from_resource,
+};
+
+static void buffer_resource_destroy(struct wlr_buffer *wlr_buffer) {
+	struct wlr_single_pixel_buffer_v1 *buffer =
+		wl_container_of(wlr_buffer, buffer, base);
+	wl_list_remove(&buffer->release.link);
+
+	wyo_buffer_finish(wlr_buffer);
+
+	if (buffer->resource != NULL) {
+		wl_resource_set_user_data(buffer->resource, NULL);
+	}
+	free(buffer);
+}
+
+static bool buffer_begin_data_ptr_access(struct wlr_buffer *wlr_buffer,
+		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+	struct wlr_single_pixel_buffer_v1 *buffer =
+		wl_container_of(wlr_buffer, buffer, base);
+	if (flags & ~WLR_BUFFER_DATA_PTR_ACCESS_READ) {
+		return false; // the buffer is read-only
+	}
+	*data = &buffer->argb8888;
+	*format = DRM_FORMAT_ARGB8888;
+	*stride = sizeof(buffer->argb8888);
+	return true;
+}
+
+static void buffer_end_data_ptr_access(struct wlr_buffer *wlr_buffer) {
+	// This space is intentionally left blank
+}
+
+static const struct wlr_buffer_impl buffer_impl = {
+	.destroy = buffer_resource_destroy,
+	.begin_data_ptr_access = buffer_begin_data_ptr_access,
+	.end_data_ptr_access = buffer_end_data_ptr_access,
+};
+
+static void buffer_handle_resource_destroy(struct wl_resource *resource) {
+	struct wlr_single_pixel_buffer_v1 *buffer = single_pixel_buffer_v1_from_resource(resource);
+	buffer->resource = NULL;
+	wyo_buffer_drop(&buffer->base);
+}
+
+static void buffer_handle_release(struct wl_listener *listener, void *data) {
+	struct wlr_single_pixel_buffer_v1 *buffer = wl_container_of(listener, buffer, release);
+	if (buffer->resource != NULL) {
+		wl_buffer_send_release(buffer->resource);
+	}
+}
+
+static void manager_handle_create_u32_rgba_buffer(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id, uint32_t r, uint32_t g,
+		uint32_t b, uint32_t a) {
+	struct wlr_single_pixel_buffer_v1 *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	buffer->resource = wl_resource_create(client, &wl_buffer_interface, 1, id);
+	if (buffer->resource == NULL) {
+		wl_client_post_no_memory(client);
+		free(buffer);
+		return;
+	}
+
+	wyo_buffer_init(&buffer->base, &buffer_impl, 1, 1);
+	wl_resource_set_implementation(buffer->resource,
+		&wl_buffer_impl, buffer, buffer_handle_resource_destroy);
+
+	buffer->r = r;
+	buffer->g = g;
+	buffer->b = b;
+	buffer->a = a;
+
+	double f = (double)0xFF / 0xFFFFFFFF;
+	buffer->argb8888[0] = (uint8_t)((double)buffer->b * f);
+	buffer->argb8888[1] = (uint8_t)((double)buffer->g * f);
+	buffer->argb8888[2] = (uint8_t)((double)buffer->r * f);
+	buffer->argb8888[3] = (uint8_t)((double)buffer->a * f);
+
+	buffer->release.notify = buffer_handle_release;
+	wl_signal_add(&buffer->base.events.release, &buffer->release);
+}
+
+static const struct wp_single_pixel_buffer_manager_v1_interface manager_impl = {
+	.destroy = destroy_resource,
+	.create_u32_rgba_buffer = manager_handle_create_u32_rgba_buffer,
+};
+
+static void manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+		&wp_single_pixel_buffer_manager_v1_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &manager_impl, NULL, NULL);
+}
+
+static void handle_display_destroy_sp(struct wl_listener *listener, void *data) {
+	struct wlr_single_pixel_buffer_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wlr_single_pixel_buffer_manager_v1 *wlr_single_pixel_buffer_manager_v1_create(
+		struct wl_display *display) {
+	struct wlr_single_pixel_buffer_manager_v1 *manager = calloc(1, sizeof(*manager));
+	if (manager == NULL) {
+		return NULL;
+	}
+
+	manager->global = wl_global_create(display,
+		&wp_single_pixel_buffer_manager_v1_interface,
+		SINGLE_PIXEL_MANAGER_VERSION,
+		NULL, manager_bind);
+	if (manager->global == NULL) {
+		free(manager);
+		return NULL;
+	}
+
+	manager->display_destroy.notify = handle_display_destroy_sp;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	wyo_buffer_register_resource_interface(&buffer_resource_interface);
+
+	return manager;
+}
+
+struct wlr_single_pixel_buffer_v1 *wyo_single_pixel_buffer_v1_try_from_buffer(
+		struct wlr_buffer *buffer) {
+
+	if (buffer->impl != &buffer_impl) {
+		return NULL;
+	}
+
+	return wl_container_of(buffer,
+		(struct wlr_single_pixel_buffer_v1 *)NULL, base);
 }
 
 #pragma GCC diagnostic pop
