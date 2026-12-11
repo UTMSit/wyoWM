@@ -7,18 +7,6 @@
 #include <xcb/xcb.h>
 #include <xcb/render.h>
 #include <xcb/xfixes.h>
-
-struct wyo_xwm_selection {
-	struct wyo_xwm *xwm;
-
-	xcb_atom_t atom;
-	xcb_window_t window;
-	xcb_window_t owner;
-	xcb_timestamp_t timestamp;
-
-	struct wl_list incoming;
-	struct wl_list outgoing;
-};
 #include <wlr/backend.h>
 #include <wlr/backend/session.h>
 #include <wlr/render/allocator.h>
@@ -973,6 +961,94 @@ bool wlr_client_buffer_apply_damage(struct wlr_client_buffer *client_buffer,
 uint32_t buffer_get_drm_format(struct wlr_buffer *buffer);
 
 
+
+#define INCR_CHUNK_SIZE (64 * 1024)
+
+#define XDND_VERSION 5
+
+struct wlr_primary_selection_source;
+
+struct wyo_xwm_selection;
+
+struct wlr_drag;
+struct wlr_data_source;
+
+struct wyo_xwm_selection_transfer {
+	struct wyo_xwm_selection *selection;
+
+	bool incr;
+	bool flush_property_on_delete;
+	bool property_set;
+	struct wl_array source_data;
+	int wl_client_fd;
+	struct wl_event_source *event_source;
+	struct wl_list link;
+
+	// when sending to x11
+	xcb_selection_request_event_t request;
+
+	// when receiving from x11
+	int property_start;
+	xcb_get_property_reply_t *property_reply;
+	xcb_window_t incoming_window;
+};
+
+struct wyo_xwm_selection {
+	struct wyo_xwm *xwm;
+
+	xcb_atom_t atom;
+	xcb_window_t window;
+	xcb_window_t owner;
+	xcb_timestamp_t timestamp;
+
+	struct wl_list incoming;
+	struct wl_list outgoing;
+};
+
+struct wyo_xwm_selection_transfer *
+xwm_selection_find_incoming_transfer_by_window(
+	struct wyo_xwm_selection *selection, xcb_window_t window);
+
+void xwm_selection_transfer_remove_event_source(
+	struct wyo_xwm_selection_transfer *transfer);
+void xwm_selection_transfer_close_wl_client_fd(
+	struct wyo_xwm_selection_transfer *transfer);
+void xwm_selection_transfer_destroy_property_reply(
+	struct wyo_xwm_selection_transfer *transfer);
+void xwm_selection_transfer_init(struct wyo_xwm_selection_transfer *transfer,
+	struct wyo_xwm_selection *selection);
+void xwm_selection_transfer_destroy(
+	struct wyo_xwm_selection_transfer *transfer);
+
+void xwm_selection_transfer_destroy_outgoing(
+	struct wyo_xwm_selection_transfer *transfer);
+
+xcb_atom_t xwm_mime_type_to_atom(struct wyo_xwm *xwm, char *mime_type);
+char *xwm_mime_type_from_atom(struct wyo_xwm *xwm, xcb_atom_t atom);
+struct wyo_xwm_selection *xwm_get_selection(struct wyo_xwm *xwm,
+	xcb_atom_t selection_atom);
+
+void xwm_send_incr_chunk(struct wyo_xwm_selection_transfer *transfer);
+void xwm_handle_selection_request(struct wyo_xwm *xwm,
+	xcb_selection_request_event_t *req);
+void xwm_handle_selection_destroy_notify(struct wyo_xwm *xwm,
+		xcb_destroy_notify_event_t *event);
+
+void xwm_get_incr_chunk(struct wyo_xwm_selection_transfer *transfer);
+void xwm_handle_selection_notify(struct wyo_xwm *xwm,
+	xcb_selection_notify_event_t *event);
+int xwm_handle_xfixes_selection_notify(struct wyo_xwm *xwm,
+	xcb_xfixes_selection_notify_event_t *event);
+bool data_source_is_xwayland(struct wlr_data_source *wlr_source);
+bool primary_selection_source_is_xwayland(
+	struct wlr_primary_selection_source *wlr_source);
+
+void xwm_seat_handle_start_drag(struct wyo_xwm *xwm, struct wlr_drag *drag);
+
+void xwm_selection_init(struct wyo_xwm_selection *selection,
+	struct wyo_xwm *xwm, xcb_atom_t atom);
+void xwm_selection_finish(struct wyo_xwm_selection *selection);
+
 #endif
 
 /* This is in xcb/xcb_event.h, but pulling xcb-util just for a constant
@@ -1069,8 +1145,6 @@ enum atom_name {
 	ATOM_LAST // keep last
 };
 
-
-
 struct wyo_xwm {
 	struct wyo_xwayland *xwayland;
 	struct wl_event_source *event_source;
@@ -1152,84 +1226,5 @@ xcb_void_cookie_t xwm_send_event_with_size(xcb_connection_t *c,
 	uint32_t event_mask, const void *event, uint32_t length);
 
 void xwm_schedule_flush(struct wyo_xwm *xwm);
-
-
-
-#define INCR_CHUNK_SIZE (64 * 1024)
-
-#define XDND_VERSION 5
-
-struct wlr_primary_selection_source;
-
-struct wyo_xwm_selection;
-
-struct wlr_drag;
-struct wlr_data_source;
-
-struct wyo_xwm_selection_transfer {
-	struct wyo_xwm_selection *selection;
-
-	bool incr;
-	bool flush_property_on_delete;
-	bool property_set;
-	struct wl_array source_data;
-	int wl_client_fd;
-	struct wl_event_source *event_source;
-	struct wl_list link;
-
-	// when sending to x11
-	xcb_selection_request_event_t request;
-
-	// when receiving from x11
-	int property_start;
-	xcb_get_property_reply_t *property_reply;
-	xcb_window_t incoming_window;
-};
-
-
-
-struct wyo_xwm_selection_transfer *
-xwm_selection_find_incoming_transfer_by_window(
-	struct wyo_xwm_selection *selection, xcb_window_t window);
-
-void xwm_selection_transfer_remove_event_source(
-	struct wyo_xwm_selection_transfer *transfer);
-void xwm_selection_transfer_close_wl_client_fd(
-	struct wyo_xwm_selection_transfer *transfer);
-void xwm_selection_transfer_destroy_property_reply(
-	struct wyo_xwm_selection_transfer *transfer);
-void xwm_selection_transfer_init(struct wyo_xwm_selection_transfer *transfer,
-	struct wyo_xwm_selection *selection);
-void xwm_selection_transfer_destroy(
-	struct wyo_xwm_selection_transfer *transfer);
-
-void xwm_selection_transfer_destroy_outgoing(
-	struct wyo_xwm_selection_transfer *transfer);
-
-xcb_atom_t xwm_mime_type_to_atom(struct wyo_xwm *xwm, char *mime_type);
-char *xwm_mime_type_from_atom(struct wyo_xwm *xwm, xcb_atom_t atom);
-struct wyo_xwm_selection *xwm_get_selection(struct wyo_xwm *xwm,
-	xcb_atom_t selection_atom);
-
-void xwm_send_incr_chunk(struct wyo_xwm_selection_transfer *transfer);
-void xwm_handle_selection_request(struct wyo_xwm *xwm,
-	xcb_selection_request_event_t *req);
-void xwm_handle_selection_destroy_notify(struct wyo_xwm *xwm,
-		xcb_destroy_notify_event_t *event);
-
-void xwm_get_incr_chunk(struct wyo_xwm_selection_transfer *transfer);
-void xwm_handle_selection_notify(struct wyo_xwm *xwm,
-	xcb_selection_notify_event_t *event);
-int xwm_handle_xfixes_selection_notify(struct wyo_xwm *xwm,
-	xcb_xfixes_selection_notify_event_t *event);
-bool data_source_is_xwayland(struct wlr_data_source *wlr_source);
-bool primary_selection_source_is_xwayland(
-	struct wlr_primary_selection_source *wlr_source);
-
-void xwm_seat_handle_start_drag(struct wyo_xwm *xwm, struct wlr_drag *drag);
-
-void xwm_selection_init(struct wyo_xwm_selection *selection,
-	struct wyo_xwm *xwm, xcb_atom_t atom);
-void xwm_selection_finish(struct wyo_xwm_selection *selection);
 
 #endif
