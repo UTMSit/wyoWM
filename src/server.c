@@ -473,7 +473,7 @@ static void handle_request_set_cursor_shape(struct wl_listener *listener, void *
     if (server->drag.active || server->dnd_active) {
         return;
     }
-    if (event->seat_client != server->seat->pointer_state.focused_client) {
+    if ((struct wyo_seat_client *)event->seat_client != server->seat->pointer_state.focused_client) {
         return;
     }
     if (server->xcursor_manager) {
@@ -7511,15 +7511,15 @@ void xwm_destroy(struct wyo_xwm *xwm) {
 
 	if (xwm->seat) {
 		if (xwm->seat->selection_source &&
-				data_source_is_xwayland(xwm->seat->selection_source)) {
-			wyo_seat_set_selection(xwm->seat, NULL,
+				data_source_is_xwayland((struct wyo_data_source *)xwm->seat->selection_source)) {
+			wyo_seat_set_selection((struct wyo_seat *)xwm->seat, NULL,
 				wl_display_next_serial(xwm->xwayland->wl_display));
 		}
 
 		if (xwm->seat->primary_selection_source &&
 				primary_selection_source_is_xwayland(
-					xwm->seat->primary_selection_source)) {
-			wyo_seat_set_primary_selection(xwm->seat, NULL,
+					(struct wyo_primary_selection_source *)xwm->seat->primary_selection_source)) {
+			wyo_seat_set_primary_selection((struct wyo_seat *)xwm->seat, NULL,
 				wl_display_next_serial(xwm->xwayland->wl_display));
 		}
 
@@ -8462,9 +8462,9 @@ static void handle_seat_set_selection(struct wl_listener *listener,
 	struct wlr_seat *seat = data;
 	struct wyo_xwm *xwm =
 		wl_container_of(listener, xwm, seat_set_selection);
-	struct wyo_data_source *source = seat->selection_source;
+	struct wyo_data_source *source = (struct wyo_data_source *)seat->selection_source;
 
-	if (source != NULL && data_source_is_xwayland(source)) {
+	if (source != NULL && data_source_is_xwayland((struct wyo_data_source *)source)) {
 		return;
 	}
 
@@ -8477,9 +8477,9 @@ static void handle_seat_set_primary_selection(struct wl_listener *listener,
 	struct wyo_xwm *xwm =
 		wl_container_of(listener, xwm, seat_set_primary_selection);
 	struct wyo_primary_selection_source *source =
-		seat->primary_selection_source;
+		(struct wyo_primary_selection_source *)seat->primary_selection_source;
 
-	if (source != NULL && primary_selection_source_is_xwayland(source)) {
+	if (source != NULL && primary_selection_source_is_xwayland((struct wyo_primary_selection_source *)source)) {
 		return;
 	}
 
@@ -8926,7 +8926,7 @@ static void xwm_selection_get_targets(struct wyo_xwm_selection *selection) {
 		bool ok = source_get_targets(selection, &source->base.mime_types,
 			&source->mime_types_atoms);
 		if (ok) {
-			wyo_seat_request_set_selection(xwm->seat, NULL, &source->base,
+			wyo_seat_request_set_selection((struct wyo_seat *)xwm->seat, NULL, &source->base,
 				wl_display_next_serial(xwm->xwayland->wl_display));
 		} else {
 			wyo_data_source_destroy(&source->base);
@@ -8945,7 +8945,7 @@ static void xwm_selection_get_targets(struct wyo_xwm_selection *selection) {
 		bool ok = source_get_targets(selection, &source->base.mime_types,
 			&source->mime_types_atoms);
 		if (ok) {
-			wyo_seat_set_primary_selection(xwm->seat, &source->base,
+			wyo_seat_set_primary_selection((struct wyo_seat *)xwm->seat, &source->base,
 				wl_display_next_serial(xwm->xwayland->wl_display));
 		} else {
 			wyo_primary_selection_source_destroy(&source->base);
@@ -9005,10 +9005,10 @@ int xwm_handle_xfixes_selection_notify(struct wyo_xwm *xwm,
 		if (selection->owner != selection->window) {
 			// A real X client selection went away, not our proxy selection
 			if (selection == &xwm->clipboard_selection) {
-				wyo_seat_request_set_selection(xwm->seat, NULL, NULL,
+				wyo_seat_request_set_selection((struct wyo_seat *)xwm->seat, NULL, NULL,
 					wl_display_next_serial(xwm->xwayland->wl_display));
 			} else if (selection == &xwm->primary_selection) {
-				wyo_seat_request_set_primary_selection(xwm->seat, NULL, NULL,
+				wyo_seat_request_set_primary_selection((struct wyo_seat *)xwm->seat, NULL, NULL,
 					wl_display_next_serial(xwm->xwayland->wl_display));
 			} else if (selection == &xwm->dnd_selection) {
 				// TODO: DND
@@ -9224,21 +9224,21 @@ static void xwm_selection_source_send(struct wyo_xwm_selection *selection,
 		const char *mime_type, int32_t fd) {
 	if (selection == &selection->xwm->clipboard_selection) {
 		struct wyo_data_source *source =
-			selection->xwm->seat->selection_source;
+			(struct wyo_data_source *)selection->xwm->seat->selection_source;
 		if (source != NULL) {
 			wyo_data_source_send(source, mime_type, fd);
 			return;
 		}
 	} else if (selection == &selection->xwm->primary_selection) {
 		struct wyo_primary_selection_source *source =
-			selection->xwm->seat->primary_selection_source;
+			(struct wyo_primary_selection_source *)selection->xwm->seat->primary_selection_source;
 		if (source != NULL) {
 			wyo_primary_selection_source_send(source, mime_type, fd);
 			return;
 		}
 	} else if (selection == &selection->xwm->dnd_selection) {
 		struct wyo_data_source *source =
-			selection->xwm->seat->drag_source;
+			(struct wyo_data_source *)selection->xwm->seat->drag_source;
 		if (source != NULL) {
 			wyo_data_source_send(source, mime_type, fd);
 			return;
@@ -9262,19 +9262,19 @@ static struct wl_array *xwm_selection_source_get_mime_types(
 		struct wyo_xwm_selection *selection) {
 	if (selection == &selection->xwm->clipboard_selection) {
 		struct wyo_data_source *source =
-			selection->xwm->seat->selection_source;
+			(struct wyo_data_source *)selection->xwm->seat->selection_source;
 		if (source != NULL) {
 			return &source->mime_types;
 		}
 	} else if (selection == &selection->xwm->primary_selection) {
 		struct wyo_primary_selection_source *source =
-			selection->xwm->seat->primary_selection_source;
+			(struct wyo_primary_selection_source *)selection->xwm->seat->primary_selection_source;
 		if (source != NULL) {
 			return &source->mime_types;
 		}
 	} else if (selection == &selection->xwm->dnd_selection) {
 		struct wyo_data_source *source =
-			selection->xwm->seat->drag_source;
+			(struct wyo_data_source *)selection->xwm->seat->drag_source;
 		if (source != NULL) {
 			return &source->mime_types;
 		}
@@ -9725,7 +9725,7 @@ int xwm_handle_selection_client_message(struct wyo_xwm *xwm,
 			return 1;
 		}
 
-		struct wyo_data_source *source = xwm->seat->drag_source;
+		struct wyo_data_source *source = (struct wyo_data_source *)xwm->seat->drag_source;
 
 		xcb_client_message_data_t *data = &ev->data;
 		xcb_window_t target_window = data->data32[0];
