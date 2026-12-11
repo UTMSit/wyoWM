@@ -725,3 +725,24 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   Spot timing alternating 3 pairs: -O3 medians [0.644,0.206,0.373]
   -> 0.373 ms; -Os [0.247,0.211,0.208] -> 0.211 ms. Software-GL
   bound harness; no -Os regression observed.
+
+## Update 51 - larger timing A/B and PNP table trim
+
+- Larger controlled A/B (release -O3 both, alternating pairs,
+  sandbox software-GL, 240 frames/run): old libwlroots-era
+  (26b63e1) n=16 median 0.335 ms mean 0.389 stdev 0.195;
+  new in-tree n=15 median 0.257 ms mean 0.318 stdev 0.166.
+  Paired wins: new faster in 11 of 15 pairs. Point estimate
+  ~23% lower median for in-tree, distributions overlap and the
+  harness is llvmpipe-bound, so: no regression, likely small
+  improvement, not conclusive.
+- PNP manufacturer table compressed: generated switch
+  (33 KB code + strings) replaced by sorted id-hash array +
+  offsets + name blob with binary search. Verified equivalent
+  for all 2557 entries plus unknowns with a standalone test.
+  Stripped size 762,776 -> 717,720 B (-45,056 B, -5.9%).
+  Note: numeric char-array initializer version ballooned .text
+  (compiler emits a template copy); per-name string literals
+  avoid that and the C octal-escape trap after \0.
+- UMK hash cache skipped a server.o recompile after the swap
+  (stale object relinked); `umk clean` required to force it.
