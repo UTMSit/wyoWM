@@ -368,3 +368,30 @@ consumer. The earlier "disproved" bisect was wrong (the disable edit
 did not take effect in that build).
 Next: port wlr_linux_dmabuf_v1 (and its feedback) to the in-tree core,
 or route its surface lookup to our type.
+
+## Update 30 - linux-dmabuf port scope
+
+   1175 /tmp/opencode/wlroots-src/types/wlr_linux_dmabuf_v1.c
+    137 /tmp/opencode/wlroots-src/include/wlr/types/wlr_linux_dmabuf_v1.h
+   1312 total
+
+Internal deps to resolve:
+  #include <assert.h>
+  #include <drm_fourcc.h>
+  #include <fcntl.h>
+  #include <sys/mman.h>
+  #include <unistd.h>
+  #include <wlr/backend.h>
+  #include <wlr/config.h>
+  #include <wlr/interfaces/wlr_buffer.h>
+  #include <wlr/render/wlr_renderer.h>
+  #include <wlr/types/wlr_compositor.h>
+  #include <wlr/types/wlr_output_layer.h>
+  #include <wlr/util/log.h>
+  #include <xf86drm.h>
+  #include "linux-dmabuf-v1-protocol.h"
+  #include "render/drm_format_set.h"
+  #include "util/shm.h"
+  #include <wlr/backend/drm.h>
+
+Consumers: scene (wyo_scene_set_linux_dmabuf_v1), server.c create call, Xwayland DRI3.
