@@ -246,3 +246,30 @@ sockets.c/shell.c/selection/*.
 - Xwayland sources merged into server.c/server.h under wyo_xwayland_*/
   wyo_xwm names. Consumers not flipped yet; the worktree may not build
   until the Xwayland integration is finished.
+
+## Update 20 - remaining splice errors (exact regions)
+
+### server.c around 4323 (expected ; before static)
+}
+
+static void safe_close(int fd) {
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
+noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
+		int notify_fd) {
+	if (!set_cloexec(server->x_fd[0], false) ||
+			!set_cloexec(server->x_fd[1], false) ||
+			!set_cloexec(server->wl_fd[1], false)) {
+		fprintf(stderr, "Failed to unset CLOEXEC on FD");
+
+### verbosity at 4407
+	fprintf(stderr, "Starting Xwayland on :%d", server->display);
+
+	// Closes stdout/stderr depending on log verbosity
+	enum wlr_log_importance verbosity = wlr_log_get_verbosity();
+	int devnull = open("/dev/null", O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+	if (devnull < 0) {
+		fprintf(stderr, "XWayland: failed to open /dev/null");
