@@ -1183,7 +1183,7 @@ bool server_init(Server *server) {
 
     wyo_text_input_manager_v3_create(server->display);
     wyo_pointer_gestures_v1_create(server->display);
-    if (false) wlr_screencopy_manager_v1_create(server->display);
+    wyo_screencopy_manager_v1_create(server->display);
 
     server->cursor_shape_manager = wyo_cursor_shape_manager_v1_create(server->display, 1);
     if (server->cursor_shape_manager) {

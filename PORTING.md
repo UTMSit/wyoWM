@@ -901,3 +901,19 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   readback test client (none exists in the sandbox harness yet).
   Until verified, the color-management global stays unadvertised
   (upstream wlroots+GLES2 parity).
+
+## Update 60 - screencopy ported; pixel-readback verification infra
+
+- Ported wlroots types/wlr_screencopy_v1.c into src/output.c
+  (renamed wyo_*; helpers already existed in-tree). Generated
+  protocol code committed as src/wlr-screencopy-unstable-v1-
+  protocol.{h,c}. Manager now created in server_create (was
+  `if (false)` stub). Stripped size +4,224 B (717,704 -> 721,928).
+- Verified in headless sandbox with a dedicated client
+  (/tmp/opencode/wmtest/screencopy_test.c): global advertised;
+  full-frame capture 1280x720 AR24 contains exactly 60,000 px
+  (300x200 test window) of the expected color; region capture
+  128x128 correct. Standard harness still 5/5.
+- This is the pixel-readback infra Update 59 said was missing:
+  GLES2 input color transforms can now be verified pixel-exact
+  before enabling wp_color_management_v1.
