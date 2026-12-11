@@ -273,3 +273,13 @@ noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
 	int devnull = open("/dev/null", O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
 	if (devnull < 0) {
 		fprintf(stderr, "XWayland: failed to open /dev/null");
+
+## Update 21 - THE CORE PORT BUILDS, LINKS AND RUNS
+
+- umk build: success, wyowm 644296 bytes, linked against the remaining
+  wlroots (backend/renderer) with xcb modules added.
+- Runtime: headless layer-shell client gets "layer configured 1280x32"
+  and exits 0 - Wayland clients are served by the in-tree core.
+- Xwayland does not start yet: it prints 'Please use "-listenfd"
+  instead' and cannot connect. Next: pass the wm fd/listenfd the way
+  Xwayland expects in the ported server code.

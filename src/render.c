@@ -2031,7 +2031,7 @@ static struct wyo_xwayland_surface *scene_node_try_get_managed_xwayland_surface(
 	}
 
 	struct wyo_xwayland_surface *xwayland_surface =
-		wyo_xwayland_surface_try_from_wlr_surface(surface_node->surface);
+		wyo_xwayland_surface_try_from_surface(surface_node->surface);
 	if (!xwayland_surface || xwayland_surface->override_redirect) {
 		return NULL;
 	}

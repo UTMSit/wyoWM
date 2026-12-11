@@ -7,6 +7,8 @@
 #include <xcb/xcb.h>
 #include <xcb/render.h>
 #include <xcb/xfixes.h>
+#include <xcb/res.h>
+#include <xcb/composite.h>
 #include <wlr/backend.h>
 #include <wlr/backend/session.h>
 #include <wlr/render/allocator.h>
@@ -966,12 +968,12 @@ uint32_t buffer_get_drm_format(struct wlr_buffer *buffer);
 
 #define XDND_VERSION 5
 
-struct wlr_primary_selection_source;
+struct wyo_primary_selection_source;
 
 struct wyo_xwm_selection;
 
-struct wlr_drag;
-struct wlr_data_source;
+struct wyo_drag;
+struct wyo_data_source;
 
 struct wyo_xwm_selection_transfer {
 	struct wyo_xwm_selection *selection;
@@ -1039,11 +1041,11 @@ void xwm_handle_selection_notify(struct wyo_xwm *xwm,
 	xcb_selection_notify_event_t *event);
 int xwm_handle_xfixes_selection_notify(struct wyo_xwm *xwm,
 	xcb_xfixes_selection_notify_event_t *event);
-bool data_source_is_xwayland(struct wlr_data_source *wlr_source);
+bool data_source_is_xwayland(struct wyo_data_source *wlr_source);
 bool primary_selection_source_is_xwayland(
-	struct wlr_primary_selection_source *wlr_source);
+	struct wyo_primary_selection_source *wlr_source);
 
-void xwm_seat_handle_start_drag(struct wyo_xwm *xwm, struct wlr_drag *drag);
+void xwm_seat_handle_start_drag(struct wyo_xwm *xwm, struct wyo_drag *drag);
 
 void xwm_selection_init(struct wyo_xwm_selection *selection,
 	struct wyo_xwm *xwm, xcb_atom_t atom);
@@ -1174,7 +1176,7 @@ struct wyo_xwm {
 	struct wl_list unpaired_surfaces; // wyo_xwayland_surface.unpaired_link
 	struct wl_list pending_startup_ids; // pending_startup_id
 
-	struct wlr_drag *drag;
+	struct wyo_drag *drag;
 	struct wyo_xwayland_surface *drag_focus;
 	struct wyo_xwayland_surface *drop_focus;
 
@@ -1232,8 +1234,8 @@ void xwm_schedule_flush(struct wyo_xwm *xwm);
 struct wlr_box;
 struct wlr_buffer;
 struct wyo_xwm;
-struct wlr_data_source;
-struct wlr_drag;
+struct wyo_data_source;
+struct wyo_drag;
 
 /**
  * Xwayland integration.
@@ -1260,7 +1262,7 @@ struct wyo_xwayland {
 	const char *display_name;
 
 	struct wl_display *wl_display;
-	struct wlr_compositor *compositor;
+	struct wyo_compositor *compositor;
 	struct wlr_seat *seat;
 
 	struct {
@@ -1335,9 +1337,9 @@ enum wyo_xwayland_net_wm_window_type {
  * An Xwayland user interface component. It has an absolute position in
  * layout-local coordinates.
  *
- * The inner struct wlr_surface is valid once the associate event is emitted.
+ * The inner struct wyo_surface is valid once the associate event is emitted.
  * Compositors can set up e.g. map and unmap listeners at this point. The
- * struct wlr_surface becomes invalid when the dissociate event is emitted.
+ * struct wyo_surface becomes invalid when the dissociate event is emitted.
  */
 struct wyo_xwayland_surface {
 	xcb_window_t window_id;
@@ -1349,7 +1351,7 @@ struct wyo_xwayland_surface {
 	struct wl_list stack_link;
 	struct wl_list unpaired_link;
 
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 	struct wlr_addon surface_addon;
 
 	int16_t x, y;
@@ -1449,14 +1451,13 @@ struct wyo_xwayland_surface {
 
 	void *data;
 
-	struct {
+
 		char *wm_name, *net_wm_name;
 
 		struct wl_listener surface_commit;
 		struct wl_listener surface_map;
 		struct wl_listener surface_unmap;
-	} WLR_PRIVATE;
-};
+	};
 
 struct wyo_xwayland_surface_configure_event {
 	struct wyo_xwayland_surface *surface;
@@ -1486,13 +1487,13 @@ struct wyo_xwayland_minimize_event {
  * client tries to connect.
  */
 struct wyo_xwayland *wyo_xwayland_create(struct wl_display *wl_display,
-	struct wlr_compositor *compositor, bool lazy);
+	struct wyo_compositor *compositor, bool lazy);
 
 /**
  * Create an XWM from an existing Xwayland server.
  */
 struct wyo_xwayland *wyo_xwayland_create_with_server(struct wl_display *display,
-	struct wlr_compositor *compositor, struct wyo_xwayland_server *server);
+	struct wyo_compositor *compositor, struct wyo_xwayland_server *server);
 
 void wyo_xwayland_destroy(struct wyo_xwayland *wyo_xwayland);
 
@@ -1552,13 +1553,13 @@ void wyo_xwayland_set_seat(struct wyo_xwayland *xwayland,
 	struct wlr_seat *seat);
 
 /**
- * Get a struct wyo_xwayland_surface from a struct wlr_surface.
+ * Get a struct wyo_xwayland_surface from a struct wyo_surface.
  *
  * If the surface hasn't been created by Xwayland or has no X11 window
  * associated, NULL is returned.
  */
-struct wyo_xwayland_surface *wyo_xwayland_surface_try_from_wlr_surface(
-	struct wlr_surface *surface);
+struct wyo_xwayland_surface *wyo_xwayland_surface_try_from_surface(
+	struct wyo_surface *surface);
 
 /**
  * Offer focus by sending WM_TAKE_FOCUS to a client window supporting it.
@@ -1677,11 +1678,10 @@ struct wyo_xwayland_server {
 
 	void *data;
 
-	struct {
+
 		struct wl_listener client_destroy;
 		struct wl_listener display_destroy;
-	} WLR_PRIVATE;
-};
+	};
 
 struct wyo_xwayland_server_ready_event {
 	struct wyo_xwayland_server *server;
@@ -1707,29 +1707,27 @@ struct wyo_xwayland_shell_v1 {
 		struct wl_signal new_surface; // struct wyo_xwayland_surface_v1
 	} events;
 
-	struct {
+
 		struct wl_client *client;
 		struct wl_list surfaces; // wyo_xwayland_surface_v1.link
 
 		struct wl_listener display_destroy;
 		struct wl_listener client_destroy;
-	} WLR_PRIVATE;
-};
+	};
 
 /**
  * An Xwayland shell surface.
  */
 struct wyo_xwayland_surface_v1 {
-	struct wlr_surface *surface;
+	struct wyo_surface *surface;
 	uint64_t serial;
 
-	struct {
+
 		struct wl_resource *resource;
 		struct wl_list link;
 		struct wyo_xwayland_shell_v1 *shell;
 		bool added;
-	} WLR_PRIVATE;
-};
+	};
 
 /**
  * Create the xwayland_shell_v1 global.
@@ -1756,7 +1754,7 @@ void wyo_xwayland_shell_v1_set_client(struct wyo_xwayland_shell_v1 *shell,
  *
  * Returns NULL if the serial hasn't been associated with any surface.
  */
-struct wlr_surface *wyo_xwayland_shell_v1_surface_from_serial(
+struct wyo_surface *wyo_xwayland_shell_v1_surface_from_serial(
 	struct wyo_xwayland_shell_v1 *shell, uint64_t serial);
 
 #endif

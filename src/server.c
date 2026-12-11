@@ -1,7 +1,14 @@
+#include <sys/socket.h>
+#include <poll.h>
 #include "server.h"
+#include "xwayland-shell-v1-protocol.h"
 #include "view.h"
 #include "input.h"
 #include "wallpaper.h"
+#define XWAYLAND_PATH "/usr/bin/Xwayland"
+#include <stdnoreturn.h>
+#include <sys/wait.h>
+#include <wlr/util/log.h>
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1927,7 +1934,7 @@ static void activation_bind(struct wl_client *client, void *data,
 	wl_resource_set_implementation(resource, &activation_impl, activation, NULL);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void hd_destroy_0(struct wl_listener *listener, void *data) {
 	struct wyo_xdg_activation_v1 *activation =
 		wl_container_of(listener, activation, display_destroy);
 	wl_signal_emit_mutable(&activation->events.destroy, NULL);
@@ -1970,7 +1977,7 @@ struct wyo_xdg_activation_v1 *wyo_xdg_activation_v1_create(
 
 	activation->display = display;
 
-	activation->display_destroy.notify = handle_display_destroy;
+	activation->display_destroy.notify = hd_destroy_0;
 	wl_display_add_destroy_listener(display, &activation->display_destroy);
 
 	return activation;
@@ -4092,6 +4099,8 @@ struct wl_resource *region_create(struct wl_client *client,
 }
 
 /* Xwayland, ported in-tree from wlroots 0.20.2 (MIT). */
+void unlink_display_sockets(int display);
+int open_display_sockets(int socks[2]);
 bool set_cloexec(int fd, bool cloexec) {
 	int flags = fcntl(fd, F_GETFD);
 	if (flags == -1) {
@@ -4201,7 +4210,7 @@ void wyo_xwayland_destroy(struct wyo_xwayland *xwayland) {
 }
 
 struct wyo_xwayland *wyo_xwayland_create_with_server(struct wl_display *wl_display,
-		struct wlr_compositor *compositor, struct wyo_xwayland_server *server) {
+		struct wyo_compositor *compositor, struct wyo_xwayland_server *server) {
 	struct wyo_xwayland *xwayland = calloc(1, sizeof(*xwayland));
 	if (!xwayland) {
 		return NULL;
@@ -4237,7 +4246,7 @@ struct wyo_xwayland *wyo_xwayland_create_with_server(struct wl_display *wl_displ
 }
 
 struct wyo_xwayland *wyo_xwayland_create(struct wl_display *wl_display,
-		struct wlr_compositor *compositor, bool lazy) {
+		struct wyo_compositor *compositor, bool lazy) {
 	struct wyo_xwayland_shell_v1 *shell_v1 = wyo_xwayland_shell_v1_create(wl_display, 1);
 	if (shell_v1 == NULL) {
 		return NULL;
@@ -4517,7 +4526,7 @@ static void handle_client_destroy(struct wl_listener *listener, void *data) {
 	}
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void hd_destroy_1(struct wl_listener *listener, void *data) {
 	struct wyo_xwayland_server *server =
 		wl_container_of(listener, server, display_destroy);
 
@@ -4603,7 +4612,7 @@ error:
 
 static bool server_start_display(struct wyo_xwayland_server *server,
 		struct wl_display *wl_display) {
-	server->display_destroy.notify = handle_display_destroy;
+	server->display_destroy.notify = hd_destroy_1;
 	wl_display_add_destroy_listener(wl_display, &server->display_destroy);
 
 	server->display = open_display_sockets(server->x_fd);
@@ -4824,14 +4833,15 @@ error_alloc:
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <wlr/util/log.h>
-#include "sockets.h"
-#include "util/fd.h"
+
+void unlink_display_sockets(int display);
+int open_display_sockets(int socks[2]);
+
 
 static const char lock_fmt[] = "/tmp/.X%d-lock";
 static const char socket_dir[] = "/tmp/.X11-unix";
@@ -5059,7 +5069,7 @@ static struct wyo_xwayland_surface_v1 *xwl_surface_from_resource(
 	return wl_resource_get_user_data(resource);
 }
 
-static void xwl_surface_role_commit(struct wlr_surface *surface) {
+static void xwl_surface_role_commit(struct wyo_surface *surface) {
 	struct wyo_xwayland_surface_v1 *xwl_surface = xwl_surface_from_resource(surface->role_resource);
 	if (xwl_surface == NULL) {
 		return;
@@ -5072,7 +5082,7 @@ static void xwl_surface_role_commit(struct wlr_surface *surface) {
 	}
 }
 
-static void xwl_surface_role_destroy(struct wlr_surface *surface) {
+static void xwl_surface_role_destroy(struct wyo_surface *surface) {
 	struct wyo_xwayland_surface_v1 *xwl_surface = xwl_surface_from_resource(surface->role_resource);
 	if (xwl_surface == NULL) {
 		return;
@@ -5081,7 +5091,7 @@ static void xwl_surface_role_destroy(struct wlr_surface *surface) {
 	xwl_surface_destroy(xwl_surface);
 }
 
-static const struct wlr_surface_role xwl_surface_role = {
+static const struct wyo_surface_role xwl_surface_role = {
 	.name = "xwayland_surface_v1",
 	.commit = xwl_surface_role_commit,
 	.destroy = xwl_surface_role_destroy,
@@ -5114,7 +5124,7 @@ static void shell_handle_get_xwayland_surface(struct wl_client *client,
 		struct wl_resource *shell_resource, uint32_t id,
 		struct wl_resource *surface_resource) {
 	struct wyo_xwayland_shell_v1 *shell = shell_from_resource(shell_resource);
-	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
 
 	struct wyo_xwayland_surface_v1 *xwl_surface = calloc(1, sizeof(*xwl_surface));
 	if (xwl_surface == NULL) {
@@ -5122,7 +5132,7 @@ static void shell_handle_get_xwayland_surface(struct wl_client *client,
 		return;
 	}
 
-	if (!wlr_surface_set_role(surface, &xwl_surface_role,
+	if (!wyo_surface_set_role(surface, &xwl_surface_role,
 			shell_resource, XWAYLAND_SHELL_V1_ERROR_ROLE)) {
 		free(xwl_surface);
 		return;
@@ -5144,7 +5154,7 @@ static void shell_handle_get_xwayland_surface(struct wl_client *client,
 
 	wl_list_insert(&shell->surfaces, &xwl_surface->link);
 
-	wlr_surface_set_role_object(surface, xwl_surface->resource);
+	wyo_surface_set_role_object(surface, xwl_surface->resource);
 }
 
 static const struct xwayland_shell_v1_interface shell_impl = {
@@ -5171,7 +5181,7 @@ static void shell_bind(struct wl_client *client, void *data, uint32_t version,
 	wl_resource_set_implementation(resource, &shell_impl, shell, NULL);
 }
 
-static void handle_display_destroy(struct wl_listener *listener, void *data) {
+static void hd_destroy_2(struct wl_listener *listener, void *data) {
 	struct wyo_xwayland_shell_v1 *shell =
 		wl_container_of(listener, shell, display_destroy);
 	wyo_xwayland_shell_v1_destroy(shell);
@@ -5198,7 +5208,7 @@ struct wyo_xwayland_shell_v1 *wyo_xwayland_shell_v1_create(
 	wl_signal_init(&shell->events.new_surface);
 	wl_signal_init(&shell->events.destroy);
 
-	shell->display_destroy.notify = handle_display_destroy;
+	shell->display_destroy.notify = hd_destroy_2;
 	wl_display_add_destroy_listener(display, &shell->display_destroy);
 
 	wl_list_init(&shell->client_destroy.link);
@@ -5245,7 +5255,7 @@ void wyo_xwayland_shell_v1_set_client(struct wyo_xwayland_shell_v1 *shell,
 	}
 }
 
-struct wlr_surface *wyo_xwayland_shell_v1_surface_from_serial(
+struct wyo_surface *wyo_xwayland_shell_v1_surface_from_serial(
 		struct wyo_xwayland_shell_v1 *shell, uint64_t serial) {
 	struct wyo_xwayland_surface_v1 *xwl_surface;
 	wl_list_for_each(xwl_surface, &shell->surfaces, link) {
@@ -5354,8 +5364,8 @@ struct pending_startup_id {
 
 static const struct wlr_addon_interface surface_addon_impl;
 
-struct wyo_xwayland_surface *wyo_xwayland_surface_try_from_wlr_surface(
-		struct wlr_surface *surface) {
+struct wyo_xwayland_surface *wyo_xwayland_surface_try_from_surface(
+		struct wyo_surface *surface) {
 	struct wlr_addon *addon = wlr_addon_find(&surface->addons, NULL, &surface_addon_impl);
 	if (addon == NULL) {
 		return NULL;
@@ -5788,7 +5798,7 @@ static void xsurface_set_net_wm_state(struct wyo_xwayland_surface *xsurface) {
 
 static void xwayland_surface_dissociate(struct wyo_xwayland_surface *xsurface) {
 	if (xsurface->surface != NULL) {
-		wlr_surface_unmap(xsurface->surface);
+		wyo_surface_unmap(xsurface->surface);
 		wl_signal_emit_mutable(&xsurface->events.dissociate, NULL);
 
 		wl_list_remove(&xsurface->surface_commit.link);
@@ -6364,8 +6374,8 @@ static void read_surface_property(struct wyo_xwm *xwm,
 
 static void xwayland_surface_handle_commit(struct wl_listener *listener, void *data) {
 	struct wyo_xwayland_surface *xsurface = wl_container_of(listener, xsurface, surface_commit);
-	if (wlr_surface_has_buffer(xsurface->surface)) {
-		wlr_surface_map(xsurface->surface);
+	if (wyo_surface_has_buffer(xsurface->surface)) {
+		wyo_surface_map(xsurface->surface);
 	}
 }
 
@@ -6422,7 +6432,7 @@ static xcb_get_property_cookie_t get_property(struct wyo_xwm *xwm,
 }
 
 static void xwayland_surface_associate(struct wyo_xwm *xwm,
-		struct wyo_xwayland_surface *xsurface, struct wlr_surface *surface) {
+		struct wyo_xwayland_surface *xsurface, struct wyo_surface *surface) {
 	assert(xsurface->surface == NULL);
 
 	wl_list_remove(&xsurface->unpaired_link);
@@ -6730,7 +6740,7 @@ static void xwm_handle_surface_id_message(struct wyo_xwm *xwm,
 			return;
 		}
 
-		struct wlr_surface *surface = wlr_surface_from_resource(resource);
+		struct wyo_surface *surface = wyo_surface_from_resource(resource);
 		xwayland_surface_associate(xwm, xsurface, surface);
 	} else {
 		xsurface->surface_id = id;
@@ -6758,7 +6768,7 @@ static void xwm_handle_surface_serial_message(struct wyo_xwm *xwm,
 	uint32_t serial_hi = ev->data.data32[1];
 	xsurface->serial = ((uint64_t)serial_hi << 32) | serial_lo;
 
-	struct wlr_surface *surface = wyo_xwayland_shell_v1_surface_from_serial(
+	struct wyo_surface *surface = wyo_xwayland_shell_v1_surface_from_serial(
 		xwm->xwayland->shell_v1, xsurface->serial);
 	if (surface != NULL) {
 		xwayland_surface_associate(xwm, xsurface, surface);
@@ -7347,7 +7357,7 @@ static void handle_compositor_new_surface(struct wl_listener *listener,
 		void *data) {
 	struct wyo_xwm *xwm =
 		wl_container_of(listener, xwm, compositor_new_surface);
-	struct wlr_surface *surface = data;
+	struct wyo_surface *surface = data;
 
 	struct wl_client *client = wl_resource_get_client(surface->resource);
 	if (client != xwm->xwayland->server->client) {
@@ -7489,14 +7499,14 @@ void xwm_destroy(struct wyo_xwm *xwm) {
 	if (xwm->seat) {
 		if (xwm->seat->selection_source &&
 				data_source_is_xwayland(xwm->seat->selection_source)) {
-			wlr_seat_set_selection(xwm->seat, NULL,
+			wyo_seat_set_selection(xwm->seat, NULL,
 				wl_display_next_serial(xwm->xwayland->wl_display));
 		}
 
 		if (xwm->seat->primary_selection_source &&
 				primary_selection_source_is_xwayland(
 					xwm->seat->primary_selection_source)) {
-			wlr_seat_set_primary_selection(xwm->seat, NULL,
+			wyo_seat_set_primary_selection(xwm->seat, NULL,
 				wl_display_next_serial(xwm->xwayland->wl_display));
 		}
 
@@ -8439,7 +8449,7 @@ static void handle_seat_set_selection(struct wl_listener *listener,
 	struct wlr_seat *seat = data;
 	struct wyo_xwm *xwm =
 		wl_container_of(listener, xwm, seat_set_selection);
-	struct wlr_data_source *source = seat->selection_source;
+	struct wyo_data_source *source = seat->selection_source;
 
 	if (source != NULL && data_source_is_xwayland(source)) {
 		return;
@@ -8453,7 +8463,7 @@ static void handle_seat_set_primary_selection(struct wl_listener *listener,
 	struct wlr_seat *seat = data;
 	struct wyo_xwm *xwm =
 		wl_container_of(listener, xwm, seat_set_primary_selection);
-	struct wlr_primary_selection_source *source =
+	struct wyo_primary_selection_source *source =
 		seat->primary_selection_source;
 
 	if (source != NULL && primary_selection_source_is_xwayland(source)) {
@@ -8465,7 +8475,7 @@ static void handle_seat_set_primary_selection(struct wl_listener *listener,
 
 static void seat_handle_start_drag(struct wl_listener *listener, void *data) {
 	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_start_drag);
-	struct wlr_drag *drag = data;
+	struct wyo_drag *drag = data;
 
 	xwm_selection_set_owner(&xwm->dnd_selection, drag != NULL);
 	xwm_seat_handle_start_drag(xwm, drag);
@@ -8728,63 +8738,63 @@ static void source_send(struct wyo_xwm_selection *selection,
 }
 
 struct x11_data_source {
-	struct wlr_data_source base;
+	struct wyo_data_source base;
 	struct wyo_xwm_selection *selection;
 	struct wl_array mime_types_atoms;
 };
 
-static const struct wlr_data_source_impl data_source_impl;
+static const struct wyo_data_source_impl data_source_impl;
 
 bool data_source_is_xwayland(
-		struct wlr_data_source *wlr_source) {
+		struct wyo_data_source *wlr_source) {
 	return wlr_source->impl == &data_source_impl;
 }
 
-static struct x11_data_source *data_source_from_wlr_data_source(
-		struct wlr_data_source *wlr_source) {
+static struct x11_data_source *data_source_from_wyo_data_source(
+		struct wyo_data_source *wlr_source) {
 	assert(data_source_is_xwayland(wlr_source));
 	struct x11_data_source *source = wl_container_of(wlr_source, source, base);
 	return source;
 }
 
-static void data_source_send(struct wlr_data_source *wlr_source,
+static void data_source_send(struct wyo_data_source *wlr_source,
 		const char *mime_type, int32_t fd) {
 	struct x11_data_source *source =
-		data_source_from_wlr_data_source(wlr_source);
+		data_source_from_wyo_data_source(wlr_source);
 	struct wyo_xwm_selection *selection = source->selection;
 
 	source_send(selection, &wlr_source->mime_types, &source->mime_types_atoms,
 		mime_type, fd);
 }
 
-static void data_source_destroy(struct wlr_data_source *wlr_source) {
+static void data_source_destroy(struct wyo_data_source *wlr_source) {
 	struct x11_data_source *source =
-		data_source_from_wlr_data_source(wlr_source);
+		data_source_from_wyo_data_source(wlr_source);
 	wl_array_release(&source->mime_types_atoms);
 	free(source);
 }
 
-static const struct wlr_data_source_impl data_source_impl = {
+static const struct wyo_data_source_impl data_source_impl = {
 	.send = data_source_send,
 	.destroy = data_source_destroy,
 };
 
 struct x11_primary_selection_source {
-	struct wlr_primary_selection_source base;
+	struct wyo_primary_selection_source base;
 	struct wyo_xwm_selection *selection;
 	struct wl_array mime_types_atoms;
 };
 
-static const struct wlr_primary_selection_source_impl
+static const struct wyo_primary_selection_source_impl
 	primary_selection_source_impl;
 
 bool primary_selection_source_is_xwayland(
-		struct wlr_primary_selection_source *wlr_source) {
+		struct wyo_primary_selection_source *wlr_source) {
 	return wlr_source->impl == &primary_selection_source_impl;
 }
 
 static void primary_selection_source_send(
-		struct wlr_primary_selection_source *wlr_source,
+		struct wyo_primary_selection_source *wlr_source,
 		const char *mime_type, int fd) {
 	struct x11_primary_selection_source *source = wl_container_of(wlr_source, source, base);
 	struct wyo_xwm_selection *selection = source->selection;
@@ -8794,13 +8804,13 @@ static void primary_selection_source_send(
 }
 
 static void primary_selection_source_destroy(
-		struct wlr_primary_selection_source *wlr_source) {
+		struct wyo_primary_selection_source *wlr_source) {
 	struct x11_primary_selection_source *source = wl_container_of(wlr_source, source, base);
 	wl_array_release(&source->mime_types_atoms);
 	free(source);
 }
 
-static const struct wlr_primary_selection_source_impl
+static const struct wyo_primary_selection_source_impl
 		primary_selection_source_impl = {
 	.send = primary_selection_source_send,
 	.destroy = primary_selection_source_destroy,
@@ -8895,7 +8905,7 @@ static void xwm_selection_get_targets(struct wyo_xwm_selection *selection) {
 		if (source == NULL) {
 			return;
 		}
-		wlr_data_source_init(&source->base, &data_source_impl);
+		wyo_data_source_init(&source->base, &data_source_impl);
 
 		source->selection = selection;
 		wl_array_init(&source->mime_types_atoms);
@@ -8903,17 +8913,17 @@ static void xwm_selection_get_targets(struct wyo_xwm_selection *selection) {
 		bool ok = source_get_targets(selection, &source->base.mime_types,
 			&source->mime_types_atoms);
 		if (ok) {
-			wlr_seat_request_set_selection(xwm->seat, NULL, &source->base,
+			wyo_seat_request_set_selection(xwm->seat, NULL, &source->base,
 				wl_display_next_serial(xwm->xwayland->wl_display));
 		} else {
-			wlr_data_source_destroy(&source->base);
+			wyo_data_source_destroy(&source->base);
 		}
 	} else if (selection == &xwm->primary_selection) {
 		struct x11_primary_selection_source *source = calloc(1, sizeof(*source));
 		if (source == NULL) {
 			return;
 		}
-		wlr_primary_selection_source_init(&source->base,
+		wyo_primary_selection_source_init(&source->base,
 			&primary_selection_source_impl);
 
 		source->selection = selection;
@@ -8922,10 +8932,10 @@ static void xwm_selection_get_targets(struct wyo_xwm_selection *selection) {
 		bool ok = source_get_targets(selection, &source->base.mime_types,
 			&source->mime_types_atoms);
 		if (ok) {
-			wlr_seat_set_primary_selection(xwm->seat, &source->base,
+			wyo_seat_set_primary_selection(xwm->seat, &source->base,
 				wl_display_next_serial(xwm->xwayland->wl_display));
 		} else {
-			wlr_primary_selection_source_destroy(&source->base);
+			wyo_primary_selection_source_destroy(&source->base);
 		}
 	} else if (selection == &xwm->dnd_selection) {
 		// TODO
@@ -8960,7 +8970,7 @@ void xwm_handle_selection_notify(struct wyo_xwm *xwm,
 			return;
 		}
 
-		// This sets the Wayland clipboard (by calling wlr_seat_set_selection)
+		// This sets the Wayland clipboard (by calling wyo_seat_set_selection)
 		xwm_selection_get_targets(selection);
 	} else if (transfer) {
 		xwm_selection_transfer_get_data(transfer);
@@ -8982,10 +8992,10 @@ int xwm_handle_xfixes_selection_notify(struct wyo_xwm *xwm,
 		if (selection->owner != selection->window) {
 			// A real X client selection went away, not our proxy selection
 			if (selection == &xwm->clipboard_selection) {
-				wlr_seat_request_set_selection(xwm->seat, NULL, NULL,
+				wyo_seat_request_set_selection(xwm->seat, NULL, NULL,
 					wl_display_next_serial(xwm->xwayland->wl_display));
 			} else if (selection == &xwm->primary_selection) {
-				wlr_seat_request_set_primary_selection(xwm->seat, NULL, NULL,
+				wyo_seat_request_set_primary_selection(xwm->seat, NULL, NULL,
 					wl_display_next_serial(xwm->xwayland->wl_display));
 			} else if (selection == &xwm->dnd_selection) {
 				// TODO: DND
@@ -9200,24 +9210,24 @@ void xwm_send_incr_chunk(struct wyo_xwm_selection_transfer *transfer) {
 static void xwm_selection_source_send(struct wyo_xwm_selection *selection,
 		const char *mime_type, int32_t fd) {
 	if (selection == &selection->xwm->clipboard_selection) {
-		struct wlr_data_source *source =
+		struct wyo_data_source *source =
 			selection->xwm->seat->selection_source;
 		if (source != NULL) {
-			wlr_data_source_send(source, mime_type, fd);
+			wyo_data_source_send(source, mime_type, fd);
 			return;
 		}
 	} else if (selection == &selection->xwm->primary_selection) {
-		struct wlr_primary_selection_source *source =
+		struct wyo_primary_selection_source *source =
 			selection->xwm->seat->primary_selection_source;
 		if (source != NULL) {
-			wlr_primary_selection_source_send(source, mime_type, fd);
+			wyo_primary_selection_source_send(source, mime_type, fd);
 			return;
 		}
 	} else if (selection == &selection->xwm->dnd_selection) {
-		struct wlr_data_source *source =
+		struct wyo_data_source *source =
 			selection->xwm->seat->drag_source;
 		if (source != NULL) {
-			wlr_data_source_send(source, mime_type, fd);
+			wyo_data_source_send(source, mime_type, fd);
 			return;
 		}
 	}
@@ -9238,19 +9248,19 @@ static void xwm_selection_transfer_start_outgoing(
 static struct wl_array *xwm_selection_source_get_mime_types(
 		struct wyo_xwm_selection *selection) {
 	if (selection == &selection->xwm->clipboard_selection) {
-		struct wlr_data_source *source =
+		struct wyo_data_source *source =
 			selection->xwm->seat->selection_source;
 		if (source != NULL) {
 			return &source->mime_types;
 		}
 	} else if (selection == &selection->xwm->primary_selection) {
-		struct wlr_primary_selection_source *source =
+		struct wyo_primary_selection_source *source =
 			selection->xwm->seat->primary_selection_source;
 		if (source != NULL) {
 			return &source->mime_types;
 		}
 	} else if (selection == &selection->xwm->dnd_selection) {
-		struct wlr_data_source *source =
+		struct wyo_data_source *source =
 			selection->xwm->seat->drag_source;
 		if (source != NULL) {
 			return &source->mime_types;
@@ -9549,7 +9559,7 @@ static void xwm_dnd_send_event(struct wyo_xwm *xwm, xcb_atom_t type,
 }
 
 static void xwm_dnd_send_enter(struct wyo_xwm *xwm) {
-	struct wlr_drag *drag = xwm->drag;
+	struct wyo_drag *drag = xwm->drag;
 	assert(drag != NULL);
 	struct wl_array *mime_types = &drag->source->mime_types;
 
@@ -9603,7 +9613,7 @@ static void xwm_dnd_send_enter(struct wyo_xwm *xwm) {
 
 static void xwm_dnd_send_position(struct wyo_xwm *xwm, uint32_t time, int16_t x,
 		int16_t y) {
-	struct wlr_drag *drag = xwm->drag;
+	struct wyo_drag *drag = xwm->drag;
 	assert(drag != NULL);
 
 	xcb_client_message_data_t data = { 0 };
@@ -9617,7 +9627,7 @@ static void xwm_dnd_send_position(struct wyo_xwm *xwm, uint32_t time, int16_t x,
 }
 
 static void xwm_dnd_send_drop(struct wyo_xwm *xwm, uint32_t time) {
-	struct wlr_drag *drag = xwm->drag;
+	struct wyo_drag *drag = xwm->drag;
 	assert(drag != NULL);
 	struct wyo_xwayland_surface *dest = xwm->drag_focus;
 	assert(dest != NULL);
@@ -9630,7 +9640,7 @@ static void xwm_dnd_send_drop(struct wyo_xwm *xwm, uint32_t time) {
 }
 
 static void xwm_dnd_send_leave(struct wyo_xwm *xwm) {
-	struct wlr_drag *drag = xwm->drag;
+	struct wyo_drag *drag = xwm->drag;
 	assert(drag != NULL);
 	struct wyo_xwayland_surface *dest = xwm->drag_focus;
 	assert(dest != NULL);
@@ -9642,7 +9652,7 @@ static void xwm_dnd_send_leave(struct wyo_xwm *xwm) {
 }
 
 /*static void xwm_dnd_send_finished(struct wyo_xwm *xwm) {
-	struct wlr_drag *drag = xwm->drag;
+	struct wyo_drag *drag = xwm->drag;
 	assert(drag != NULL);
 	struct wyo_xwayland_surface *dest = xwm->drag_focus;
 	assert(dest != NULL);
@@ -9683,11 +9693,11 @@ int xwm_handle_selection_client_message(struct wyo_xwm *xwm,
 		enum wl_data_device_manager_dnd_action action =
 			data_device_manager_dnd_action_from_atom(xwm, action_atom);
 
-		struct wlr_drag *drag = xwm->drag;
+		struct wyo_drag *drag = xwm->drag;
 		assert(drag != NULL);
 
 		drag->source->accepted = accepted;
-		wlr_data_source_dnd_action(drag->source, action);
+		wyo_data_source_dnd_action(drag->source, action);
 
 		fprintf(stderr, "DND_STATUS window=%" PRIu32 " accepted=%d action=%d",
 			target_window, accepted, action);
@@ -9702,7 +9712,7 @@ int xwm_handle_selection_client_message(struct wyo_xwm *xwm,
 			return 1;
 		}
 
-		struct wlr_data_source *source = xwm->seat->drag_source;
+		struct wyo_data_source *source = xwm->seat->drag_source;
 
 		xcb_client_message_data_t *data = &ev->data;
 		xcb_window_t target_window = data->data32[0];
@@ -9719,7 +9729,7 @@ int xwm_handle_selection_client_message(struct wyo_xwm *xwm,
 		enum wl_data_device_manager_dnd_action action =
 			data_device_manager_dnd_action_from_atom(xwm, action_atom);
 
-		wlr_data_source_dnd_finish(source);
+		wyo_data_source_dnd_finish(source);
 		fprintf(stderr, "DND_FINISH window=%" PRIu32 " performed=%d action=%d",
 			target_window, performed, action);
 		return 1;
@@ -9748,7 +9758,7 @@ static void xwm_set_drag_focus(struct wyo_xwm *xwm, struct wyo_xwayland_surface 
 	}
 
 	if (xwm->drag_focus != NULL) {
-		wlr_data_source_dnd_action(xwm->drag->source,
+		wyo_data_source_dnd_action(xwm->drag->source,
 			WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
 		xwm_dnd_send_leave(xwm);
 	}
@@ -9767,12 +9777,12 @@ static void xwm_set_drag_focus(struct wyo_xwm *xwm, struct wyo_xwayland_surface 
 }
 
 static void seat_handle_drag_focus(struct wl_listener *listener, void *data) {
-	struct wlr_drag *drag = data;
+	struct wyo_drag *drag = data;
 	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_drag_focus);
 
 	struct wyo_xwayland_surface *focus = NULL;
 	if (drag->focus != NULL) {
-		focus = wyo_xwayland_surface_try_from_wlr_surface(drag->focus);
+		focus = wyo_xwayland_surface_try_from_surface(drag->focus);
 	}
 
 	xwm_set_drag_focus(xwm, focus);
@@ -9780,7 +9790,7 @@ static void seat_handle_drag_focus(struct wl_listener *listener, void *data) {
 
 static void seat_handle_drag_motion(struct wl_listener *listener, void *data) {
 	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_drag_motion);
-	struct wlr_drag_motion_event *event = data;
+	struct wyo_drag_motion_event *event = data;
 	struct wyo_xwayland_surface *surface = xwm->drag_focus;
 
 	if (surface == NULL) {
@@ -9793,7 +9803,7 @@ static void seat_handle_drag_motion(struct wl_listener *listener, void *data) {
 
 static void seat_handle_drag_drop(struct wl_listener *listener, void *data) {
 	struct wyo_xwm *xwm = wl_container_of(listener, xwm, seat_drag_drop);
-	struct wlr_drag_drop_event *event = data;
+	struct wyo_drag_drop_event *event = data;
 
 	if (xwm->drag_focus == NULL) {
 		return; // No xwayland surface focused
@@ -9842,7 +9852,7 @@ static void seat_handle_drag_source_destroy(struct wl_listener *listener,
 	xwm->drop_focus = NULL;
 }
 
-void xwm_seat_handle_start_drag(struct wyo_xwm *xwm, struct wlr_drag *drag) {
+void xwm_seat_handle_start_drag(struct wyo_xwm *xwm, struct wyo_drag *drag) {
 	wl_list_remove(&xwm->drag_focus_destroy.link);
 	wl_list_init(&xwm->drag_focus_destroy.link);
 	wl_list_remove(&xwm->drop_focus_destroy.link);
