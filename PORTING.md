@@ -878,3 +878,26 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Size context: original wyo-only stripped was 392,792 B but
   required the 1.3 MB libwlroots.so at runtime; current
   717,704 B is the complete self-contained binary.
+
+## Update 59 - scene color plumbing completed; GLES2 transform plan
+
+- Scene render path now forwards transfer_function, primaries
+  (via wyo_color_primaries_from_named), color_encoding and
+  color_range from scene_buffer into wlr_render_texture_options
+  (previously omitted/zeroed). No behavior change today: GLES2
+  and pixman passes ignore these fields, exactly as upstream.
+  Harness 5/5, stripped size unchanged (717,704 B).
+- Implementing input color transforms in the GLES2 pass (the
+  prerequisite for honestly advertising wp_color_manager_v1):
+  shaders are currently passthrough (`texture2D * alpha`).
+  Required: (1) a transform shader variant sampling a per-
+  pipeline 1D LUT (generated with the already-ported
+  wyo_color_transform_eval/compose: inverse EOTF of source tf +
+  primaries adaptation matrix to sRGB), (2) LUT texture cache
+  keyed by pipeline identity, (3) selection logic in the gles2
+  pass when options describe a non-identity transform, (4) set
+  features.input_color_transform=true only after verifying
+  pixel-exact output for known PQ/BT2020/gamma inputs via a
+  readback test client (none exists in the sandbox harness yet).
+  Until verified, the color-management global stays unadvertised
+  (upstream wlroots+GLES2 parity).

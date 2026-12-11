@@ -3017,6 +3017,9 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			wyo_output_transform_invert(scene_buffer->transform);
 		transform = wyo_output_transform_compose(transform, data->transform);
 
+		struct wlr_color_primaries primaries;
+		wyo_color_primaries_from_named(&primaries, scene_buffer->primaries);
+
 		wyo_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
 			.texture = texture,
 			.src_box = scene_buffer->src_box,
@@ -3025,6 +3028,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.clip = &render_region,
 			.alpha = &scene_buffer->opacity,
 			.filter_mode = scene_buffer->filter_mode,
+			.transfer_function = scene_buffer->transfer_function,
+			.primaries = &primaries,
+			.color_encoding = scene_buffer->color_encoding,
+			.color_range = scene_buffer->color_range,
 			.blend_mode = !data->output->scene->calculate_visibility ||
 					!pixman_region32_empty(&opaque) ?
 				WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE,
