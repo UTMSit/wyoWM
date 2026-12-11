@@ -1192,4 +1192,61 @@ bool allocate_shm_file_pair(size_t size, int *rw_fd_ptr, int *ro_fd_ptr);
 int allocate_shm_file(size_t size);
 struct wlr_shm *wyo_shm_create(struct wl_display *display, uint32_t version, const uint32_t *formats, size_t formats_len);
 struct wlr_shm *wyo_shm_create_with_renderer(struct wl_display *display, uint32_t version, struct wlr_renderer *renderer);
+
+#include <pixman.h>
+/* Pixman renderer types, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wyo_pixman_pixel_format {
+	uint32_t drm_format;
+	pixman_format_code_t pixman_format;
+};
+
+struct wyo_pixman_buffer;
+
+struct wyo_pixman_renderer {
+	struct wlr_renderer wlr_renderer;
+
+	struct wl_list buffers; // wyo_pixman_buffer.link
+	struct wl_list textures; // wyo_pixman_texture.link
+
+	struct wlr_drm_format_set drm_formats;
+};
+
+struct wyo_pixman_buffer {
+	struct wlr_buffer *buffer;
+	struct wyo_pixman_renderer *renderer;
+
+	pixman_image_t *image;
+
+	struct wl_listener buffer_destroy;
+	struct wl_list link; // wyo_pixman_renderer.buffers
+};
+
+struct wyo_pixman_texture {
+	struct wlr_texture wlr_texture;
+	struct wyo_pixman_renderer *renderer;
+	struct wl_list link; // wyo_pixman_renderer.textures
+
+	pixman_image_t *image;
+	pixman_format_code_t format;
+	const struct wlr_pixel_format_info *format_info;
+
+	void *data; // if created via texture_from_pixels
+	struct wlr_buffer *buffer; // if created via texture_from_buffer
+};
+
+struct wyo_pixman_render_pass {
+	struct wlr_render_pass base;
+	struct wyo_pixman_buffer *buffer;
+};
+
+pixman_format_code_t get_pixman_format_from_drm(uint32_t fmt);
+uint32_t get_drm_format_from_pixman(pixman_format_code_t fmt);
+const uint32_t *get_pixman_drm_formats(size_t *len);
+
+bool begin_pixman_data_ptr_access(struct wlr_buffer *buffer, pixman_image_t **image_ptr,
+	uint32_t flags);
+
+struct wyo_pixman_render_pass *begin_pixman_render_pass(
+	struct wyo_pixman_buffer *buffer);
+struct wlr_renderer *wyo_pixman_renderer_create(void);
 #endif

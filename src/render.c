@@ -9113,7 +9113,7 @@ static struct wlr_renderer *renderer_autocreate(struct wlr_backend *backend, int
 	}
 
 	if ((is_auto && !has_render_node(backend)) || strcmp(renderer_name, "pixman") == 0) {
-		renderer = wlr_pixman_renderer_create();
+		renderer = wyo_pixman_renderer_create();
 		if (renderer) {
 			goto out;
 		} else {
@@ -12026,7 +12026,7 @@ struct wlr_allocator *wyo_allocator_autocreate(struct wlr_backend *backend,
 	// Note, drm_fd may be negative if unavailable
 	int drm_fd = wlr_backend_get_drm_fd(backend);
 	if (drm_fd < 0) {
-		drm_fd = wlr_renderer_get_drm_fd(renderer);
+		drm_fd = wyo_renderer_get_drm_fd(renderer);
 	}
 
 	struct wlr_allocator *alloc = NULL;
@@ -12206,7 +12206,7 @@ static struct wlr_gbm_buffer *create_buffer_gbm(struct wlr_gbm_allocator *alloc,
 		gbm_bo_destroy(bo);
 		return NULL;
 	}
-	wlr_buffer_init(&buffer->base, &buffer_impl_gbm, width, height);
+	wyo_buffer_init(&buffer->base, &buffer_impl_gbm, width, height);
 	buffer->gbm_bo = bo;
 
 	if (!export_gbm_bo_gbm(bo, &buffer->dmabuf)) {
@@ -12240,7 +12240,7 @@ static struct wlr_gbm_buffer *create_buffer_gbm(struct wlr_gbm_allocator *alloc,
 static void buffer_destroy_gbm(struct wlr_buffer *wlr_buffer) {
 	struct wlr_gbm_buffer *buffer = get_gbm_buffer_from_buffer_gbm(wlr_buffer);
 
-	wlr_buffer_finish(wlr_buffer);
+	wyo_buffer_finish(wlr_buffer);
 
 	wlr_dmabuf_attributes_finish(&buffer->dmabuf);
 	if (buffer->gbm_bo != NULL) {
@@ -12349,7 +12349,7 @@ static struct wyo_shm_allocator_buffer *shm_buffer_from_buffer_shm_alloc(
 
 static void buffer_destroy_shm_alloc(struct wlr_buffer *wlr_buffer) {
 	struct wyo_shm_allocator_buffer *buffer = shm_buffer_from_buffer_shm_alloc(wlr_buffer);
-	wlr_buffer_finish(wlr_buffer);
+	wyo_buffer_finish(wlr_buffer);
 	munmap(buffer->data, buffer->size);
 	close(buffer->shm.fd);
 	free(buffer);
@@ -12396,7 +12396,7 @@ static struct wlr_buffer *allocator_create_buffer_shm_alloc(
 	if (buffer == NULL) {
 		return NULL;
 	}
-	wlr_buffer_init(&buffer->base, &buffer_impl_shm_alloc, width, height);
+	wyo_buffer_init(&buffer->base, &buffer_impl_shm_alloc, width, height);
 
 	// TODO: consider using a single file for multiple buffers
 	int stride = pixel_format_info_min_stride(info, width); // TODO: align?
@@ -12480,7 +12480,7 @@ static struct wlr_drm_dumb_buffer *create_buffer_dumb(
 	if (buffer == NULL) {
 		return NULL;
 	}
-	wlr_buffer_init(&buffer->base, &buffer_impl_dumb, width, height);
+	wyo_buffer_init(&buffer->base, &buffer_impl_dumb, width, height);
 	wl_list_insert(&alloc->buffers, &buffer->link);
 
 	buffer->drm_fd = alloc->drm_fd;
@@ -12535,7 +12535,7 @@ static struct wlr_drm_dumb_buffer *create_buffer_dumb(
 	return buffer;
 
 create_destroy:
-	wlr_buffer_drop(&buffer->base);
+	wyo_buffer_drop(&buffer->base);
 	return NULL;
 }
 
@@ -12562,7 +12562,7 @@ static bool buffer_get_dmabuf_dumb(struct wlr_buffer *wlr_buffer,
 static void buffer_destroy_dumb(struct wlr_buffer *wlr_buffer) {
 	struct wlr_drm_dumb_buffer *buf = drm_dumb_buffer_from_buffer_dumb(wlr_buffer);
 
-	wlr_buffer_finish(wlr_buffer);
+	wyo_buffer_finish(wlr_buffer);
 
 	if (buf->data) {
 		munmap(buf->data, buf->size);
@@ -12688,7 +12688,7 @@ static bool buffer_get_dmabuf_udmabuf(struct wlr_buffer *wlr_buffer, struct wlr_
 
 static void buffer_destroy_udmabuf(struct wlr_buffer *wlr_buffer) {
 	struct wlr_udmabuf_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
-	wlr_buffer_finish(wlr_buffer);
+	wyo_buffer_finish(wlr_buffer);
 	wlr_dmabuf_attributes_finish(&buffer->dmabuf);
 	close(buffer->shm.fd);
 	free(buffer);
@@ -12722,7 +12722,7 @@ static struct wlr_buffer *allocator_create_buffer_udmabuf(
 	if (buffer == NULL) {
 		return NULL;
 	}
-	wlr_buffer_init(&buffer->base, &buffer_impl_udmabuf, width, height);
+	wyo_buffer_init(&buffer->base, &buffer_impl_udmabuf, width, height);
 
 	// TODO: consider using a single file for multiple buffers
 	int stride = pixel_format_info_min_stride(info, width); // TODO: align?
@@ -12862,7 +12862,7 @@ struct wyo_shm_pool {
  *
  * Clients may resize pools via wl_shm_pool.resize, in which case we need to
  * re-map the FD with a larger size. However we might be at the same time still
- * accessing the old mapping (via wlr_buffer_begin_data_ptr_access()). We need
+ * accessing the old mapping (via wyo_buffer_begin_data_ptr_access()). We need
  * to keep the old mapping alive in that case.
  */
 struct wyo_shm_mapping {
@@ -12982,7 +12982,7 @@ static void buffer_destroy_wlshm(struct wlr_buffer *wlr_buffer) {
 	struct wyo_wl_shm_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
 	wl_list_remove(&buffer->release.link);
 
-	wlr_buffer_finish(wlr_buffer);
+	wyo_buffer_finish(wlr_buffer);
 
 	assert(buffer->resource == NULL);
 	wl_list_remove(&buffer->link);
@@ -13131,7 +13131,7 @@ static void buffer_handle_release_wlshm(struct wl_listener *listener, void *data
 static void buffer_handle_resource_destroy_wlshm(struct wl_resource *resource) {
 	struct wyo_wl_shm_buffer *buffer = buffer_from_resource_wlshm(resource);
 	buffer->resource = NULL;
-	wlr_buffer_drop(&buffer->base);
+	wyo_buffer_drop(&buffer->base);
 }
 
 static bool shm_has_format_wlshm(struct wlr_shm *shm, uint32_t shm_format);
@@ -13187,7 +13187,7 @@ static void pool_handle_create_buffer_wlshm(struct wl_client *client,
 	buffer->offset = offset;
 	buffer->stride = stride;
 	buffer->drm_format = drm_format;
-	wlr_buffer_init(&buffer->base, &buffer_impl_wlshm, width, height);
+	wyo_buffer_init(&buffer->base, &buffer_impl_wlshm, width, height);
 	wl_resource_set_implementation(buffer->resource,
 		&wl_buffer_impl_wlshm, buffer, buffer_handle_resource_destroy_wlshm);
 
@@ -13407,6 +13407,746 @@ static bool shm_has_format_wlshm(struct wlr_shm *shm, uint32_t shm_format) {
 		}
 	}
 	return false;
+}
+
+#pragma GCC diagnostic pop
+
+/* Pixman renderer, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+static const struct wlr_renderer_impl renderer_impl_pixman_r;
+
+bool wyo_renderer_is_pixman(struct wlr_renderer *wlr_renderer) {
+	return wlr_renderer->impl == &renderer_impl_pixman_r;
+}
+
+static struct wyo_pixman_renderer *get_renderer_pixman_r(
+		struct wlr_renderer *wlr_renderer) {
+	assert(wyo_renderer_is_pixman(wlr_renderer));
+	struct wyo_pixman_renderer *renderer = wl_container_of(wlr_renderer, renderer, wlr_renderer);
+	return renderer;
+}
+
+bool begin_pixman_data_ptr_access(struct wlr_buffer *wlr_buffer, pixman_image_t **image_ptr,
+		uint32_t flags) {
+	pixman_image_t *image = *image_ptr;
+
+	void *data = NULL;
+	uint32_t drm_format;
+	size_t stride;
+	if (!wyo_buffer_begin_data_ptr_access(wlr_buffer, flags,
+			&data, &drm_format, &stride)) {
+		return false;
+	}
+
+	// If the data pointer has changed, re-create the Pixman image. This can
+	// happen if it's a client buffer and the wl_shm_pool has been resized.
+	if (data != pixman_image_get_data(image)) {
+		pixman_format_code_t format = get_pixman_format_from_drm(drm_format);
+		assert(format != 0);
+
+		pixman_image_t *new_image = pixman_image_create_bits_no_clear(format,
+			wlr_buffer->width, wlr_buffer->height, data, stride);
+		if (new_image == NULL) {
+			wyo_buffer_end_data_ptr_access(wlr_buffer);
+			return false;
+		}
+
+		pixman_image_unref(image);
+		image = new_image;
+	}
+
+	*image_ptr = image;
+	return true;
+}
+
+static struct wyo_pixman_buffer *get_buffer_pixman_r(
+		struct wyo_pixman_renderer *renderer, struct wlr_buffer *wlr_buffer) {
+	struct wyo_pixman_buffer *buffer;
+	wl_list_for_each(buffer, &renderer->buffers, link) {
+		if (buffer->buffer == wlr_buffer) {
+			return buffer;
+		}
+	}
+	return NULL;
+}
+
+static const struct wlr_texture_impl texture_impl_pixman_r;
+
+bool wyo_texture_is_pixman(struct wlr_texture *texture) {
+	return texture->impl == &texture_impl_pixman_r;
+}
+
+static struct wyo_pixman_texture *get_texture_pixman_r(
+		struct wlr_texture *wlr_texture) {
+	assert(wyo_texture_is_pixman(wlr_texture));
+	struct wyo_pixman_texture *texture = wl_container_of(wlr_texture, texture, wlr_texture);
+	return texture;
+}
+
+static void texture_destroy_pixman_r(struct wlr_texture *wlr_texture) {
+	struct wyo_pixman_texture *texture = get_texture_pixman_r(wlr_texture);
+	wl_list_remove(&texture->link);
+	pixman_image_unref(texture->image);
+	wyo_buffer_unlock(texture->buffer);
+	free(texture->data);
+	free(texture);
+}
+
+static bool texture_read_pixels_pixman_r(struct wlr_texture *wlr_texture,
+		const struct wlr_texture_read_pixels_options *options) {
+	struct wyo_pixman_texture *texture = get_texture_pixman_r(wlr_texture);
+
+	struct wlr_box src;
+	wyo_texture_read_pixels_options_get_src_box(options, wlr_texture, &src);
+
+	pixman_format_code_t fmt = get_pixman_format_from_drm(options->format);
+	if (fmt == 0) {
+		fprintf(stderr, "Cannot read pixels: unsupported pixel format");
+		return false;
+	}
+
+	void *p = wyo_texture_read_pixel_options_get_data(options);
+
+	pixman_image_t *dst = pixman_image_create_bits_no_clear(fmt,
+			src.width, src.height, p, options->stride);
+
+	pixman_image_composite32(PIXMAN_OP_SRC, texture->image, NULL, dst,
+			src.x, src.y, 0, 0, 0, 0, src.width, src.height);
+
+	pixman_image_unref(dst);
+
+	return true;
+}
+
+static uint32_t pixman_texture_preferred_read_format_pixman_r(struct wlr_texture *wlr_texture) {
+	struct wyo_pixman_texture *texture = get_texture_pixman_r(wlr_texture);
+
+	pixman_format_code_t pixman_format = pixman_image_get_format(texture->image);
+	return get_drm_format_from_pixman(pixman_format);
+}
+
+static const struct wlr_texture_impl texture_impl_pixman_r = {
+	.read_pixels = texture_read_pixels_pixman_r,
+	.preferred_read_format = pixman_texture_preferred_read_format_pixman_r,
+	.destroy = texture_destroy_pixman_r,
+};
+
+static void destroy_buffer_pixman_r(struct wyo_pixman_buffer *buffer) {
+	wl_list_remove(&buffer->link);
+	wl_list_remove(&buffer->buffer_destroy.link);
+
+	pixman_image_unref(buffer->image);
+
+	free(buffer);
+}
+
+static void handle_destroy_buffer_pixman_r(struct wl_listener *listener, void *data) {
+	struct wyo_pixman_buffer *buffer =
+		wl_container_of(listener, buffer, buffer_destroy);
+	destroy_buffer_pixman_r(buffer);
+}
+
+static struct wyo_pixman_buffer *create_buffer_pixman_r(
+		struct wyo_pixman_renderer *renderer, struct wlr_buffer *wlr_buffer) {
+	struct wyo_pixman_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		fprintf(stderr, "Allocation failed");
+		return NULL;
+	}
+	buffer->buffer = wlr_buffer;
+	buffer->renderer = renderer;
+
+	void *data = NULL;
+	uint32_t drm_format;
+	size_t stride;
+	if (!wyo_buffer_begin_data_ptr_access(wlr_buffer,
+			WLR_BUFFER_DATA_PTR_ACCESS_READ | WLR_BUFFER_DATA_PTR_ACCESS_WRITE,
+			&data, &drm_format, &stride)) {
+		fprintf(stderr, "Failed to get buffer data");
+		goto error_buffer;
+	}
+	wyo_buffer_end_data_ptr_access(wlr_buffer);
+
+	pixman_format_code_t format = get_pixman_format_from_drm(drm_format);
+	if (format == 0) {
+		fprintf(stderr, "Unsupported pixman drm format 0x%"PRIX32,
+				drm_format);
+		goto error_buffer;
+	}
+
+	buffer->image = pixman_image_create_bits(format, wlr_buffer->width,
+			wlr_buffer->height, data, stride);
+	if (!buffer->image) {
+		fprintf(stderr, "Failed to allocate pixman image");
+		goto error_buffer;
+	}
+
+	buffer->buffer_destroy.notify = handle_destroy_buffer_pixman_r;
+	wl_signal_add(&wlr_buffer->events.destroy, &buffer->buffer_destroy);
+
+	wl_list_insert(&renderer->buffers, &buffer->link);
+
+	fprintf(stderr, "Created pixman buffer %dx%d",
+		wlr_buffer->width, wlr_buffer->height);
+
+	return buffer;
+
+error_buffer:
+	free(buffer);
+	return NULL;
+}
+
+static const struct wlr_drm_format_set *pixman_get_texture_formats_pixman_r(
+		struct wlr_renderer *wlr_renderer, uint32_t buffer_caps) {
+	struct wyo_pixman_renderer *renderer = get_renderer_pixman_r(wlr_renderer);
+	if (buffer_caps & WLR_BUFFER_CAP_DATA_PTR) {
+		return &renderer->drm_formats;
+	} else {
+		return NULL;
+	}
+}
+
+static const struct wlr_drm_format_set *pixman_get_render_formats_pixman_r(
+		struct wlr_renderer *wlr_renderer) {
+	struct wyo_pixman_renderer *renderer = get_renderer_pixman_r(wlr_renderer);
+	return &renderer->drm_formats;
+}
+
+static struct wyo_pixman_texture *pixman_texture_create_pixman_r(
+		struct wyo_pixman_renderer *renderer, uint32_t drm_format,
+		uint32_t width, uint32_t height) {
+	struct wyo_pixman_texture *texture = calloc(1, sizeof(*texture));
+	if (texture == NULL) {
+		fprintf(stderr, "Failed to allocate pixman texture");
+		return NULL;
+	}
+
+	wyo_texture_init(&texture->wlr_texture, &renderer->wlr_renderer,
+		&texture_impl_pixman_r, width, height);
+
+	texture->format_info = drm_get_pixel_format_info(drm_format);
+	if (!texture->format_info) {
+		fprintf(stderr, "Unsupported drm format 0x%"PRIX32, drm_format);
+		free(texture);
+		return NULL;
+	}
+
+	texture->format = get_pixman_format_from_drm(drm_format);
+	if (texture->format == 0) {
+		fprintf(stderr, "Unsupported pixman drm format 0x%"PRIX32,
+				drm_format);
+		free(texture);
+		return NULL;
+	}
+
+	wl_list_insert(&renderer->textures, &texture->link);
+
+	return texture;
+}
+
+static struct wlr_texture *pixman_texture_from_buffer_pixman_r(
+		struct wlr_renderer *wlr_renderer, struct wlr_buffer *buffer) {
+	struct wyo_pixman_renderer *renderer = get_renderer_pixman_r(wlr_renderer);
+
+	void *data = NULL;
+	uint32_t drm_format;
+	size_t stride;
+	if (!wyo_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+			&data, &drm_format, &stride)) {
+		return NULL;
+	}
+	wyo_buffer_end_data_ptr_access(buffer);
+
+	struct wyo_pixman_texture *texture = pixman_texture_create_pixman_r(renderer,
+		drm_format, buffer->width, buffer->height);
+	if (texture == NULL) {
+		return NULL;
+	}
+
+	texture->image = pixman_image_create_bits_no_clear(texture->format,
+		buffer->width, buffer->height, data, stride);
+	if (!texture->image) {
+		fprintf(stderr, "Failed to create pixman image");
+		wl_list_remove(&texture->link);
+		free(texture);
+		return NULL;
+	}
+
+	texture->buffer = wyo_buffer_lock(buffer);
+
+	return &texture->wlr_texture;
+}
+
+static void pixman_destroy_pixman_r(struct wlr_renderer *wlr_renderer) {
+	struct wyo_pixman_renderer *renderer = get_renderer_pixman_r(wlr_renderer);
+
+	struct wyo_pixman_buffer *buffer, *buffer_tmp;
+	wl_list_for_each_safe(buffer, buffer_tmp, &renderer->buffers, link) {
+		destroy_buffer_pixman_r(buffer);
+	}
+
+	struct wyo_pixman_texture *tex, *tex_tmp;
+	wl_list_for_each_safe(tex, tex_tmp, &renderer->textures, link) {
+		wyo_texture_destroy(&tex->wlr_texture);
+	}
+
+	wyo_drm_format_set_finish(&renderer->drm_formats);
+
+	free(renderer);
+}
+
+static struct wlr_render_pass *pixman_begin_buffer_pass_pixman_r(struct wlr_renderer *wlr_renderer,
+		struct wlr_buffer *wlr_buffer, const struct wlr_buffer_pass_options *options) {
+	struct wyo_pixman_renderer *renderer = get_renderer_pixman_r(wlr_renderer);
+
+	struct wyo_pixman_buffer *buffer = get_buffer_pixman_r(renderer, wlr_buffer);
+	if (buffer == NULL) {
+		buffer = create_buffer_pixman_r(renderer, wlr_buffer);
+	}
+	if (buffer == NULL) {
+		return NULL;
+	}
+
+	struct wyo_pixman_render_pass *pass = begin_pixman_render_pass(buffer);
+	if (pass == NULL) {
+		return NULL;
+	}
+	return &pass->base;
+}
+
+static const struct wlr_renderer_impl renderer_impl_pixman_r = {
+	.get_texture_formats = pixman_get_texture_formats_pixman_r,
+	.get_render_formats = pixman_get_render_formats_pixman_r,
+	.texture_from_buffer = pixman_texture_from_buffer_pixman_r,
+	.destroy = pixman_destroy_pixman_r,
+	.begin_buffer_pass = pixman_begin_buffer_pass_pixman_r,
+};
+
+struct wlr_renderer *wyo_pixman_renderer_create(void) {
+	struct wyo_pixman_renderer *renderer = calloc(1, sizeof(*renderer));
+	if (renderer == NULL) {
+		return NULL;
+	}
+
+	fprintf(stderr, "Creating pixman renderer");
+	wyo_renderer_init(&renderer->wlr_renderer, &renderer_impl_pixman_r, WLR_BUFFER_CAP_DATA_PTR);
+	renderer->wlr_renderer.features.output_color_transform = false;
+	wl_list_init(&renderer->buffers);
+	wl_list_init(&renderer->textures);
+
+	size_t len = 0;
+	const uint32_t *formats = get_pixman_drm_formats(&len);
+
+	for (size_t i = 0; i < len; ++i) {
+		wyo_drm_format_set_add(&renderer->drm_formats, formats[i],
+			DRM_FORMAT_MOD_INVALID);
+		wyo_drm_format_set_add(&renderer->drm_formats, formats[i],
+			DRM_FORMAT_MOD_LINEAR);
+	}
+
+	return &renderer->wlr_renderer;
+}
+
+pixman_image_t *wyo_pixman_renderer_get_buffer_image(
+		struct wlr_renderer *wlr_renderer, struct wlr_buffer *wlr_buffer) {
+	struct wyo_pixman_renderer *renderer = get_renderer_pixman_r(wlr_renderer);
+	struct wyo_pixman_buffer *buffer = get_buffer_pixman_r(renderer, wlr_buffer);
+	if (!buffer) {
+		buffer = create_buffer_pixman_r(renderer, wlr_buffer);
+	}
+	if (!buffer) {
+		return NULL;
+	}
+	return buffer->image;
+}
+
+pixman_image_t *wyo_pixman_texture_get_image(struct wlr_texture *wlr_texture) {
+	struct wyo_pixman_texture *texture = get_texture_pixman_r(wlr_texture);
+	return texture->image;
+}
+
+static const struct wlr_render_pass_impl render_pass_impl_pixman_p;
+
+static struct wyo_pixman_render_pass *get_render_pass_pixman_p(struct wlr_render_pass *wlr_pass) {
+	assert(wlr_pass->impl == &render_pass_impl_pixman_p);
+	struct wyo_pixman_render_pass *pass = wl_container_of(wlr_pass, pass, base);
+	return pass;
+}
+
+static struct wyo_pixman_texture *get_texture_pixman_p(struct wlr_texture *wlr_texture) {
+	assert(wyo_texture_is_pixman(wlr_texture));
+	struct wyo_pixman_texture *texture = wl_container_of(wlr_texture, texture, wlr_texture);
+	return texture;
+}
+
+static bool render_pass_submit_pixman_p(struct wlr_render_pass *wlr_pass) {
+	struct wyo_pixman_render_pass *pass = get_render_pass_pixman_p(wlr_pass);
+
+	wyo_buffer_end_data_ptr_access(pass->buffer->buffer);
+	wyo_buffer_unlock(pass->buffer->buffer);
+	free(pass);
+
+	return true;
+}
+
+static pixman_op_t get_pixman_blending_pixman_p(enum wlr_render_blend_mode mode) {
+	switch (mode) {
+	case WLR_RENDER_BLEND_MODE_PREMULTIPLIED:
+		return PIXMAN_OP_OVER;
+	case WLR_RENDER_BLEND_MODE_NONE:
+		return PIXMAN_OP_SRC;
+	}
+	abort();
+}
+
+static void render_pass_add_texture_pixman_p(struct wlr_render_pass *wlr_pass,
+		const struct wlr_render_texture_options *options) {
+	struct wyo_pixman_render_pass *pass = get_render_pass_pixman_p(wlr_pass);
+	struct wyo_pixman_texture *texture = get_texture_pixman_p(options->texture);
+	struct wyo_pixman_buffer *buffer = pass->buffer;
+
+	if (texture->buffer != NULL && !begin_pixman_data_ptr_access(texture->buffer,
+			&texture->image, WLR_BUFFER_DATA_PTR_ACCESS_READ)) {
+		return;
+	}
+
+	pixman_op_t op = get_pixman_blending_pixman_p(options->blend_mode);
+	pixman_image_set_clip_region32(buffer->image, options->clip);
+
+	struct wlr_fbox src_fbox;
+	wlr_render_texture_options_get_src_box(options, &src_fbox);
+	struct wlr_box src_box = {
+		.x = roundf(src_fbox.x),
+		.y = roundf(src_fbox.y),
+		.width = roundf(src_fbox.width),
+		.height = roundf(src_fbox.height),
+	};
+
+	struct wlr_box dst_box;
+	wlr_render_texture_options_get_dst_box(options, &dst_box);
+
+	pixman_image_t *mask = NULL;
+	float alpha = wlr_render_texture_options_get_alpha(options);
+	if (alpha != 1) {
+		mask = pixman_image_create_solid_fill(&(struct pixman_color){
+			.alpha = 0xFFFF * alpha,
+		});
+	}
+
+	// Rotate the source size into destination coordinates
+	struct wlr_box src_box_transformed;
+	wlr_box_transform(&src_box_transformed, &src_box, options->transform,
+		buffer->buffer->width, buffer->buffer->height);
+
+	if (options->transform != WL_OUTPUT_TRANSFORM_NORMAL ||
+			src_box_transformed.width != dst_box.width ||
+			src_box_transformed.height != dst_box.height) {
+		// Cosinus/sinus values are exact integers for enum wl_output_transform entries
+		int tr_cos = 1, tr_sin = 0, tr_x = 0, tr_y = 0;
+		switch (options->transform) {
+		case WL_OUTPUT_TRANSFORM_NORMAL:
+		case WL_OUTPUT_TRANSFORM_FLIPPED:
+			break;
+		case WL_OUTPUT_TRANSFORM_90:
+		case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+			tr_cos = 0;
+			tr_sin = 1;
+			tr_y = src_box.width;
+			break;
+		case WL_OUTPUT_TRANSFORM_180:
+		case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+			tr_cos = -1;
+			tr_sin = 0;
+			tr_x = src_box.width;
+			tr_y = src_box.height;
+			break;
+		case WL_OUTPUT_TRANSFORM_270:
+		case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+			tr_cos = 0;
+			tr_sin = -1;
+			tr_x = src_box.height;
+			break;
+		}
+
+		// Pixman transforms are generally the opposite of what you expect because they
+		// apply to the coordinate system rather than the image.  The comments here
+		// refer to what happens to the image, so all the code between
+		// pixman_transform_init_identity() and pixman_image_set_transform() is probably
+		// best read backwards.  Also this means translations are in the opposite
+		// direction, imagine them as moving the origin around rather than moving the
+		// image.
+		//
+		// Beware that this doesn't work quite the same as wp_viewporter: We apply crop
+		// before transform and scale, whereas it defines crop in post-transform-scale
+		// coordinates.  But this only applies to internal wlroots code - the viewporter
+		// extension code makes sure that to clients everything works as it should.
+
+		struct pixman_transform transform;
+		pixman_transform_init_identity(&transform);
+
+		// Apply scaling to get to the dst_box size.  Because the scaling is applied last
+		// it depends on the whether the rotation swapped width and height, which is why
+		// we use src_box_transformed instead of src_box.
+		pixman_transform_scale(&transform, NULL,
+			pixman_double_to_fixed(src_box_transformed.width / (double)dst_box.width),
+			pixman_double_to_fixed(src_box_transformed.height / (double)dst_box.height));
+
+		// pixman rotates about the origin which again leaves everything outside of the
+		// viewport.  Translate the result so that its new top-left corner is back at the
+		// origin.
+		pixman_transform_translate(&transform, NULL,
+			-pixman_int_to_fixed(tr_x), -pixman_int_to_fixed(tr_y));
+
+		// Apply the rotation
+		pixman_transform_rotate(&transform, NULL,
+			pixman_int_to_fixed(tr_cos), pixman_int_to_fixed(tr_sin));
+
+		// Apply flip before rotation
+		if (options->transform >= WL_OUTPUT_TRANSFORM_FLIPPED) {
+			// The flip leaves everything left of the Y axis which is outside the
+			// viewport. So translate everything back into the viewport.
+			pixman_transform_translate(&transform, NULL,
+				-pixman_int_to_fixed(src_box.width), pixman_int_to_fixed(0));
+			// Flip by applying a scale of -1 to the X axis
+			pixman_transform_scale(&transform, NULL,
+				pixman_int_to_fixed(-1), pixman_int_to_fixed(1));
+		}
+
+		// Apply the translation for source crop so the origin is now at the top-left of
+		// the region we're actually using.  Do this last so all the other transforms
+		// apply on top of this.
+		pixman_transform_translate(&transform, NULL,
+			pixman_int_to_fixed(src_box.x), pixman_int_to_fixed(src_box.y));
+
+		pixman_image_set_transform(texture->image, &transform);
+
+		switch (options->filter_mode) {
+		case WLR_SCALE_FILTER_BILINEAR:
+			pixman_image_set_repeat(texture->image, PIXMAN_REPEAT_PAD);
+			pixman_image_set_filter(texture->image, PIXMAN_FILTER_BILINEAR, NULL, 0);
+			break;
+		case WLR_SCALE_FILTER_NEAREST:
+			pixman_image_set_filter(texture->image, PIXMAN_FILTER_NEAREST, NULL, 0);
+			break;
+		}
+
+		// Now composite the result onto the pass buffer.  We specify a source origin of 0,0
+		// because the x,y part of source crop is already done using the transform. The
+		// width,height part of source crop is done here by the width and height we pass:
+		// because of the scaling, cropping at the end by dst_box.{width,height} is
+		// equivalent to if we cropped at the start by src_box.{width,height}.
+		pixman_image_composite32(op, texture->image, mask, buffer->image,
+			0, 0, // source x,y
+			0, 0, // mask x,y
+			dst_box.x, dst_box.y, // dest x,y
+			dst_box.width, dst_box.height // composite width,height
+		);
+
+		pixman_image_set_transform(texture->image, NULL);
+	} else {
+		// No transforms or crop needed, just a straight blit from the source
+		pixman_image_set_transform(texture->image, NULL);
+		pixman_image_composite32(op, texture->image, mask, buffer->image,
+			src_box.x, src_box.y, 0, 0, dst_box.x, dst_box.y,
+			src_box.width, src_box.height);
+	}
+
+	pixman_image_set_clip_region32(buffer->image, NULL);
+
+	if (texture->buffer != NULL) {
+		wyo_buffer_end_data_ptr_access(texture->buffer);
+	}
+
+	if (mask != NULL) {
+		pixman_image_unref(mask);
+	}
+}
+
+static void render_pass_add_rect_pixman_p(struct wlr_render_pass *wlr_pass,
+		const struct wlr_render_rect_options *options) {
+	struct wyo_pixman_render_pass *pass = get_render_pass_pixman_p(wlr_pass);
+	struct wyo_pixman_buffer *buffer = pass->buffer;
+	struct wlr_box box;
+	wlr_render_rect_options_get_box(options, pass->buffer->buffer, &box);
+
+	pixman_op_t op = get_pixman_blending_pixman_p(options->color.a == 1 ?
+		WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
+
+	struct pixman_color color = {
+		.red = options->color.r * 0xFFFF,
+		.green = options->color.g * 0xFFFF,
+		.blue = options->color.b * 0xFFFF,
+		.alpha = options->color.a * 0xFFFF,
+	};
+
+	pixman_image_t *fill = pixman_image_create_solid_fill(&color);
+
+	pixman_image_set_clip_region32(buffer->image, options->clip);
+	pixman_image_composite32(op, fill, NULL, buffer->image,
+		0, 0, 0, 0, box.x, box.y, box.width, box.height);
+	pixman_image_set_clip_region32(buffer->image, NULL);
+
+	pixman_image_unref(fill);
+}
+
+static const struct wlr_render_pass_impl render_pass_impl_pixman_p = {
+	.submit = render_pass_submit_pixman_p,
+	.add_texture = render_pass_add_texture_pixman_p,
+	.add_rect = render_pass_add_rect_pixman_p,
+};
+
+struct wyo_pixman_render_pass *begin_pixman_render_pass(
+		struct wyo_pixman_buffer *buffer) {
+	struct wyo_pixman_render_pass *pass = calloc(1, sizeof(*pass));
+	if (pass == NULL) {
+		return NULL;
+	}
+
+	wyo_render_pass_init(&pass->base, &render_pass_impl_pixman_p);
+
+	if (!begin_pixman_data_ptr_access(buffer->buffer, &buffer->image,
+			WLR_BUFFER_DATA_PTR_ACCESS_READ | WLR_BUFFER_DATA_PTR_ACCESS_WRITE)) {
+		free(pass);
+		return NULL;
+	}
+
+	wyo_buffer_lock(buffer->buffer);
+	pass->buffer = buffer;
+
+	return pass;
+}
+
+static const struct wyo_pixman_pixel_format formats_pixman_pf[] = {
+	{
+		.drm_format = DRM_FORMAT_ARGB8888,
+#if WLR_BIG_ENDIAN
+		.pixman_format = PIXMAN_b8g8r8a8,
+#else
+		.pixman_format = PIXMAN_a8r8g8b8,
+#endif
+	},
+	{
+		.drm_format = DRM_FORMAT_XBGR8888,
+#if WLR_BIG_ENDIAN
+		.pixman_format = PIXMAN_r8g8b8x8,
+#else
+		.pixman_format = PIXMAN_x8b8g8r8,
+#endif
+	},
+	{
+		.drm_format = DRM_FORMAT_XRGB8888,
+#if WLR_BIG_ENDIAN
+		.pixman_format = PIXMAN_b8g8r8x8,
+#else
+		.pixman_format = PIXMAN_x8r8g8b8,
+#endif
+	},
+	{
+		.drm_format = DRM_FORMAT_ABGR8888,
+#if WLR_BIG_ENDIAN
+		.pixman_format = PIXMAN_r8g8b8a8,
+#else
+		.pixman_format = PIXMAN_a8b8g8r8,
+#endif
+	},
+	{
+		.drm_format = DRM_FORMAT_RGBA8888,
+#if WLR_BIG_ENDIAN
+		.pixman_format = PIXMAN_a8b8g8r8,
+#else
+		.pixman_format = PIXMAN_r8g8b8a8,
+#endif
+	},
+	{
+		.drm_format = DRM_FORMAT_RGBX8888,
+#if WLR_BIG_ENDIAN
+		.pixman_format = PIXMAN_x8b8g8r8,
+#else
+		.pixman_format = PIXMAN_r8g8b8x8,
+#endif
+	},
+	{
+		.drm_format = DRM_FORMAT_BGRA8888,
+#if WLR_BIG_ENDIAN
+		.pixman_format = PIXMAN_a8r8g8b8,
+#else
+		.pixman_format = PIXMAN_b8g8r8a8,
+#endif
+	},
+	{
+		.drm_format = DRM_FORMAT_BGRX8888,
+#if WLR_BIG_ENDIAN
+		.pixman_format = PIXMAN_x8r8g8b8,
+#else
+		.pixman_format = PIXMAN_b8g8r8x8,
+#endif
+	},
+#if WLR_LITTLE_ENDIAN
+	// Since DRM formats are always little-endian, they don't have an
+	// equivalent on big-endian if their components are spanning across
+	// multiple bytes.
+	{
+		.drm_format = DRM_FORMAT_RGB565,
+		.pixman_format = PIXMAN_r5g6b5,
+	},
+	{
+		.drm_format = DRM_FORMAT_BGR565,
+		.pixman_format = PIXMAN_b5g6r5,
+	},
+	{
+		.drm_format = DRM_FORMAT_ARGB2101010,
+		.pixman_format = PIXMAN_a2r10g10b10,
+	},
+	{
+		.drm_format = DRM_FORMAT_XRGB2101010,
+		.pixman_format = PIXMAN_x2r10g10b10,
+	},
+	{
+		.drm_format = DRM_FORMAT_ABGR2101010,
+		.pixman_format = PIXMAN_a2b10g10r10,
+	},
+	{
+		.drm_format = DRM_FORMAT_XBGR2101010,
+		.pixman_format = PIXMAN_x2b10g10r10,
+	},
+	{
+		.drm_format = DRM_FORMAT_ABGR16161616,
+		.pixman_format = PIXMAN_a16b16g16r16,
+	},
+#endif
+};
+
+pixman_format_code_t get_pixman_format_from_drm(uint32_t fmt) {
+	for (size_t i = 0; i < sizeof(formats_pixman_pf) / sizeof(*formats_pixman_pf); ++i) {
+		if (formats_pixman_pf[i].drm_format == fmt) {
+			return formats_pixman_pf[i].pixman_format;
+		}
+	}
+
+	fprintf(stderr, "DRM format 0x%"PRIX32" has no pixman equivalent", fmt);
+	return 0;
+}
+
+uint32_t get_drm_format_from_pixman(pixman_format_code_t fmt) {
+	for (size_t i = 0; i < sizeof(formats_pixman_pf) / sizeof(*formats_pixman_pf); ++i) {
+		if (formats_pixman_pf[i].pixman_format == fmt) {
+			return formats_pixman_pf[i].drm_format;
+		}
+	}
+
+	fprintf(stderr, "pixman format 0x%"PRIX32" has no drm equivalent", fmt);
+	return DRM_FORMAT_INVALID;
+}
+
+const uint32_t *get_pixman_drm_formats(size_t *len) {
+	static uint32_t drm_formats[sizeof(formats_pixman_pf) / sizeof(formats_pixman_pf[0])];
+	*len = sizeof(formats_pixman_pf) / sizeof(formats_pixman_pf[0]);
+	for (size_t i = 0; i < sizeof(formats_pixman_pf) / sizeof(formats_pixman_pf[0]); i++) {
+		drm_formats[i] = formats_pixman_pf[i].drm_format;
+	}
+	return drm_formats;
 }
 
 #pragma GCC diagnostic pop

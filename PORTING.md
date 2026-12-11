@@ -561,3 +561,22 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   color-manager/representation/alpha-modifier-get-state,
   linux-drm-syncobj-v1 get-state) and input-device from_* helpers;
   then drop libwlroots from UMK.
+
+## Update 42 - pixman renderer ported
+
+- render/pixman/{renderer,pass,pixel_format}.c ported into
+  src/render.c/.h (wyo_pixman_*; per-file static suffixes;
+  pixel-format table renamed formats_pixman_pf).
+- Renderer cluster now complete in-tree: core dispatch, GLES2,
+  EGL, allocator, pixman, wl_shm. Remaining libwlroots use is
+  backends (autocreate/start/test/commit, session) plus protocol
+  stragglers (ext-workspace, cursor-shape, color-manager/
+  representation/alpha-modifier surface-state getters,
+  linux-drm-syncobj-v1 surface-state, image-description data),
+  input-device from_* helpers, xcursor-manager (cursor.c bridge),
+  log verbosity and wlr_dmabuf_attributes_finish (drm.c backend).
+- Strict build green, harness 5/5. wyowm 842,264 B; wlr_* 47 -> 41.
+- Next: backends. Order: headless (tests), libinput, session
+  (elogind/systemd/direct), drm, multi, wayland, x11. The backend
+  interface (wlr_backend_impl) and output impls must match the
+  wyo_output layout already ported.
