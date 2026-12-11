@@ -429,3 +429,16 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Strict -Werror build green; headless harness 5/5.
 - wyowm 718,608 B; undefined wlr_* symbols 146 -> 120.
 - Next: renderer (render/*, gles2, allocator), then backends.
+
+## Update 34 - renderer cluster scope (next)
+
+- render/*.c + gles2 + allocator ~= 6,932 lines (wc, excl. pixman if any).
+- Order: (1) buffer/texture/pass/swapchain/drm_format_set/color/
+  drm_syncobj core types into render.c/.h with wlr_* -> wyo_* rename;
+  (2) gles2 renderer/texture/pass/pixel_format; (3) egl.c;
+  (4) allocator (gbm/shm/drm_dumb/udmabuf).
+- Bridges to remove during this: renderer-private helper decls in
+  output.c (render formats, drm_format, syncobj timeline,
+  color luminance), wlroots xcursor-manager path in cursor code.
+- Master merged at 26b63e1: build 718,608 B, stripped 597,976 B,
+  undefined wlr_* symbols 120 (was 146).
