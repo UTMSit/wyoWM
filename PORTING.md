@@ -544,3 +544,20 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   wyowm 821,088 B; wlr_* 48 -> 47.
 - Next: pixman renderer, wlr_shm.c (removes the buffer fallback
   bridge), then backends + protocol stragglers.
+
+## Update 41 - wl_shm ported, buffer bridge removed
+
+- types/wlr_shm.c ported into src/render.c/.h (wyo_shm_create{,_with_\
+  renderer}; statics suffixed _wlshm; buffer struct renamed
+  wyo_wl_shm_buffer to avoid the allocator shm-buffer name).
+- wyo_renderer_init_wl_display now creates our wl_shm global; the
+  libwlroots fallback in wyo_buffer_try_from_resource is removed
+  (registration call had initially still pointed at libwlroots -
+  caught by harness "Unknown buffer type").
+- Strict build green, harness 5/5. wyowm 831,192 B; wlr_* 47.
+- Next: pixman renderer (software fallback in autocreate), then
+  backends: headless, libinput, session, drm, multi, wayland/x11;
+  then protocol stragglers (ext-workspace, cursor-shape,
+  color-manager/representation/alpha-modifier-get-state,
+  linux-drm-syncobj-v1 get-state) and input-device from_* helpers;
+  then drop libwlroots from UMK.

@@ -1190,4 +1190,6 @@ struct wlr_allocator *wyo_allocator_autocreate(struct wlr_backend *backend, stru
 struct wlr_buffer *wyo_allocator_create_buffer(struct wlr_allocator *alloc, int width, int height, const struct wlr_drm_format *format);
 bool allocate_shm_file_pair(size_t size, int *rw_fd_ptr, int *ro_fd_ptr);
 int allocate_shm_file(size_t size);
+struct wlr_shm *wyo_shm_create(struct wl_display *display, uint32_t version, const uint32_t *formats, size_t formats_len);
+struct wlr_shm *wyo_shm_create_with_renderer(struct wl_display *display, uint32_t version, struct wlr_renderer *renderer);
 #endif
