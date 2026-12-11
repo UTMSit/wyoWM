@@ -322,3 +322,18 @@ wlr_surface_from_resource assert still aborts when the Xwayland
 surface maps. Another still-linked wlroots entry point is validating
 our surface. Candidates are whatever server.c still creates from
 libwlroots (check the wlr_*_create calls that remain).
+
+## Update 26 - remaining wlroots entry points created by server.c
+
+  wlr_linux_dmabuf_v1_create_with_renderer   (disproved as assert source)
+  wlr_primary_selection_v1_device_manager_create
+  wlr_idle_inhibit_v1_create            (in-tree impl exists - flip it)
+  wlr_text_input_manager_v3_create      (in-tree impl exists - flip it)
+  wlr_screencopy_manager_v1_create
+  wlr_cursor_shape_manager_v1_create
+  wlr_output_layout_create
+  wlr_client_buffer_create
+
+Bisect order for the surface assert: screencopy, cursor-shape,
+primary-selection, then output-layout. Some of these already have
+in-tree implementations and only the create call needs flipping.
