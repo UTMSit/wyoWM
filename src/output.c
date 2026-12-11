@@ -5063,7 +5063,7 @@ static int handle_xcursor_timer(void *data) {
 static void output_cursor_set_xcursor_image(struct wyo_cursor_output_cursor *output_cursor, size_t i) {
 	struct wlr_xcursor_image *image = output_cursor->xcursor->images[i];
 
-	struct wlr_buffer *buffer = wlr_xcursor_image_get_buffer(image);
+	struct wlr_buffer *buffer = wyo_wlr_xcursor_image_get_buffer(image);
 	wyo_output_cursor_set_buffer(output_cursor->output_cursor, buffer, image->hotspot_x, image->hotspot_y);
 
 	output_cursor->xcursor_index = i;
@@ -5171,13 +5171,13 @@ static void cursor_output_cursor_update(struct wyo_cursor_output_cursor *output_
 		const char *name = cur->state->xcursor_name;
 
 		float scale = output->scale;
-		wlr_xcursor_manager_load(manager, scale);
-		struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(manager, name, scale);
+		wyo_wlr_xcursor_manager_load(manager, scale);
+		struct wlr_xcursor *xcursor = wyo_wlr_xcursor_manager_get_xcursor(manager, name, scale);
 		if (xcursor == NULL) {
 			/* Try the default cursor: better the wrong image than an invisible
 			 * (and therefore practically unusable) cursor */
 			fprintf(stderr, "XCursor theme is missing '%s' cursor, falling back to 'default'", name);
-			xcursor = wlr_xcursor_manager_get_xcursor(manager, "default", scale);
+			xcursor = wyo_wlr_xcursor_manager_get_xcursor(manager, "default", scale);
 			if (xcursor == NULL) {
 				fprintf(stderr, "XCursor theme is missing a 'default' cursor");
 				wyo_output_cursor_set_buffer(output_cursor->output_cursor, NULL, 0, 0);

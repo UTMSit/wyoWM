@@ -664,3 +664,14 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   (wayland backend create/output, xcursor manager x3).
 - Next: xcursor manager port, wayland backend; then drop
   libwlroots from UMK and measure.
+
+## Update 47 - xcursor manager ported
+
+- xcursor/{xcursor,wlr_xcursor}.c, types/wlr_xcursor_manager.c and
+  the generated cursor_data.h ported into src/input.c (+ src/xcursor/).
+  wlroots-derived functions are named wyo_wlr_xcursor_* to avoid
+  colliding with wyoWM's own WyoXCursor stack in the same TU.
+- Strict build green, harness 5/5. wyowm 1,219,080 B; wlr_* -> 2
+  (wayland backend create/output only).
+- Next: wayland backend, then drop libwlroots from UMK entirely
+  and measure size/symbols; then trimming + timing benchmarks.

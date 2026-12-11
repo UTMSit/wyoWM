@@ -2,6 +2,7 @@
 #define INPUT_H
 
 #include <stdbool.h>
+#include <wlr/xcursor.h>
 #include <pixman.h>
 #include <stdint.h>
 #include <wayland-server.h>
@@ -1719,4 +1720,9 @@ void wyo_tablet_init(struct wlr_tablet *tablet, const struct wlr_tablet_impl *im
 void wyo_tablet_finish(struct wlr_tablet *tablet);
 struct wlr_tablet *wyo_tablet_from_input_device(struct wlr_input_device *dev);;
 struct wlr_tablet_pad *wyo_tablet_pad_from_input_device(struct wlr_input_device *dev);;
+
+bool wyo_wlr_xcursor_manager_load(struct wlr_xcursor_manager *manager, float scale);
+struct wlr_xcursor *wyo_wlr_xcursor_manager_get_xcursor(struct wlr_xcursor_manager *manager, const char *name, float scale);
+struct wlr_buffer *wyo_wlr_xcursor_image_get_buffer(struct wlr_xcursor_image *image);
+struct wlr_xcursor_theme *wyo_wlr_xcursor_theme_load(const char *name, int size);
 #endif
