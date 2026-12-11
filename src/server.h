@@ -17,6 +17,10 @@
 #include <wlr/backend/multi.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/backend/headless.h>
+#include <libdisplay-info/info.h>
+#include <libdisplay-info/edid.h>
+#include <libdisplay-info/cvt.h>
+#include <drm_fourcc.h>
 #include <libseat.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
@@ -1991,4 +1995,459 @@ struct wlr_multi_backend {
 };
 bool wyo_session_change_vt(struct wlr_session *session, unsigned vt);
 #define HAVE_LIBINPUT_SWITCH_KEYPAD_SLIDE 1
+
+/* DRM backend types, ported in-tree from wlroots 0.20.2 (MIT). */
+#ifndef BACKEND_DRM_UTIL_H
+
+
+struct wlr_drm_connector;
+
+// Calculates a more accurate refresh rate (mHz) than what mode itself provides
+int32_t calculate_refresh_rate(const drmModeModeInfo *mode);
+enum wlr_output_mode_aspect_ratio get_picture_aspect_ratio(const drmModeModeInfo *mode);
+// Returns manufacturer based on pnp id
+const char *get_pnp_manufacturer(const char code[static 3]);
+// Populates the make/model/phys_{width,height} of output from the edid data
+void parse_edid(struct wlr_drm_connector *conn, size_t len, const uint8_t *data);
+const char *drm_connector_status_str(drmModeConnection status);
+void generate_cvt_mode(drmModeModeInfo *mode, int hdisplay, int vdisplay,
+	float vrefresh);
+
+// Part of match_connectors_with_crtcs
+
+
+void match_connectors_with_crtcs(size_t num_conns,
+	const uint32_t conns[static restrict num_conns],
+	size_t num_crtcs, const uint32_t prev_crtcs[static restrict num_crtcs],
+	uint32_t new_crtcs[static restrict num_crtcs]);
+
+#endif
+#ifndef BACKEND_DRM_PROPERTIES_H
+
+
+
+
+struct wlr_drm_connector_props {
+	uint32_t edid;
+	uint32_t dpms;
+	uint32_t link_status; // not guaranteed to exist
+	uint32_t path;
+	uint32_t vrr_capable; // not guaranteed to exist
+	uint32_t subconnector; // not guaranteed to exist
+	uint32_t non_desktop;
+	uint32_t panel_orientation; // not guaranteed to exist
+	uint32_t content_type; // not guaranteed to exist
+	uint32_t max_bpc; // not guaranteed to exist
+
+	// atomic-modesetting only
+
+	uint32_t crtc_id;
+	uint32_t colorspace;
+	uint32_t hdr_output_metadata;
+};
+
+struct wlr_drm_crtc_props {
+	// Neither of these are guaranteed to exist
+	uint32_t vrr_enabled;
+	uint32_t gamma_lut;
+	uint32_t gamma_lut_size;
+
+	// atomic-modesetting only
+
+	uint32_t active;
+	uint32_t mode_id;
+	uint32_t out_fence_ptr;
+};
+
+struct wlr_drm_plane_props {
+	uint32_t type;
+	uint32_t rotation; // Not guaranteed to exist
+	uint32_t in_formats; // Not guaranteed to exist
+	uint32_t size_hints; // Not guaranteed to exist
+
+	// atomic-modesetting only
+
+	uint32_t src_x;
+	uint32_t src_y;
+	uint32_t src_w;
+	uint32_t src_h;
+	uint32_t crtc_x;
+	uint32_t crtc_y;
+	uint32_t crtc_w;
+	uint32_t crtc_h;
+	uint32_t fb_id;
+	uint32_t crtc_id;
+	uint32_t fb_damage_clips;
+	uint32_t hotspot_x;
+	uint32_t hotspot_y;
+	uint32_t in_fence_fd;
+};
+
+bool get_drm_connector_props(int fd, uint32_t id,
+	struct wlr_drm_connector_props *out);
+bool get_drm_crtc_props(int fd, uint32_t id, struct wlr_drm_crtc_props *out);
+bool get_drm_plane_props(int fd, uint32_t id, struct wlr_drm_plane_props *out);
+
+bool get_drm_prop(int fd, uint32_t obj, uint32_t prop, uint64_t *ret);
+void *get_drm_prop_blob(int fd, uint32_t obj, uint32_t prop, size_t *ret_len);
+char *get_drm_prop_enum(int fd, uint32_t obj, uint32_t prop);
+
+bool introspect_drm_prop_range(int fd, uint32_t prop_id,
+	uint64_t *min, uint64_t *max);
+
+#endif
+#ifndef BACKEND_DRM_FB_H
+
+
+struct wlr_drm_format_set;
+
+struct wlr_drm_fb {
+	struct wlr_buffer *wlr_buf;
+	struct wlr_addon addon;
+	struct wlr_drm_backend *backend;
+	struct wl_list link; // wlr_drm_backend.fbs
+
+	uint32_t id;
+};
+
+bool drm_fb_import(struct wlr_drm_fb **fb, struct wlr_drm_backend *drm,
+		struct wlr_buffer *buf, const struct wlr_drm_format_set *formats);
+void drm_fb_destroy(struct wlr_drm_fb *fb);
+
+void drm_fb_clear(struct wlr_drm_fb **fb);
+void drm_fb_copy(struct wlr_drm_fb **new, struct wlr_drm_fb *old);
+void drm_fb_move(struct wlr_drm_fb **new, struct wlr_drm_fb **old);
+struct wlr_drm_fb *drm_fb_lock(struct wlr_drm_fb *fb);
+
+#endif
+#ifndef BACKEND_DRM_IFACE_H
+
+
+struct wlr_drm_backend;
+struct wlr_drm_connector;
+struct wlr_drm_crtc;
+struct wlr_drm_device_state;
+struct wlr_drm_connector_state;
+struct wlr_drm_fb;
+struct wlr_drm_page_flip;
+
+// Used to provide atomic or legacy DRM functions
+struct wlr_drm_interface {
+	bool (*init)(struct wlr_drm_backend *drm);
+	void (*finish)(struct wlr_drm_backend *drm);
+	bool (*commit)(struct wlr_drm_backend *drm,
+		const struct wlr_drm_device_state *state,
+		struct wlr_drm_page_flip *page_flip, uint32_t flags, bool test_only);
+};
+
+extern const struct wlr_drm_interface atomic_iface;
+extern const struct wlr_drm_interface legacy_iface;
+extern const struct wlr_drm_interface liftoff_iface;
+
+bool drm_legacy_crtc_set_gamma(struct wlr_drm_backend *drm,
+	struct wlr_drm_crtc *crtc, size_t size, uint16_t *lut);
+
+bool create_fb_damage_clips_blob(struct wlr_drm_backend *drm,
+	int width, int height, const pixman_region32_t *damage, uint32_t *blob_id);
+bool drm_atomic_reset(struct wlr_drm_backend *drm);
+
+bool drm_atomic_connector_prepare(struct wlr_drm_connector_state *state,
+	bool modeset);
+void drm_atomic_connector_apply_commit(struct wlr_drm_connector_state *state);
+void drm_atomic_connector_rollback_commit(struct wlr_drm_connector_state *state);
+
+#endif
+#ifndef BACKEND_DRM_RENDERER_H
+
+
+struct wlr_drm_backend;
+struct wlr_drm_format;
+struct wlr_drm_plane;
+struct wlr_buffer;
+
+struct wlr_drm_renderer {
+	struct wlr_renderer *wlr_rend;
+	struct wlr_allocator *allocator;
+};
+
+struct wlr_drm_surface {
+	struct wlr_drm_renderer *renderer;
+	struct wlr_swapchain *swapchain;
+
+	struct wlr_drm_syncobj_timeline *timeline;
+	uint64_t point;
+};
+
+bool init_drm_renderer(struct wlr_drm_backend *drm,
+	struct wlr_drm_renderer *renderer);
+void finish_drm_renderer(struct wlr_drm_renderer *renderer);
+
+bool init_drm_surface(struct wlr_drm_surface *surf,
+	struct wlr_drm_renderer *renderer, int width, int height,
+	const struct wlr_drm_format *drm_format);
+void finish_drm_surface(struct wlr_drm_surface *surf);
+
+struct wlr_buffer *drm_surface_blit(struct wlr_drm_surface *surf,
+	struct wlr_buffer *buffer,
+	struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point);
+
+bool drm_plane_pick_render_format(struct wlr_drm_plane *plane,
+	struct wlr_drm_format *fmt, struct wlr_drm_renderer *renderer);
+
+#endif
+#ifndef BACKEND_DRM_MONITOR_H
+
+
+
+struct wyo_drm_backend_monitor {
+	struct wlr_backend *multi;
+	struct wlr_backend *primary_drm;
+	struct wlr_session *session;
+
+	struct wl_listener multi_destroy;
+	struct wl_listener primary_drm_destroy;
+	struct wl_listener session_destroy;
+	struct wl_listener session_add_drm_card;
+};
+
+struct wyo_drm_backend_monitor *drm_backend_monitor_create(
+	struct wlr_backend *multi, struct wlr_backend *primary_drm,
+	struct wlr_session *session);
+
+#endif
+#ifndef BACKEND_DRM_DRM_H
+
+
+struct wlr_drm_viewport {
+	struct wlr_fbox src_box;
+	struct wlr_box dst_box;
+};
+
+struct wlr_drm_plane {
+	uint32_t type;
+	uint32_t id;
+
+	
+	struct wlr_drm_surface mgpu_surf;
+
+	
+	struct wlr_drm_fb *queued_fb;
+	struct wlr_drm_syncobj_timeline *queued_release_timeline;
+	uint64_t queued_release_point;
+	
+	struct wlr_drm_fb *current_fb;
+	struct wlr_drm_syncobj_timeline *current_release_timeline;
+	uint64_t current_release_point;
+	
+	struct wlr_drm_viewport viewport;
+
+	struct wlr_drm_format_set formats;
+
+	struct wyo_output_cursor_size *cursor_sizes;
+	size_t cursor_sizes_len;
+
+	struct wlr_drm_plane_props props;
+
+	uint32_t initial_crtc_id;
+	struct liftoff_plane *liftoff;
+	struct liftoff_layer *liftoff_layer;
+};
+
+struct wlr_drm_layer {
+	struct wyo_output_layer *wlr;
+	struct liftoff_layer *liftoff;
+	struct wlr_addon addon; // wlr_output_layer.addons
+	struct wl_list link; // wlr_drm_crtc.layers
+
+	
+	struct wlr_drm_fb *pending_fb;
+	
+	struct wlr_drm_fb *queued_fb;
+	
+	struct wlr_drm_fb *current_fb;
+
+	// One entry per wlr_drm_backend.planes
+	bool *candidate_planes;
+};
+
+struct wlr_drm_crtc {
+	uint32_t id;
+	struct wlr_drm_lease *lease;
+	struct liftoff_output *liftoff;
+	struct liftoff_layer *liftoff_composition_layer;
+	struct wl_list layers; // wlr_drm_layer.link
+
+	// Atomic modesetting only
+	bool own_mode_id;
+	uint32_t mode_id;
+	uint32_t gamma_lut;
+
+	// Legacy only
+	int legacy_gamma_size;
+
+	struct wlr_drm_plane *primary;
+	struct wlr_drm_plane *cursor;
+
+	struct wlr_drm_crtc_props props;
+};
+
+struct wlr_drm_backend {
+	struct wlr_backend backend;
+
+	struct wlr_drm_backend *parent;
+	const struct wlr_drm_interface *iface;
+	bool addfb2_modifiers;
+
+	int fd;
+	char *name;
+	struct wlr_device *dev;
+	struct liftoff_device *liftoff;
+
+	size_t num_crtcs;
+	struct wlr_drm_crtc *crtcs;
+
+	size_t num_planes;
+	struct wlr_drm_plane *planes;
+
+	struct wl_event_source *drm_event;
+
+	struct wl_listener session_destroy;
+	struct wl_listener session_active;
+	struct wl_listener parent_destroy;
+	struct wl_listener dev_change;
+	struct wl_listener dev_remove;
+
+	struct wl_list fbs; // wlr_drm_fb.link
+	struct wl_list connectors; // wlr_drm_connector.link
+
+	struct wl_list page_flips; // wlr_drm_page_flip.link
+
+	
+	struct wlr_drm_renderer mgpu_renderer;
+
+	struct wlr_session *session;
+
+	uint64_t cursor_width, cursor_height;
+
+	struct wlr_drm_format_set mgpu_formats;
+
+	bool supports_tearing_page_flips;
+};
+
+struct wlr_drm_mode {
+	struct wyo_output_mode wlr_mode;
+	drmModeModeInfo drm_mode;
+};
+
+struct wlr_drm_device_state {
+	bool modeset;
+	bool nonblock;
+
+	struct wlr_drm_connector_state *connectors;
+	size_t connectors_len;
+};
+
+struct wlr_drm_connector_state {
+	struct wlr_drm_connector *connector;
+	const struct wyo_output_state *base;
+	bool active;
+	drmModeModeInfo mode;
+	struct wlr_drm_fb *primary_fb;
+	struct wlr_drm_viewport primary_viewport;
+	struct wlr_drm_fb *cursor_fb;
+
+	struct wlr_drm_syncobj_timeline *wait_timeline;
+	uint64_t wait_point;
+
+	// used by atomic
+	uint32_t mode_id;
+	uint32_t gamma_lut;
+	uint32_t fb_damage_clips;
+	int primary_in_fence_fd;
+	bool vrr_enabled;
+	uint32_t colorspace;
+	uint32_t hdr_output_metadata;
+};
+
+
+struct wlr_drm_page_flip {
+	struct wl_list link; // wlr_drm_connector.page_flips
+	struct wlr_drm_page_flip_connector *connectors;
+	size_t connectors_len;
+	// True if DRM_MODE_PAGE_FLIP_ASYNC was set
+	bool async;
+};
+
+struct wlr_drm_page_flip_connector {
+	uint32_t crtc_id;
+	struct wlr_drm_connector *connector; // may be NULL
+};
+
+struct wlr_drm_connector {
+	struct wyo_output output; // only valid if status != DISCONNECTED
+
+	struct wlr_drm_backend *backend;
+	char name[24];
+	drmModeConnection status;
+	uint32_t id;
+	uint64_t max_bpc_bounds[2];
+	struct wlr_drm_lease *lease;
+
+	struct wlr_drm_crtc *crtc;
+	uint32_t possible_crtcs;
+
+	struct wlr_drm_connector_props props;
+
+	bool cursor_enabled;
+	int cursor_x, cursor_y;
+	int cursor_width, cursor_height;
+	int cursor_hotspot_x, cursor_hotspot_y;
+	
+	struct wlr_drm_fb *cursor_pending_fb;
+
+	struct wl_list link; // wlr_drm_backend.connectors
+
+	// Last committed page-flip
+	struct wlr_drm_page_flip *pending_page_flip;
+
+	// Atomic modesetting only
+	uint32_t colorspace;
+	uint32_t hdr_output_metadata;
+
+	int32_t refresh;
+};
+
+struct wlr_drm_backend *get_drm_backend_from_backend(
+	struct wlr_backend *wlr_backend);
+bool check_drm_features(struct wlr_drm_backend *drm);
+bool init_drm_resources(struct wlr_drm_backend *drm);
+void finish_drm_resources(struct wlr_drm_backend *drm);
+void scan_drm_connectors(struct wlr_drm_backend *state,
+	struct wlr_device_hotplug_event *event);
+void scan_drm_leases(struct wlr_drm_backend *drm);
+bool commit_drm_device(struct wlr_drm_backend *drm,
+	const struct wlr_backend_output_state *states, size_t states_len, bool test_only);
+int handle_drm_event(int fd, uint32_t mask, void *data);
+void destroy_drm_connector(struct wlr_drm_connector *conn);
+bool drm_connector_is_cursor_visible(struct wlr_drm_connector *conn);
+size_t drm_crtc_get_gamma_lut_size(struct wlr_drm_backend *drm,
+	struct wlr_drm_crtc *crtc);
+void drm_lease_destroy(struct wlr_drm_lease *lease);
+void drm_page_flip_destroy(struct wlr_drm_page_flip *page_flip);
+
+struct wlr_drm_layer *get_drm_layer(struct wlr_drm_backend *drm,
+	struct wyo_output_layer *layer);
+
+
+
+#endif
+#define UNMATCHED ((uint32_t)-1)
+#define wlr_drm_conn_log(conn, verb, fmt, ...) fprintf(stderr, "[%s] " fmt "\n", conn->name, ##__VA_ARGS__)
+#define wlr_drm_conn_log_errno(conn, verb, fmt, ...) fprintf(stderr, "[%s] " fmt ": %s\n", conn->name, ##__VA_ARGS__, strerror(errno))
+struct wlr_backend *wyo_drm_backend_create(struct wlr_session *session, struct wlr_device *dev, struct wlr_backend *parent);
+bool wyo_backend_is_drm(struct wlr_backend *backend);
+bool wyo_output_is_drm(struct wyo_output *output);
+struct wlr_backend *wyo_drm_backend_get_parent(struct wlr_backend *backend);
+int wyo_drm_backend_get_non_master_fd(struct wlr_backend *backend);
+void wyo_allocator_destroy(struct wlr_allocator *alloc);
 #endif

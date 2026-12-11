@@ -612,3 +612,20 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Strict build green, harness 5/5. wyowm 918,376 B; wlr_* 61.
 - Next: DRM backend (+ monitor, replacing the stub), wayland and
   x11 backends, input-device types, then protocol stragglers.
+
+## Update 44 - DRM backend ported
+
+- backend/drm/{util,properties,fb,drm,atomic,legacy,renderer,
+  backend,monitor}.c ported into src/server.c/.h
+  (wyo_drm_backend_*; per-file static suffixes; PNP table generated
+  from /usr/share/hwdata/pnp.ids as wlroots' gen_pnpids.sh does).
+- libliftoff.c skipped: no system libliftoff and HAVE_LIBLIFTOFF
+  left undefined, so the manual atomic path in atomic.c is used.
+- Vulkan renderer branch stubbed to NULL in autocreate (not
+  ported; gles2 is the default and pixman the fallback).
+- libdisplay-info added to UMK PKG_MODULES. Monitor stub removed;
+  real drm_backend_monitor_create now provided.
+- Strict build green, harness 5/5 (headless). wyowm 1,168,688 B.
+- Next: input-device types (wlr_input_device/keyboard/pointer/
+  switch/touch/tablet* init/finish/from_*), wayland+x11 backends,
+  protocol stragglers, xcursor-manager; then drop libwlroots.
