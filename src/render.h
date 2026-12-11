@@ -1105,4 +1105,89 @@ struct wyo_gles2_texture_attribs {
 };
 bool wyo_texture_is_gles2(struct wlr_texture *texture);
 bool wyo_render_timer_is_gles2(struct wlr_render_timer *timer);
+
+/* Allocator types, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wlr_gbm_buffer {
+	struct wlr_buffer base;
+
+	struct wl_list link; // wlr_gbm_allocator.buffers
+
+	struct gbm_bo *gbm_bo; // NULL if the gbm_device has been destroyed
+	struct wlr_dmabuf_attributes dmabuf;
+};
+
+struct wlr_gbm_allocator {
+	struct wlr_allocator base;
+
+	int fd;
+	struct gbm_device *gbm_device;
+
+	struct wl_list buffers; // wlr_gbm_buffer.link
+};
+
+
+struct wlr_allocator *wyo_gbm_allocator_create(int drm_fd);
+
+
+struct wyo_shm_allocator_buffer {
+	struct wlr_buffer base;
+	struct wlr_shm_attributes shm;
+	void *data;
+	size_t size;
+};
+
+struct wlr_shm_allocator {
+	struct wlr_allocator base;
+};
+
+
+struct wlr_allocator *wyo_shm_allocator_create(void);
+
+
+struct wlr_drm_dumb_buffer {
+	struct wlr_buffer base;
+	struct wl_list link; // wlr_drm_dumb_allocator.buffers
+
+	int drm_fd; // -1 if the allocator has been destroyed
+	struct wlr_dmabuf_attributes dmabuf;
+
+	uint32_t format;
+	uint32_t handle;
+	uint32_t stride;
+	uint32_t width, height;
+
+	uint64_t size;
+	void *data;
+};
+
+struct wlr_drm_dumb_allocator {
+	struct wlr_allocator base;
+	struct wl_list buffers; // wlr_drm_dumb_buffer.link
+	int drm_fd;
+};
+
+
+struct wlr_allocator *wyo_drm_dumb_allocator_create(int fd);
+
+
+struct wlr_udmabuf_buffer {
+	struct wlr_buffer base;
+
+	size_t size;
+	struct wlr_shm_attributes shm;
+	struct wlr_dmabuf_attributes dmabuf;
+};
+
+struct wlr_udmabuf_allocator {
+	struct wlr_allocator base;
+
+	int fd;
+};
+
+struct wlr_allocator *wyo_udmabuf_allocator_create(void);
+void wyo_allocator_init(struct wlr_allocator *alloc, const struct wlr_allocator_interface *impl, uint32_t buffer_caps);
+struct wlr_allocator *wyo_allocator_autocreate(struct wlr_backend *backend, struct wlr_renderer *renderer);
+struct wlr_buffer *wyo_allocator_create_buffer(struct wlr_allocator *alloc, int width, int height, const struct wlr_drm_format *format);
+bool allocate_shm_file_pair(size_t size, int *rw_fd_ptr, int *ro_fd_ptr);
+int allocate_shm_file(size_t size);
 #endif

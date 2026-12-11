@@ -3574,7 +3574,7 @@ struct wlr_buffer *input_cursor_image_to_buffer(Server *server, WyoXCursorImage 
     const struct wlr_drm_format *fmt = wyo_drm_format_set_get(formats, DRM_FORMAT_ARGB8888);
     if (!fmt) fmt = wyo_drm_format_set_get(formats, DRM_FORMAT_XRGB8888);
     if (!fmt) return NULL;
-    struct wlr_buffer *buf = wlr_allocator_create_buffer(server->allocator, image->width, image->height, fmt);
+    struct wlr_buffer *buf = wyo_allocator_create_buffer(server->allocator, image->width, image->height, fmt);
     if (!buf) return NULL;
     void *data = NULL;
     uint32_t out_fmt = 0;

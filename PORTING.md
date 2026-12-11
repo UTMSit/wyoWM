@@ -530,3 +530,17 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   renderer, wlr_shm.c; then backends (headless/libinput/drm/multi/
   session/wayland-x11), then ext-workspace/cursor-shape/protocol
   stragglers, then drop libwlroots from UMK.
+
+## Update 40 - allocator ported
+
+- render/allocator/{allocator,gbm,shm,drm_dumb,udmabuf}.c ported
+  into src/render.c/.h (wyo_allocator_*/wyo_gbm_allocator_*/
+  wyo_drm_dumb_allocator_*/wyo_shm_allocator_*/wyo_udmabuf_
+  allocator_*). Per-file static suffixes to avoid TU collisions;
+  the allocator shm buffer struct is wyo_shm_allocator_buffer
+  (avoids the coming wl_shm struct name clash in this TU).
+- allocate_shm_file{,_pair} reused from the server.c dmabuf port.
+- Strict build green, harness 5/5 (autocreate exercised).
+  wyowm 821,088 B; wlr_* 48 -> 47.
+- Next: pixman renderer, wlr_shm.c (removes the buffer fallback
+  bridge), then backends + protocol stragglers.

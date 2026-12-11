@@ -1,8 +1,11 @@
+#define _GNU_SOURCE 1
 #include "render.h"
 #include "single-pixel-buffer-v1-protocol.h"
 #include <xf86drm.h>
 #include <wlr/render/interface.h>
 #include <gbm.h>
+#include <xf86drmMode.h>
+#include <sys/mman.h>
 #include <fcntl.h>
 #include <wlr/render/pixman.h>
 #include <wlr/types/wlr_shm.h>
@@ -775,7 +778,7 @@ static struct wlr_buffer *ensure_buffer(
 		return NULL;
 	}
 
-	struct wlr_buffer *new_buf = wlr_allocator_create_buffer(server->allocator, w, h, fmt);
+	struct wlr_buffer *new_buf = wyo_allocator_create_buffer(server->allocator, w, h, fmt);
 	if (!new_buf) {
 		return NULL;
 	}
@@ -8845,7 +8848,7 @@ struct wlr_buffer *wyo_swapchain_acquire(struct wlr_swapchain *swapchain) {
 	}
 
 	fprintf(stderr, "Allocating new swapchain buffer");
-	free_slot->buffer = wlr_allocator_create_buffer(swapchain->allocator,
+	free_slot->buffer = wyo_allocator_create_buffer(swapchain->allocator,
 		swapchain->width, swapchain->height, &swapchain->format);
 	if (free_slot->buffer == NULL) {
 		fprintf(stderr, "Failed to allocate buffer");
@@ -9313,10 +9316,10 @@ static void init_dmabuf_formats(struct wlr_egl *egl) {
 
 		bool all_external_only = true;
 		for (int j = 0; j < modifiers_len; j++) {
-			wlr_drm_format_set_add(&egl->dmabuf_texture_formats, fmt,
+			wyo_drm_format_set_add(&egl->dmabuf_texture_formats, fmt,
 				modifiers[j]);
 			if (!external_only[j]) {
-				wlr_drm_format_set_add(&egl->dmabuf_render_formats, fmt,
+				wyo_drm_format_set_add(&egl->dmabuf_render_formats, fmt,
 					modifiers[j]);
 				all_external_only = false;
 			}
@@ -9324,19 +9327,19 @@ static void init_dmabuf_formats(struct wlr_egl *egl) {
 
 		// EGL always supports implicit modifiers. If at least one modifier supports rendering,
 		// assume the implicit modifier supports rendering too.
-		wlr_drm_format_set_add(&egl->dmabuf_texture_formats, fmt,
+		wyo_drm_format_set_add(&egl->dmabuf_texture_formats, fmt,
 			DRM_FORMAT_MOD_INVALID);
 		if (modifiers_len == 0 || !all_external_only) {
-			wlr_drm_format_set_add(&egl->dmabuf_render_formats, fmt,
+			wyo_drm_format_set_add(&egl->dmabuf_render_formats, fmt,
 				DRM_FORMAT_MOD_INVALID);
 		}
 
 		if (modifiers_len == 0) {
 			// Assume the linear layout is supported if the driver doesn't
 			// explicitly say otherwise
-			wlr_drm_format_set_add(&egl->dmabuf_texture_formats, fmt,
+			wyo_drm_format_set_add(&egl->dmabuf_texture_formats, fmt,
 				DRM_FORMAT_MOD_LINEAR);
-			wlr_drm_format_set_add(&egl->dmabuf_render_formats, fmt,
+			wyo_drm_format_set_add(&egl->dmabuf_render_formats, fmt,
 				DRM_FORMAT_MOD_LINEAR);
 		}
 
@@ -9826,8 +9829,8 @@ void wyo_egl_destroy(struct wlr_egl *egl) {
 		return;
 	}
 
-	wlr_drm_format_set_finish(&egl->dmabuf_render_formats);
-	wlr_drm_format_set_finish(&egl->dmabuf_texture_formats);
+	wyo_drm_format_set_finish(&egl->dmabuf_render_formats);
+	wyo_drm_format_set_finish(&egl->dmabuf_texture_formats);
 
 	eglMakeCurrent(egl->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 	eglDestroyContext(egl->display, egl->context);
@@ -9995,7 +9998,7 @@ EGLImageKHR wyo_egl_create_image_from_dmabuf(struct wlr_egl *egl,
 		return EGL_NO_IMAGE_KHR;
 	}
 
-	*external_only = !wlr_drm_format_set_has(&egl->dmabuf_render_formats,
+	*external_only = !wyo_drm_format_set_has(&egl->dmabuf_render_formats,
 		attributes->format, attributes->modifier);
 	return image;
 }
@@ -11930,6 +11933,893 @@ void get_gles2_shm_formats(const struct wyo_gles2_renderer *renderer,
 		wyo_drm_format_set_add(out, formats[i].drm_format, DRM_FORMAT_MOD_INVALID);
 		wyo_drm_format_set_add(out, formats[i].drm_format, DRM_FORMAT_MOD_LINEAR);
 	}
+}
+
+#pragma GCC diagnostic pop
+
+/* Allocator, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+#if WLR_HAS_GBM_ALLOCATOR
+#endif
+
+#if WLR_HAS_UDMABUF_ALLOCATOR
+#endif
+
+void wyo_allocator_init(struct wlr_allocator *alloc,
+		const struct wlr_allocator_interface *impl, uint32_t buffer_caps) {
+	assert(impl && impl->destroy && impl->create_buffer);
+	*alloc = (struct wlr_allocator){
+		.impl = impl,
+		.buffer_caps = buffer_caps,
+	};
+
+	wl_signal_init(&alloc->events.destroy);
+}
+
+/* Re-open the DRM node to avoid GEM handle ref'counting issues. See:
+ * https://gitlab.freedesktop.org/mesa/drm/-/merge_requests/110
+ */
+static int reopen_drm_node_core(int drm_fd, bool allow_render_node) {
+	if (drmIsMaster(drm_fd)) {
+		// Only recent kernels support empty leases
+		uint32_t lessee_id;
+		int lease_fd = drmModeCreateLease(drm_fd, NULL, 0, O_CLOEXEC, &lessee_id);
+		if (lease_fd >= 0) {
+			return lease_fd;
+		} else if (lease_fd != -EINVAL && lease_fd != -EOPNOTSUPP) {
+			fprintf(stderr, "drmModeCreateLease failed");
+			return -1;
+		}
+		fprintf(stderr, "drmModeCreateLease failed, "
+			"falling back to plain open");
+	}
+
+	char *name = NULL;
+	if (allow_render_node) {
+		name = drmGetRenderDeviceNameFromFd(drm_fd);
+	}
+	if (name == NULL) {
+		// Either the DRM device has no render node, either the caller wants
+		// a primary node
+		name = drmGetDeviceNameFromFd2(drm_fd);
+		if (name == NULL) {
+			fprintf(stderr, "drmGetDeviceNameFromFd2 failed");
+			return -1;
+		}
+	}
+
+	int new_fd = open(name, O_RDWR | O_CLOEXEC);
+	if (new_fd < 0) {
+		fprintf(stderr, "Failed to open DRM node '%s'", name);
+		free(name);
+		return -1;
+	}
+
+	free(name);
+
+	// If we're using a DRM primary node and we are DRM master (e.g. because
+	// we're running under the DRM backend), we need to use the legacy DRM
+	// authentication mechanism to have the permission to manipulate DRM dumb
+	// buffers.
+	if (drmIsMaster(drm_fd) && drmGetNodeTypeFromFd(new_fd) == DRM_NODE_PRIMARY) {
+		drm_magic_t magic;
+		if (drmGetMagic(new_fd, &magic) < 0) {
+			fprintf(stderr, "drmGetMagic failed");
+			close(new_fd);
+			return -1;
+		}
+
+		if (drmAuthMagic(drm_fd, magic) < 0) {
+			fprintf(stderr, "drmAuthMagic failed");
+			close(new_fd);
+			return -1;
+		}
+	}
+
+	return new_fd;
+}
+
+struct wlr_allocator *wyo_allocator_autocreate(struct wlr_backend *backend,
+		struct wlr_renderer *renderer) {
+	uint32_t backend_caps = backend->buffer_caps;
+	uint32_t renderer_caps = renderer->render_buffer_caps;
+
+	// Note, drm_fd may be negative if unavailable
+	int drm_fd = wlr_backend_get_drm_fd(backend);
+	if (drm_fd < 0) {
+		drm_fd = wlr_renderer_get_drm_fd(renderer);
+	}
+
+	struct wlr_allocator *alloc = NULL;
+
+	uint32_t gbm_caps = WLR_BUFFER_CAP_DMABUF;
+	if ((backend_caps & gbm_caps) && (renderer_caps & gbm_caps)
+			&& drm_fd >= 0) {
+#if WLR_HAS_GBM_ALLOCATOR
+		fprintf(stderr, "Trying to create gbm allocator");
+		int gbm_fd = reopen_drm_node_core(drm_fd, true);
+		if (gbm_fd < 0) {
+			return NULL;
+		}
+		if ((alloc = wyo_gbm_allocator_create(gbm_fd)) != NULL) {
+			return alloc;
+		}
+		close(gbm_fd);
+		fprintf(stderr, "Failed to create gbm allocator");
+#else
+		fprintf(stderr, "Skipping gbm allocator: disabled at compile-time");
+#endif
+	}
+
+	uint32_t shm_caps = WLR_BUFFER_CAP_SHM | WLR_BUFFER_CAP_DATA_PTR;
+	if ((backend_caps & shm_caps) && (renderer_caps & shm_caps)) {
+		fprintf(stderr, "Trying to create shm allocator");
+		if ((alloc = wyo_shm_allocator_create()) != NULL) {
+			return alloc;
+		}
+		fprintf(stderr, "Failed to create shm allocator");
+	}
+
+	uint32_t drm_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_DATA_PTR;
+	if ((backend_caps & drm_caps) && (renderer_caps & drm_caps)
+			&& drm_fd >= 0 && drmIsMaster(drm_fd)) {
+		fprintf(stderr, "Trying to create drm dumb allocator");
+		int dumb_fd = reopen_drm_node_core(drm_fd, false);
+		if (dumb_fd < 0) {
+			return NULL;
+		}
+		if ((alloc = wyo_drm_dumb_allocator_create(dumb_fd)) != NULL) {
+			return alloc;
+		}
+		close(dumb_fd);
+		fprintf(stderr, "Failed to create drm dumb allocator");
+	}
+
+	uint32_t udmabuf_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
+	if ((backend_caps & udmabuf_caps) && (renderer_caps & udmabuf_caps) &&
+			drm_fd < 0) {
+#if WLR_HAS_UDMABUF_ALLOCATOR
+		fprintf(stderr, "Trying udmabuf allocator");
+		if ((alloc = wyo_udmabuf_allocator_create()) != NULL) {
+			return alloc;
+		}
+		fprintf(stderr, "Failed to create udmabuf allocator");
+#else
+		fprintf(stderr, "Skipping udmabuf allocator: disabled at compile-time");
+#endif
+	}
+
+	fprintf(stderr, "Failed to create allocator");
+	return NULL;
+}
+
+void wyo_allocator_destroy(struct wlr_allocator *alloc) {
+	if (alloc == NULL) {
+		return;
+	}
+	wl_signal_emit_mutable(&alloc->events.destroy, NULL);
+
+	assert(wl_list_empty(&alloc->events.destroy.listener_list));
+
+	alloc->impl->destroy(alloc);
+}
+
+struct wlr_buffer *wyo_allocator_create_buffer(struct wlr_allocator *alloc,
+		int width, int height, const struct wlr_drm_format *format) {
+	struct wlr_buffer *buffer =
+		alloc->impl->create_buffer(alloc, width, height, format);
+	if (buffer == NULL) {
+		return NULL;
+	}
+	if (alloc->buffer_caps & WLR_BUFFER_CAP_DATA_PTR) {
+		assert(buffer->impl->begin_data_ptr_access &&
+			buffer->impl->end_data_ptr_access);
+	}
+	if (alloc->buffer_caps & WLR_BUFFER_CAP_DMABUF) {
+		assert(buffer->impl->get_dmabuf);
+	}
+	if (alloc->buffer_caps & WLR_BUFFER_CAP_SHM) {
+		assert(buffer->impl->get_shm);
+	}
+	return buffer;
+}
+
+static const struct wlr_buffer_impl buffer_impl_gbm;
+
+static struct wlr_gbm_buffer *get_gbm_buffer_from_buffer_gbm(
+		struct wlr_buffer *wlr_buffer) {
+	assert(wlr_buffer->impl == &buffer_impl_gbm);
+	struct wlr_gbm_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	return buffer;
+}
+
+static bool export_gbm_bo_gbm(struct gbm_bo *bo,
+		struct wlr_dmabuf_attributes *out) {
+	struct wlr_dmabuf_attributes attribs = {0};
+
+	attribs.n_planes = gbm_bo_get_plane_count(bo);
+	if (attribs.n_planes > WLR_DMABUF_MAX_PLANES) {
+		fprintf(stderr, "GBM BO contains too many planes (%d)",
+			attribs.n_planes);
+		return false;
+	}
+
+	attribs.width = gbm_bo_get_width(bo);
+	attribs.height = gbm_bo_get_height(bo);
+	attribs.format = gbm_bo_get_format(bo);
+	attribs.modifier = gbm_bo_get_modifier(bo);
+
+	int i;
+	for (i = 0; i < attribs.n_planes; ++i) {
+		attribs.fd[i] = gbm_bo_get_fd_for_plane(bo, i);
+		if (attribs.fd[i] < 0) {
+			fprintf(stderr, "gbm_bo_get_fd_for_plane failed");
+			goto error_fd;
+		}
+
+		attribs.offset[i] = gbm_bo_get_offset(bo, i);
+		attribs.stride[i] = gbm_bo_get_stride_for_plane(bo, i);
+	}
+
+	*out = attribs;
+	return true;
+
+error_fd:
+	for (int j = 0; j < i; ++j) {
+		close(attribs.fd[j]);
+	}
+	return false;
+}
+
+static struct wlr_gbm_buffer *create_buffer_gbm(struct wlr_gbm_allocator *alloc,
+		int width, int height, const struct wlr_drm_format *format) {
+	struct gbm_device *gbm_device = alloc->gbm_device;
+
+	assert(format->len > 0);
+
+	bool has_modifier = true;
+	uint64_t fallback_modifier = DRM_FORMAT_MOD_INVALID;
+	errno = 0;
+	struct gbm_bo *bo = gbm_bo_create_with_modifiers(gbm_device, width, height,
+		format->format, format->modifiers, format->len);
+	if (bo == NULL) {
+		uint32_t usage = GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING;
+		if (format->len == 1 &&
+				format->modifiers[0] == DRM_FORMAT_MOD_LINEAR) {
+			usage |= GBM_BO_USE_LINEAR;
+			fallback_modifier = DRM_FORMAT_MOD_LINEAR;
+		} else if (!wyo_drm_format_has(format, DRM_FORMAT_MOD_INVALID)) {
+			// If the format doesn't accept an implicit modifier, bail out.
+			fprintf(stderr, "gbm_bo_create_with_modifiers failed");
+			return NULL;
+		}
+		errno = 0;
+		bo = gbm_bo_create(gbm_device, width, height, format->format, usage);
+		has_modifier = false;
+	}
+	if (bo == NULL) {
+		fprintf(stderr, "gbm_bo_create failed");
+		return NULL;
+	}
+
+	struct wlr_gbm_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		gbm_bo_destroy(bo);
+		return NULL;
+	}
+	wlr_buffer_init(&buffer->base, &buffer_impl_gbm, width, height);
+	buffer->gbm_bo = bo;
+
+	if (!export_gbm_bo_gbm(bo, &buffer->dmabuf)) {
+		free(buffer);
+		gbm_bo_destroy(bo);
+		return NULL;
+	}
+
+	// If the buffer has been allocated with an implicit modifier, make sure we
+	// don't populate the modifier field: other parts of the stack may not
+	// understand modifiers, and they can't strip the modifier.
+	if (!has_modifier) {
+		buffer->dmabuf.modifier = fallback_modifier;
+	}
+
+	wl_list_insert(&alloc->buffers, &buffer->link);
+
+	char *format_name = drmGetFormatName(buffer->dmabuf.format);
+	char *modifier_name = drmGetFormatModifierName(buffer->dmabuf.modifier);
+	fprintf(stderr, "Allocated %dx%d GBM buffer "
+		"with format %s (0x%08"PRIX32"), modifier %s (0x%016"PRIX64")",
+		buffer->base.width, buffer->base.height,
+		format_name ? format_name : "<unknown>", buffer->dmabuf.format,
+		modifier_name ? modifier_name : "<unknown>", buffer->dmabuf.modifier);
+	free(format_name);
+	free(modifier_name);
+
+	return buffer;
+}
+
+static void buffer_destroy_gbm(struct wlr_buffer *wlr_buffer) {
+	struct wlr_gbm_buffer *buffer = get_gbm_buffer_from_buffer_gbm(wlr_buffer);
+
+	wlr_buffer_finish(wlr_buffer);
+
+	wlr_dmabuf_attributes_finish(&buffer->dmabuf);
+	if (buffer->gbm_bo != NULL) {
+		gbm_bo_destroy(buffer->gbm_bo);
+	}
+	wl_list_remove(&buffer->link);
+	free(buffer);
+}
+
+static bool buffer_get_dmabuf_gbm(struct wlr_buffer *wlr_buffer,
+		struct wlr_dmabuf_attributes *attribs) {
+	struct wlr_gbm_buffer *buffer =
+		get_gbm_buffer_from_buffer_gbm(wlr_buffer);
+	*attribs = buffer->dmabuf;
+	return true;
+}
+
+static const struct wlr_buffer_impl buffer_impl_gbm = {
+	.destroy = buffer_destroy_gbm,
+	.get_dmabuf = buffer_get_dmabuf_gbm,
+};
+
+static const struct wlr_allocator_interface allocator_impl_gbm;
+
+static struct wlr_gbm_allocator *get_gbm_alloc_from_alloc_gbm(
+		struct wlr_allocator *wlr_alloc) {
+	assert(wlr_alloc->impl == &allocator_impl_gbm);
+	struct wlr_gbm_allocator *alloc = wl_container_of(wlr_alloc, alloc, base);
+	return alloc;
+}
+
+struct wlr_allocator *wyo_gbm_allocator_create(int fd) {
+	uint64_t cap;
+	if (drmGetCap(fd, DRM_CAP_PRIME, &cap) ||
+			!(cap & DRM_PRIME_CAP_EXPORT)) {
+		fprintf(stderr, "PRIME export not supported");
+		return NULL;
+	}
+
+	struct wlr_gbm_allocator *alloc = calloc(1, sizeof(*alloc));
+	if (alloc == NULL) {
+		return NULL;
+	}
+	wyo_allocator_init(&alloc->base, &allocator_impl_gbm, WLR_BUFFER_CAP_DMABUF);
+
+	alloc->fd = fd;
+	wl_list_init(&alloc->buffers);
+
+	alloc->gbm_device = gbm_create_device(fd);
+	if (alloc->gbm_device == NULL) {
+		fprintf(stderr, "gbm_create_device failed");
+		free(alloc);
+		return NULL;
+	}
+
+	fprintf(stderr, "Created GBM allocator with backend %s",
+		gbm_device_get_backend_name(alloc->gbm_device));
+	char *drm_name = drmGetDeviceNameFromFd2(fd);
+	fprintf(stderr, "Using DRM node %s", drm_name);
+	free(drm_name);
+
+	return &alloc->base;
+}
+
+static void allocator_destroy_gbm(struct wlr_allocator *wlr_alloc) {
+	struct wlr_gbm_allocator *alloc = get_gbm_alloc_from_alloc_gbm(wlr_alloc);
+
+	// The gbm_bo objects need to be destroyed before the gbm_device
+	struct wlr_gbm_buffer *buf, *buf_tmp;
+	wl_list_for_each_safe(buf, buf_tmp, &alloc->buffers, link) {
+		gbm_bo_destroy(buf->gbm_bo);
+		buf->gbm_bo = NULL;
+		wl_list_remove(&buf->link);
+		wl_list_init(&buf->link);
+	}
+
+	gbm_device_destroy(alloc->gbm_device);
+	close(alloc->fd);
+	free(alloc);
+}
+
+static struct wlr_buffer *allocator_create_buffer_gbm(
+		struct wlr_allocator *wlr_alloc, int width, int height,
+		const struct wlr_drm_format *format) {
+	struct wlr_gbm_allocator *alloc = get_gbm_alloc_from_alloc_gbm(wlr_alloc);
+	struct wlr_gbm_buffer *buffer = create_buffer_gbm(alloc, width, height, format);
+	if (buffer == NULL) {
+		return NULL;
+	}
+	return &buffer->base;
+}
+
+static const struct wlr_allocator_interface allocator_impl_gbm = {
+	.destroy = allocator_destroy_gbm,
+	.create_buffer = allocator_create_buffer_gbm,
+};
+
+static const struct wlr_buffer_impl buffer_impl_shm_alloc;
+
+static struct wyo_shm_allocator_buffer *shm_buffer_from_buffer_shm_alloc(
+		struct wlr_buffer *wlr_buffer) {
+	assert(wlr_buffer->impl == &buffer_impl_shm_alloc);
+	struct wyo_shm_allocator_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	return buffer;
+}
+
+static void buffer_destroy_shm_alloc(struct wlr_buffer *wlr_buffer) {
+	struct wyo_shm_allocator_buffer *buffer = shm_buffer_from_buffer_shm_alloc(wlr_buffer);
+	wlr_buffer_finish(wlr_buffer);
+	munmap(buffer->data, buffer->size);
+	close(buffer->shm.fd);
+	free(buffer);
+}
+
+static bool buffer_get_shm_shm_alloc(struct wlr_buffer *wlr_buffer,
+		struct wlr_shm_attributes *shm) {
+	struct wyo_shm_allocator_buffer *buffer = shm_buffer_from_buffer_shm_alloc(wlr_buffer);
+	*shm = buffer->shm;
+	return true;
+}
+
+static bool shm_buffer_begin_data_ptr_access_shm_alloc(struct wlr_buffer *wlr_buffer,
+		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+	struct wyo_shm_allocator_buffer *buffer = shm_buffer_from_buffer_shm_alloc(wlr_buffer);
+	*data = buffer->data;
+	*format = buffer->shm.format;
+	*stride = buffer->shm.stride;
+	return true;
+}
+
+static void shm_buffer_end_data_ptr_access_shm_alloc(struct wlr_buffer *wlr_buffer) {
+	// This space is intentionally left blank
+}
+
+static const struct wlr_buffer_impl buffer_impl_shm_alloc = {
+	.destroy = buffer_destroy_shm_alloc,
+	.get_shm = buffer_get_shm_shm_alloc,
+	.begin_data_ptr_access = shm_buffer_begin_data_ptr_access_shm_alloc,
+	.end_data_ptr_access = shm_buffer_end_data_ptr_access_shm_alloc,
+};
+
+static struct wlr_buffer *allocator_create_buffer_shm_alloc(
+		struct wlr_allocator *wlr_allocator, int width, int height,
+		const struct wlr_drm_format *format) {
+	const struct wlr_pixel_format_info *info =
+		drm_get_pixel_format_info(format->format);
+	if (info == NULL) {
+		fprintf(stderr, "Unsupported pixel format 0x%"PRIX32, format->format);
+		return NULL;
+	}
+
+	struct wyo_shm_allocator_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		return NULL;
+	}
+	wlr_buffer_init(&buffer->base, &buffer_impl_shm_alloc, width, height);
+
+	// TODO: consider using a single file for multiple buffers
+	int stride = pixel_format_info_min_stride(info, width); // TODO: align?
+	buffer->size = stride * height;
+	buffer->shm.fd = allocate_shm_file(buffer->size);
+	if (buffer->shm.fd < 0) {
+		free(buffer);
+		return NULL;
+	}
+
+	buffer->shm.format = format->format;
+	buffer->shm.width = width;
+	buffer->shm.height = height;
+	buffer->shm.stride = stride;
+	buffer->shm.offset = 0;
+
+	buffer->data = mmap(NULL, buffer->size, PROT_READ | PROT_WRITE, MAP_SHARED,
+		buffer->shm.fd, 0);
+	if (buffer->data == MAP_FAILED) {
+		fprintf(stderr, "mmap failed");
+		close(buffer->shm.fd);
+		free(buffer);
+		return NULL;
+	}
+
+	return &buffer->base;
+}
+
+static void allocator_destroy_shm_alloc(struct wlr_allocator *wlr_allocator) {
+	free(wlr_allocator);
+}
+
+static const struct wlr_allocator_interface allocator_impl_shm_alloc = {
+	.destroy = allocator_destroy_shm_alloc,
+	.create_buffer = allocator_create_buffer_shm_alloc,
+};
+
+struct wlr_allocator *wyo_shm_allocator_create(void) {
+	struct wlr_shm_allocator *allocator = calloc(1, sizeof(*allocator));
+	if (allocator == NULL) {
+		return NULL;
+	}
+	wyo_allocator_init(&allocator->base, &allocator_impl_shm_alloc,
+		WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM);
+
+	fprintf(stderr, "Created shm allocator");
+	return &allocator->base;
+}
+
+static const struct wlr_buffer_impl buffer_impl_dumb;
+
+static struct wlr_drm_dumb_buffer *drm_dumb_buffer_from_buffer_dumb(
+		struct wlr_buffer *wlr_buf) {
+	assert(wlr_buf->impl == &buffer_impl_dumb);
+	struct wlr_drm_dumb_buffer *buf = wl_container_of(wlr_buf, buf, base);
+	return buf;
+}
+
+static struct wlr_drm_dumb_buffer *create_buffer_dumb(
+		struct wlr_drm_dumb_allocator *alloc, int width, int height,
+		const struct wlr_drm_format *format) {
+	if (!wyo_drm_format_has(format, DRM_FORMAT_MOD_INVALID) &&
+			!wyo_drm_format_has(format, DRM_FORMAT_MOD_LINEAR)) {
+		fprintf(stderr, "DRM dumb allocator only supports INVALID and "
+			"LINEAR modifiers");
+		return NULL;
+	}
+
+	const struct wlr_pixel_format_info *info =
+		drm_get_pixel_format_info(format->format);
+	if (info == NULL) {
+		fprintf(stderr, "DRM format 0x%"PRIX32" not supported",
+			format->format);
+		return NULL;
+	} else if (pixel_format_info_pixels_per_block(info) != 1) {
+		fprintf(stderr, "Block formats are not supported");
+		return NULL;
+	}
+
+	struct wlr_drm_dumb_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		return NULL;
+	}
+	wlr_buffer_init(&buffer->base, &buffer_impl_dumb, width, height);
+	wl_list_insert(&alloc->buffers, &buffer->link);
+
+	buffer->drm_fd = alloc->drm_fd;
+
+	uint32_t bpp = 8 * info->bytes_per_block;
+	if (drmModeCreateDumbBuffer(alloc->drm_fd, width, height, bpp, 0,
+			&buffer->handle, &buffer->stride, &buffer->size) != 0) {
+		fprintf(stderr, "Failed to create DRM dumb buffer");
+		goto create_destroy;
+	}
+
+	buffer->width = width;
+	buffer->height = height;
+	buffer->format = format->format;
+
+	uint64_t offset;
+	if (drmModeMapDumbBuffer(alloc->drm_fd, buffer->handle, &offset) != 0) {
+		fprintf(stderr, "Failed to map DRM dumb buffer");
+		goto create_destroy;
+	}
+
+	buffer->data = mmap(NULL, buffer->size, PROT_READ | PROT_WRITE, MAP_SHARED,
+		alloc->drm_fd, offset);
+	if (buffer->data == MAP_FAILED) {
+		fprintf(stderr, "Failed to mmap DRM dumb buffer");
+		goto create_destroy;
+	}
+
+	memset(buffer->data, 0, buffer->size);
+
+	int prime_fd;
+	if (drmPrimeHandleToFD(alloc->drm_fd, buffer->handle, DRM_CLOEXEC,
+			&prime_fd) != 0) {
+		fprintf(stderr, "Failed to get PRIME handle from GEM handle");
+		goto create_destroy;
+	}
+
+	buffer->dmabuf = (struct wlr_dmabuf_attributes){
+		.width = buffer->width,
+		.height = buffer->height,
+		.format = format->format,
+		.modifier = DRM_FORMAT_MOD_LINEAR,
+		.n_planes = 1,
+		.offset[0] = 0,
+		.stride[0] = buffer->stride,
+		.fd[0] = prime_fd,
+	};
+
+	fprintf(stderr, "Allocated %"PRIu32"x%"PRIu32" DRM dumb buffer",
+			buffer->width, buffer->height);
+
+	return buffer;
+
+create_destroy:
+	wlr_buffer_drop(&buffer->base);
+	return NULL;
+}
+
+static bool drm_dumb_buffer_begin_data_ptr_access_dumb(struct wlr_buffer *wlr_buffer,
+		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+	struct wlr_drm_dumb_buffer *buf = drm_dumb_buffer_from_buffer_dumb(wlr_buffer);
+	*data = buf->data;
+	*stride = buf->stride;
+	*format = buf->format;
+	return true;
+}
+
+static void drm_dumb_buffer_end_data_ptr_access_dumb(struct wlr_buffer *wlr_buffer) {
+	// This space is intentionally left blank
+}
+
+static bool buffer_get_dmabuf_dumb(struct wlr_buffer *wlr_buffer,
+		struct wlr_dmabuf_attributes *attribs) {
+	struct wlr_drm_dumb_buffer *buf = drm_dumb_buffer_from_buffer_dumb(wlr_buffer);
+	*attribs = buf->dmabuf;
+	return true;
+}
+
+static void buffer_destroy_dumb(struct wlr_buffer *wlr_buffer) {
+	struct wlr_drm_dumb_buffer *buf = drm_dumb_buffer_from_buffer_dumb(wlr_buffer);
+
+	wlr_buffer_finish(wlr_buffer);
+
+	if (buf->data) {
+		munmap(buf->data, buf->size);
+	}
+
+	wlr_dmabuf_attributes_finish(&buf->dmabuf);
+
+	if (buf->drm_fd >= 0) {
+		if (drmModeDestroyDumbBuffer(buf->drm_fd, buf->handle) != 0) {
+			fprintf(stderr, "Failed to destroy DRM dumb buffer");
+		}
+	}
+
+	wl_list_remove(&buf->link);
+	free(buf);
+}
+
+static const struct wlr_buffer_impl buffer_impl_dumb = {
+	.destroy = buffer_destroy_dumb,
+	.get_dmabuf = buffer_get_dmabuf_dumb,
+	.begin_data_ptr_access = drm_dumb_buffer_begin_data_ptr_access_dumb,
+	.end_data_ptr_access = drm_dumb_buffer_end_data_ptr_access_dumb,
+};
+
+static const struct wlr_allocator_interface allocator_impl_dumb;
+
+static struct wlr_drm_dumb_allocator *drm_dumb_alloc_from_alloc_dumb(
+		struct wlr_allocator *wlr_alloc) {
+	assert(wlr_alloc->impl == &allocator_impl_dumb);
+	struct wlr_drm_dumb_allocator *alloc = wl_container_of(wlr_alloc, alloc, base);
+	return alloc;
+}
+
+static struct wlr_buffer *allocator_create_buffer_dumb(
+		struct wlr_allocator *wlr_alloc, int width, int height,
+		const struct wlr_drm_format *drm_format) {
+	struct wlr_drm_dumb_allocator *alloc = drm_dumb_alloc_from_alloc_dumb(wlr_alloc);
+	struct wlr_drm_dumb_buffer *buffer = create_buffer_dumb(alloc, width, height,
+			drm_format);
+	if (buffer == NULL) {
+		return NULL;
+	}
+	return &buffer->base;
+}
+
+static void allocator_destroy_dumb(struct wlr_allocator *wlr_alloc) {
+	struct wlr_drm_dumb_allocator *alloc = drm_dumb_alloc_from_alloc_dumb(wlr_alloc);
+
+	struct wlr_drm_dumb_buffer *buf, *buf_tmp;
+	wl_list_for_each_safe(buf, buf_tmp, &alloc->buffers, link) {
+		buf->drm_fd = -1;
+		wl_list_remove(&buf->link);
+		wl_list_init(&buf->link);
+	}
+
+	close(alloc->drm_fd);
+	free(alloc);
+}
+
+static const struct wlr_allocator_interface allocator_impl_dumb = {
+	.create_buffer = allocator_create_buffer_dumb,
+	.destroy = allocator_destroy_dumb,
+};
+
+struct wlr_allocator *wyo_drm_dumb_allocator_create(int drm_fd) {
+	if (drmGetNodeTypeFromFd(drm_fd) != DRM_NODE_PRIMARY) {
+		fprintf(stderr, "Cannot use DRM dumb buffers with non-primary DRM FD");
+		return NULL;
+	}
+
+	uint64_t has_dumb = 0;
+	if (drmGetCap(drm_fd, DRM_CAP_DUMB_BUFFER, &has_dumb) < 0) {
+		fprintf(stderr, "Failed to get DRM capabilities");
+		return NULL;
+	}
+
+	if (has_dumb == 0) {
+		fprintf(stderr, "DRM dumb buffers not supported");
+		return NULL;
+	}
+
+	struct wlr_drm_dumb_allocator *alloc = calloc(1, sizeof(*alloc));
+	if (alloc == NULL) {
+		return NULL;
+	}
+	wyo_allocator_init(&alloc->base, &allocator_impl_dumb,
+		WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_DMABUF);
+
+	alloc->drm_fd = drm_fd;
+	wl_list_init(&alloc->buffers);
+
+	fprintf(stderr, "Created DRM dumb allocator");
+	return &alloc->base;
+}
+
+#undef _POSIX_C_SOURCE
+
+#include <drm_fourcc.h>
+#include <fcntl.h>
+#include <linux/udmabuf.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/drm_format_set.h>
+#include <wlr/util/log.h>
+
+
+static bool buffer_get_shm_udmabuf(struct wlr_buffer *wlr_buffer, struct wlr_shm_attributes *shm) {
+	struct wlr_udmabuf_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	*shm = buffer->shm;
+	return true;
+}
+
+static bool buffer_get_dmabuf_udmabuf(struct wlr_buffer *wlr_buffer, struct wlr_dmabuf_attributes *dmabuf) {
+	struct wlr_udmabuf_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	*dmabuf = buffer->dmabuf;
+	return true;
+}
+
+static void buffer_destroy_udmabuf(struct wlr_buffer *wlr_buffer) {
+	struct wlr_udmabuf_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	wlr_buffer_finish(wlr_buffer);
+	wlr_dmabuf_attributes_finish(&buffer->dmabuf);
+	close(buffer->shm.fd);
+	free(buffer);
+}
+
+static const struct wlr_buffer_impl buffer_impl_udmabuf = {
+	.destroy = buffer_destroy_udmabuf,
+	.get_shm = buffer_get_shm_udmabuf,
+	.get_dmabuf = buffer_get_dmabuf_udmabuf,
+};
+
+static struct wlr_buffer *allocator_create_buffer_udmabuf(
+		struct wlr_allocator *wlr_allocator, int width, int height,
+		const struct wlr_drm_format *format) {
+	struct wlr_udmabuf_allocator *allocator = wl_container_of(wlr_allocator, allocator, base);
+
+	const struct wlr_pixel_format_info *info =
+		drm_get_pixel_format_info(format->format);
+	if (info == NULL) {
+		fprintf(stderr, "Unsupported pixel format 0x%"PRIX32, format->format);
+		return NULL;
+	}
+
+	long page_size = sysconf(_SC_PAGE_SIZE);
+	if (page_size == -1) {
+		fprintf(stderr, "Failed to query page size");
+		return NULL;
+	}
+
+	struct wlr_udmabuf_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		return NULL;
+	}
+	wlr_buffer_init(&buffer->base, &buffer_impl_udmabuf, width, height);
+
+	// TODO: consider using a single file for multiple buffers
+	int stride = pixel_format_info_min_stride(info, width); // TODO: align?
+	size_t size = stride * height;
+	if (size % page_size != 0) {
+		size += page_size - (size % page_size);
+	}
+
+	int memfd = memfd_create("wlroots", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+	if (memfd < 0) {
+		fprintf(stderr, "memfd_create() failed");
+		goto err_buffer;
+	}
+
+	if (ftruncate(memfd, size) < 0) {
+		fprintf(stderr, "ftruncate() failed");
+		goto err_memfd;
+	}
+
+	if (fcntl(memfd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK) < 0) {
+		fprintf(stderr, "fcntl(F_ADD_SEALS) failed");
+		goto err_memfd;
+	}
+
+	struct udmabuf_create udmabuf_create = {
+		.memfd = memfd,
+		.flags = UDMABUF_FLAGS_CLOEXEC,
+		.offset = 0,
+		.size = size,
+	};
+	int dmabuf_fd = ioctl(allocator->fd, UDMABUF_CREATE, &udmabuf_create);
+	if (dmabuf_fd < 0) {
+		fprintf(stderr, "ioctl(UDMABUF_CREATE) failed");
+		goto err_memfd;
+	}
+
+	buffer->size = size;
+	buffer->shm = (struct wlr_shm_attributes){
+		.width = width,
+		.height = height,
+		.format = format->format,
+		.offset = 0,
+		.stride = stride,
+		.fd = memfd,
+	};
+	buffer->dmabuf = (struct wlr_dmabuf_attributes){
+		.width = width,
+		.height = height,
+		.format = format->format,
+		.modifier = DRM_FORMAT_MOD_LINEAR,
+		.n_planes = 1,
+		.offset[0] = 0,
+		.stride[0] = stride,
+		.fd[0] = dmabuf_fd,
+	};
+
+	return &buffer->base;
+
+err_memfd:
+	close(memfd);
+err_buffer:
+	free(buffer);
+	return NULL;
+}
+
+static void allocator_destroy_udmabuf(struct wlr_allocator *wlr_allocator) {
+	struct wlr_udmabuf_allocator *allocator = wl_container_of(wlr_allocator, allocator, base);
+	close(allocator->fd);
+	free(allocator);
+}
+
+static const struct wlr_allocator_interface allocator_impl_udmabuf = {
+	.destroy = allocator_destroy_udmabuf,
+	.create_buffer = allocator_create_buffer_udmabuf,
+};
+
+struct wlr_allocator *wyo_udmabuf_allocator_create(void) {
+	int fd = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		fprintf(stderr, "Failed to open /dev/udmabuf");
+		return NULL;
+	}
+
+	struct wlr_udmabuf_allocator *allocator = calloc(1, sizeof(*allocator));
+	if (allocator == NULL) {
+		close(fd);
+		return NULL;
+	}
+	wyo_allocator_init(&allocator->base, &allocator_impl_udmabuf,
+		WLR_BUFFER_CAP_SHM | WLR_BUFFER_CAP_DMABUF);
+
+	allocator->fd = fd;
+
+	return &allocator->base;
 }
 
 #pragma GCC diagnostic pop

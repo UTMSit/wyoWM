@@ -95,12 +95,12 @@ bool wallpaper_load_file(
         const struct wlr_drm_format *format = wyo_drm_format_set_get(formats, DRM_FORMAT_ARGB8888);
         if (!format) format = wyo_drm_format_set_get(formats, DRM_FORMAT_XRGB8888);
         if (format) {
-            buf = wlr_allocator_create_buffer(allocator, w, h, format);
+            buf = wyo_allocator_create_buffer(allocator, w, h, format);
         }
     }
 
     if (!buf) {
-        fprintf(stderr, "wyoWM: wallpaper: wlr_allocator_create_buffer failed\n");
+        fprintf(stderr, "wyoWM: wallpaper: wyo_allocator_create_buffer failed\n");
         wyo_texture_destroy(texture);
         return false;
     }

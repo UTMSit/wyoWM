@@ -1137,7 +1137,7 @@ bool server_init(Server *server) {
     if (!server->renderer) return false;
     wyo_renderer_init_wl_display(server->renderer, server->display);
 
-    server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
+    server->allocator = wyo_allocator_autocreate(server->backend, server->renderer);
     if (!server->allocator) return false;
 
     if (!wyo_linux_dmabuf_v1_create_with_renderer(server->display, 4, server->renderer)) {
