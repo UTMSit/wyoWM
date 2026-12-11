@@ -11598,7 +11598,7 @@ bool wyo_backend_test(struct wlr_backend *backend,
 	for (size_t i = 0; i < states_len; i++) {
 		const struct wlr_backend_output_state *state = &states[i];
 		assert(state->output->backend == backend);
-		if (!wyo_output_test_state(states[i].output, &state->base)) {
+		if (!wyo_output_test_state((struct wyo_output *)states[i].output, (struct wyo_output_state *)&state->base)) {
 			return false;
 		}
 	}
@@ -11611,7 +11611,7 @@ bool wyo_backend_commit(struct wlr_backend *backend,
 	if (!backend->impl->commit) {
 		for (size_t i = 0; i < states_len; i++) {
 			const struct wlr_backend_output_state *state = &states[i];
-			if (!wyo_output_commit_state(state->output, &state->base)) {
+			if (!wyo_output_commit_state((struct wyo_output *)state->output, (struct wyo_output_state *)&state->base)) {
 				return false;
 			}
 		}
