@@ -495,3 +495,16 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Strict build green, harness 5/5. wyowm 752,816 B; wlr_* 82 -> 51.
 - Next: egl.c, gles2/*, allocator/* (gbm/shm/drm_dumb/udmabuf),
   pixman renderer, wlr_shm.c; then backends.
+
+## Update 38 - EGL ported
+
+- render/egl.c + private types from include/render/egl.h ported
+  into src/render.c/.h (wyo_egl_*; struct wlr_egl tag kept).
+  Needs <EGL/eglext.h> for the PFN typedefs and <gbm.h>.
+- wyo_egl_get_display/get_context now ours; the create_* functions
+  are currently LTO-eliminated (only the lib GLES2 renderer uses
+  its own copies) until the GLES2 port references them.
+- Strict build green; harness 5/5 (one flake: test_win socket
+  race "no display", passed on rerun). wyowm 753,000 B; wlr_* 51 -> 49.
+- Next: gles2/{renderer,texture,pass,pixel_format}.c, then
+  allocator/* and pixman renderer, then wlr_shm.c.

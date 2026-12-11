@@ -830,4 +830,101 @@ void matrix_invert(float out[9], float m[9]);
 bool wyo_env_parse_bool_common(const char *option);
 size_t wyo_env_parse_switch_common(const char *option, const char **switches);
 void wyo_color_transfer_function_get_default_luminance(enum wlr_color_transfer_function tf, struct wlr_color_luminances *lum);
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <wlr/util/log.h>
+/* EGL types, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wlr_egl {
+	EGLDisplay display;
+	EGLContext context;
+	EGLDeviceEXT device; // may be EGL_NO_DEVICE_EXT
+	struct gbm_device *gbm_device;
+
+	struct {
+		// Display extensions
+		bool KHR_image_base;
+		bool EXT_image_dma_buf_import;
+		bool EXT_image_dma_buf_import_modifiers;
+		bool IMG_context_priority;
+		bool EXT_create_context_robustness;
+
+		// Device extensions
+		bool EXT_device_drm;
+		bool EXT_device_drm_render_node;
+
+		// Client extensions
+		bool EXT_device_query;
+		bool KHR_platform_gbm;
+		bool EXT_platform_device;
+		bool KHR_display_reference;
+	} exts;
+
+	struct {
+		PFNEGLGETPLATFORMDISPLAYEXTPROC eglGetPlatformDisplayEXT;
+		PFNEGLCREATEIMAGEKHRPROC eglCreateImageKHR;
+		PFNEGLDESTROYIMAGEKHRPROC eglDestroyImageKHR;
+		PFNEGLQUERYDMABUFFORMATSEXTPROC eglQueryDmaBufFormatsEXT;
+		PFNEGLQUERYDMABUFMODIFIERSEXTPROC eglQueryDmaBufModifiersEXT;
+		PFNEGLDEBUGMESSAGECONTROLKHRPROC eglDebugMessageControlKHR;
+		PFNEGLQUERYDISPLAYATTRIBEXTPROC eglQueryDisplayAttribEXT;
+		PFNEGLQUERYDEVICESTRINGEXTPROC eglQueryDeviceStringEXT;
+		PFNEGLQUERYDEVICESEXTPROC eglQueryDevicesEXT;
+		PFNEGLCREATESYNCKHRPROC eglCreateSyncKHR;
+		PFNEGLDESTROYSYNCKHRPROC eglDestroySyncKHR;
+		PFNEGLDUPNATIVEFENCEFDANDROIDPROC eglDupNativeFenceFDANDROID;
+		PFNEGLWAITSYNCKHRPROC eglWaitSyncKHR;
+	} procs;
+
+	bool has_modifiers;
+	struct wlr_drm_format_set dmabuf_texture_formats;
+	struct wlr_drm_format_set dmabuf_render_formats;
+};
+
+struct wyo_egl_context {
+	EGLDisplay display;
+	EGLContext context;
+	EGLSurface draw_surface;
+	EGLSurface read_surface;
+};
+
+
+struct wlr_egl *wyo_egl_create_with_drm_fd(int drm_fd);
+
+
+void wyo_egl_destroy(struct wlr_egl *egl);
+
+
+EGLImageKHR wyo_egl_create_image_from_dmabuf(struct wlr_egl *egl,
+	struct wlr_dmabuf_attributes *attributes, bool *external_only);
+
+
+const struct wlr_drm_format_set *wyo_egl_get_dmabuf_texture_formats(
+	struct wlr_egl *egl);
+
+const struct wlr_drm_format_set *wyo_egl_get_dmabuf_render_formats(
+	struct wlr_egl *egl);
+
+
+bool wyo_egl_destroy_image(struct wlr_egl *egl, EGLImageKHR image);
+
+int wyo_egl_dup_drm_fd(struct wlr_egl *egl);
+
+
+bool wyo_egl_restore_context(struct wyo_egl_context *context);
+
+
+bool wyo_egl_make_current(struct wlr_egl *egl, struct wyo_egl_context *save_context);
+
+bool wyo_egl_unset_current(struct wlr_egl *egl);
+
+EGLSyncKHR wyo_egl_create_sync(struct wlr_egl *egl, int fence_fd);
+
+void wyo_egl_destroy_sync(struct wlr_egl *egl, EGLSyncKHR sync);
+
+int wyo_egl_dup_fence_fd(struct wlr_egl *egl, EGLSyncKHR sync);
+
+bool wyo_egl_wait_sync(struct wlr_egl *egl, EGLSyncKHR sync);
+EGLDisplay wyo_egl_get_display(struct wlr_egl *egl);
+EGLContext wyo_egl_get_context(struct wlr_egl *egl);
 #endif
