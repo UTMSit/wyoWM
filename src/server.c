@@ -1137,7 +1137,7 @@ bool server_init(Server *server) {
     server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
     if (!server->allocator) return false;
 
-    if (!wlr_linux_dmabuf_v1_create_with_renderer(server->display, 4, server->renderer)) {
+    if (false && !wlr_linux_dmabuf_v1_create_with_renderer(server->display, 4, server->renderer)) {
     }
 
     wyo_tearing_control_manager_create(server->display, 1);

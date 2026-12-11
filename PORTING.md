@@ -314,3 +314,11 @@ surface created by OUR compositor asserts.
 Next required port: wlr_linux_dmabuf_v1 (renderer-coupled: dmabuf
 feedback/allocator) - that is the last surface-resource consumer on
 the Xwayland path.
+
+## Update 25 - linux-dmabuf was NOT the assert source
+
+With wlr_linux_dmabuf_v1_create disabled the same
+wlr_surface_from_resource assert still aborts when the Xwayland
+surface maps. Another still-linked wlroots entry point is validating
+our surface. Candidates are whatever server.c still creates from
+libwlroots (check the wlr_*_create calls that remain).
