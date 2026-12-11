@@ -476,3 +476,22 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Strict build green, harness 5/5. wyowm 743,088 B; wlr_* 95 -> 82.
 - Next: texture/pass/swapchain/drm_format_set/color/drm_syncobj,
   then gles2/egl/allocator, then wlr_shm.
+
+## Update 37 - renderer core ported
+
+- render/{drm_format_set,color,color_lcms2,drm_syncobj,
+  drm_syncobj_merger,wlr_texture,pass,swapchain,wlr_renderer}.c
+  and util/{env,matrix}.c ported into src/render.c/.h
+  (wyo_texture_*/wyo_renderer_*/wyo_render_pass_*/wyo_swapchain_*/
+  wyo_drm_format_*/wyo_drm_syncobj_*/wyo_color_*; struct tags kept).
+- lcms2 added to UMK PKG_MODULES (system lib, as with libdrm etc).
+- Duplicate drm_format helpers previously added to server.c for the
+  linux-dmabuf port removed (now provided by render.c).
+- Bridges kept: gles2/vulkan/pixman renderer creation and
+  wlr_renderer_is_gles2 still from libwlroots (removed with the
+  gles2/egl port, next); wl_shm still lib (wlr_shm_create_with_
+  renderer via wyo_renderer_init_wl_display); wyo_renderer_init_
+  wl_display now ours and calls our wyo_linux_dmabuf_v1.
+- Strict build green, harness 5/5. wyowm 752,816 B; wlr_* 82 -> 51.
+- Next: egl.c, gles2/*, allocator/* (gbm/shm/drm_dumb/udmabuf),
+  pixman renderer, wlr_shm.c; then backends.

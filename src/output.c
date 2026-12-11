@@ -28,14 +28,12 @@
 #include "listener.h"
 
 /* Bridges to wlroots renderer-private helpers (removed when the renderer is ported in-tree). */
-const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_renderer *renderer);
-void wlr_drm_format_init(struct wlr_drm_format *fmt, uint32_t format);
-bool wlr_drm_format_has(const struct wlr_drm_format *fmt, uint64_t modifier);
-bool wlr_drm_format_add(struct wlr_drm_format *fmt, uint64_t modifier);
-bool wlr_drm_format_copy(struct wlr_drm_format *dst, const struct wlr_drm_format *src);
-bool wlr_drm_format_intersect(struct wlr_drm_format *dst, const struct wlr_drm_format *a, const struct wlr_drm_format *b);
-struct wlr_color_luminances;
-void wlr_color_transfer_function_get_default_luminance(int tf, struct wlr_color_luminances *lum);
+const struct wlr_drm_format_set *wyo_renderer_get_render_formats(struct wlr_renderer *renderer);
+void wyo_drm_format_init(struct wlr_drm_format *fmt, uint32_t format);
+bool wyo_drm_format_has(const struct wlr_drm_format *fmt, uint64_t modifier);
+bool wyo_drm_format_add(struct wlr_drm_format *fmt, uint64_t modifier);
+bool wyo_drm_format_copy(struct wlr_drm_format *dst, const struct wlr_drm_format *src);
+bool wyo_drm_format_intersect(struct wlr_drm_format *dst, const struct wlr_drm_format *a, const struct wlr_drm_format *b);
 
 
 static void handle_frame(struct wl_listener *listener, void *data) {
@@ -977,7 +975,7 @@ struct wlr_color_transform *wyo_gamma_control_v1_get_color_transform(
 	const uint16_t *g = gamma_control->table + gamma_control->ramp_size;
 	const uint16_t *b = gamma_control->table + 2 * gamma_control->ramp_size;
 
-	return wlr_color_transform_init_lut_3x1d(gamma_control->ramp_size, r, g, b);
+	return wyo_color_transform_init_lut_3x1d(gamma_control->ramp_size, r, g, b);
 }
 
 bool wyo_gamma_control_v1_apply(struct wyo_gamma_control_v1 *gamma_control,
@@ -2300,9 +2298,9 @@ static void output_apply_state(struct wyo_output *output,
 	}
 
 	if (state->committed & WYO_OUTPUT_STATE_COLOR_TRANSFORM) {
-		wlr_color_transform_unref(output->color_transform);
+		wyo_color_transform_unref(output->color_transform);
 		if (state->color_transform != NULL) {
-			output->color_transform = wlr_color_transform_ref(state->color_transform);
+			output->color_transform = wyo_color_transform_ref(state->color_transform);
 		} else {
 			output->color_transform = NULL;
 		}
@@ -2314,9 +2312,9 @@ static void output_apply_state(struct wyo_output *output,
 
 	// Destroy the swapchains when an output is disabled
 	if ((state->committed & WYO_OUTPUT_STATE_ENABLED) && !state->enabled) {
-		wlr_swapchain_destroy(output->swapchain);
+		wyo_swapchain_destroy(output->swapchain);
 		output->swapchain = NULL;
-		wlr_swapchain_destroy(output->cursor_swapchain);
+		wyo_swapchain_destroy(output->cursor_swapchain);
 		output->cursor_swapchain = NULL;
 	}
 
@@ -2366,7 +2364,7 @@ static void output_apply_state(struct wyo_output *output,
 			if (output->swapchain != NULL &&
 					(output->swapchain->width != output->width ||
 					output->swapchain->height != output->height)) {
-				wlr_swapchain_destroy(output->swapchain);
+				wyo_swapchain_destroy(output->swapchain);
 				output->swapchain = NULL;
 			}
 
@@ -2471,11 +2469,11 @@ void wyo_output_finish(struct wyo_output *output) {
 		wyo_output_layer_destroy(layer);
 	}
 
-	wlr_swapchain_destroy(output->cursor_swapchain);
+	wyo_swapchain_destroy(output->cursor_swapchain);
 	wyo_buffer_unlock(output->cursor_front_buffer);
-	wlr_color_transform_unref(output->color_transform);
+	wyo_color_transform_unref(output->color_transform);
 
-	wlr_swapchain_destroy(output->swapchain);
+	wyo_swapchain_destroy(output->swapchain);
 
 	if (output->idle_frame != NULL) {
 		wl_event_source_remove(output->idle_frame);
@@ -2698,7 +2696,7 @@ static bool output_basic_test(struct wyo_output *output,
 			return false;
 		}
 
-		wlr_drm_format_finish(&format);
+		wyo_drm_format_finish(&format);
 	}
 
 	bool enabled = output_pending_enabled(output, state);
@@ -3085,10 +3083,10 @@ bool wyo_output_init_render(struct wyo_output *output,
 		return false;
 	}
 
-	wlr_swapchain_destroy(output->swapchain);
+	wyo_swapchain_destroy(output->swapchain);
 	output->swapchain = NULL;
 
-	wlr_swapchain_destroy(output->cursor_swapchain);
+	wyo_swapchain_destroy(output->cursor_swapchain);
 	output->cursor_swapchain = NULL;
 
 	output->allocator = allocator;
@@ -3110,24 +3108,24 @@ static struct wlr_buffer *output_acquire_empty_buffer(struct wyo_output *output,
 		return NULL;
 	}
 
-	struct wlr_buffer *buffer = wlr_swapchain_acquire(output->swapchain);
+	struct wlr_buffer *buffer = wyo_swapchain_acquire(output->swapchain);
 	if (buffer == NULL) {
 		return NULL;
 	}
 
 	struct wlr_render_pass *pass =
-		wlr_renderer_begin_buffer_pass(output->renderer, buffer, NULL);
+		wyo_renderer_begin_buffer_pass(output->renderer, buffer, NULL);
 	if (pass == NULL) {
 		wyo_buffer_unlock(buffer);
 		return NULL;
 	}
 
-	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+	wyo_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
 		.color = { 0, 0, 0, 0 },
 		.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
 	});
 
-	if (!wlr_render_pass_submit(pass)) {
+	if (!wyo_render_pass_submit(pass)) {
 		wyo_buffer_unlock(buffer);
 		return NULL;
 	}
@@ -3211,14 +3209,14 @@ bool output_pick_format(struct wyo_output *output,
 	assert(renderer != NULL && allocator != NULL);
 
 	const struct wlr_drm_format_set *render_formats =
-		wlr_renderer_get_render_formats(renderer);
+		wyo_renderer_get_render_formats(renderer);
 	if (render_formats == NULL) {
 		fprintf(stderr, "Failed to get render formats");
 		return false;
 	}
 
 	const struct wlr_drm_format *render_format =
-		wlr_drm_format_set_get(render_formats, fmt);
+		wyo_drm_format_set_get(render_formats, fmt);
 	if (render_format == NULL) {
 		fprintf(stderr, "Renderer doesn't support format 0x%"PRIX32, fmt);
 		return false;
@@ -3226,12 +3224,12 @@ bool output_pick_format(struct wyo_output *output,
 
 	if (display_formats != NULL) {
 		const struct wlr_drm_format *display_format =
-			wlr_drm_format_set_get(display_formats, fmt);
+			wyo_drm_format_set_get(display_formats, fmt);
 		if (display_format == NULL) {
 			fprintf(stderr, "Output doesn't support format 0x%"PRIX32, fmt);
 			return false;
 		}
-		if (!wlr_drm_format_intersect(format, display_format, render_format)) {
+		if (!wyo_drm_format_intersect(format, display_format, render_format)) {
 			fprintf(stderr, "Failed to intersect display and render "
 				"modifiers for format 0x%"PRIX32 " on output %s",
 				fmt, output->name);
@@ -3239,13 +3237,13 @@ bool output_pick_format(struct wyo_output *output,
 		}
 	} else {
 		// The output can display any format
-		if (!wlr_drm_format_copy(format, render_format)) {
+		if (!wyo_drm_format_copy(format, render_format)) {
 			return false;
 		}
 	}
 
 	if (format->len == 0) {
-		wlr_drm_format_finish(format);
+		wyo_drm_format_finish(format);
 		fprintf(stderr, "Failed to pick output format");
 		return false;
 	}
@@ -3259,14 +3257,14 @@ struct wlr_render_pass *wyo_output_begin_render_pass(struct wyo_output *output,
 		return NULL;
 	}
 
-	struct wlr_buffer *buffer = wlr_swapchain_acquire(output->swapchain);
+	struct wlr_buffer *buffer = wyo_swapchain_acquire(output->swapchain);
 	if (buffer == NULL) {
 		return NULL;
 	}
 
 	struct wlr_renderer *renderer = output->renderer;
 	assert(renderer != NULL);
-	struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, buffer, render_options);
+	struct wlr_render_pass *pass = wyo_renderer_begin_buffer_pass(renderer, buffer, render_options);
 	if (pass == NULL) {
 		return NULL;
 	}
@@ -3288,9 +3286,9 @@ void wyo_output_state_finish(struct wyo_output_state *state) {
 	// reads it after output_state_finish().
 	state->buffer = NULL;
 	pixman_region32_fini(&state->damage);
-	wlr_drm_syncobj_timeline_unref(state->wait_timeline);
-	wlr_drm_syncobj_timeline_unref(state->signal_timeline);
-	wlr_color_transform_unref(state->color_transform);
+	wyo_drm_syncobj_timeline_unref(state->wait_timeline);
+	wyo_drm_syncobj_timeline_unref(state->signal_timeline);
+	wyo_color_transform_unref(state->color_transform);
 	free(state->image_description);
 }
 
@@ -3371,25 +3369,25 @@ void wyo_output_state_set_layers(struct wyo_output_state *state,
 void wyo_output_state_set_wait_timeline(struct wyo_output_state *state,
 		struct wlr_drm_syncobj_timeline *timeline, uint64_t src_point) {
 	state->committed |= WYO_OUTPUT_STATE_WAIT_TIMELINE;
-	wlr_drm_syncobj_timeline_unref(state->wait_timeline);
-	state->wait_timeline = wlr_drm_syncobj_timeline_ref(timeline);
+	wyo_drm_syncobj_timeline_unref(state->wait_timeline);
+	state->wait_timeline = wyo_drm_syncobj_timeline_ref(timeline);
 	state->wait_point = src_point;
 }
 
 void wyo_output_state_set_signal_timeline(struct wyo_output_state *state,
 		struct wlr_drm_syncobj_timeline *timeline, uint64_t dst_point) {
 	state->committed |= WYO_OUTPUT_STATE_SIGNAL_TIMELINE;
-	wlr_drm_syncobj_timeline_unref(state->signal_timeline);
-	state->signal_timeline = wlr_drm_syncobj_timeline_ref(timeline);
+	wyo_drm_syncobj_timeline_unref(state->signal_timeline);
+	state->signal_timeline = wyo_drm_syncobj_timeline_ref(timeline);
 	state->signal_point = dst_point;
 }
 
 void wyo_output_state_set_color_transform(struct wyo_output_state *state,
 		struct wlr_color_transform *tr) {
 	state->committed |= WYO_OUTPUT_STATE_COLOR_TRANSFORM;
-	wlr_color_transform_unref(state->color_transform);
+	wyo_color_transform_unref(state->color_transform);
 	if (tr) {
-		state->color_transform = wlr_color_transform_ref(tr);
+		state->color_transform = wyo_color_transform_ref(tr);
 	} else {
 		state->color_transform = NULL;
 	}
@@ -3487,28 +3485,28 @@ static struct wlr_swapchain *create_swapchain(struct wyo_output *output,
 	free(format_name);
 
 	if (!allow_modifiers && (format.len != 1 || format.modifiers[0] != DRM_FORMAT_MOD_LINEAR)) {
-		if (!wlr_drm_format_has(&format, DRM_FORMAT_MOD_INVALID)) {
+		if (!wyo_drm_format_has(&format, DRM_FORMAT_MOD_INVALID)) {
 			fprintf(stderr, "Implicit modifiers not supported");
-			wlr_drm_format_finish(&format);
+			wyo_drm_format_finish(&format);
 			return NULL;
 		}
 
 		format.len = 0;
-		if (!wlr_drm_format_add(&format, DRM_FORMAT_MOD_INVALID)) {
+		if (!wyo_drm_format_add(&format, DRM_FORMAT_MOD_INVALID)) {
 			fprintf(stderr, "Failed to add implicit modifier to format");
-			wlr_drm_format_finish(&format);
+			wyo_drm_format_finish(&format);
 			return NULL;
 		}
 	}
 
-	struct wlr_swapchain *swapchain = wlr_swapchain_create(allocator, width, height, &format);
-	wlr_drm_format_finish(&format);
+	struct wlr_swapchain *swapchain = wyo_swapchain_create(allocator, width, height, &format);
+	wyo_drm_format_finish(&format);
 	return swapchain;
 }
 
 static bool test_swapchain(struct wyo_output *output,
 		struct wlr_swapchain *swapchain, const struct wyo_output_state *state) {
-	struct wlr_buffer *buffer = wlr_swapchain_acquire(swapchain);
+	struct wlr_buffer *buffer = wyo_swapchain_acquire(swapchain);
 	if (buffer == NULL) {
 		return false;
 	}
@@ -3555,7 +3553,7 @@ bool wyo_output_configure_primary_swapchain(struct wyo_output *output,
 	if (!test_swapchain(output, swapchain, state)) {
 		fprintf(stderr, "Output test failed on '%s', retrying without modifiers",
 			output->name);
-		wlr_swapchain_destroy(swapchain);
+		wyo_swapchain_destroy(swapchain);
 		swapchain = create_swapchain(output, width, height, format, false);
 		if (swapchain == NULL) {
 			fprintf(stderr, "Failed to create modifier-less swapchain for output '%s'",
@@ -3565,12 +3563,12 @@ bool wyo_output_configure_primary_swapchain(struct wyo_output *output,
 		fprintf(stderr, "Testing modifier-less swapchain for output '%s'", output->name);
 		if (!test_swapchain(output, swapchain, state)) {
 			fprintf(stderr, "Swapchain for output '%s' failed test", output->name);
-			wlr_swapchain_destroy(swapchain);
+			wyo_swapchain_destroy(swapchain);
 			return false;
 		}
 	}
 
-	wlr_swapchain_destroy(*swapchain_ptr);
+	wyo_swapchain_destroy(*swapchain_ptr);
 	*swapchain_ptr = swapchain;
 	return true;
 }
@@ -3683,7 +3681,7 @@ void wyo_output_add_software_cursors_to_render_pass(struct wyo_output *output,
 			continue;
 		}
 
-		wlr_render_pass_add_texture(render_pass, &(struct wlr_render_texture_options) {
+		wyo_render_pass_add_texture(render_pass, &(struct wlr_render_texture_options) {
 			.texture = texture,
 			.src_box = cursor->src_box,
 			.dst_box = box,
@@ -3795,17 +3793,17 @@ static struct wlr_buffer *render_cursor_buffer(struct wyo_output_cursor *cursor)
 			return NULL;
 		}
 
-		wlr_swapchain_destroy(output->cursor_swapchain);
-		output->cursor_swapchain = wlr_swapchain_create(allocator,
+		wyo_swapchain_destroy(output->cursor_swapchain);
+		output->cursor_swapchain = wyo_swapchain_create(allocator,
 			width, height, &format);
-		wlr_drm_format_finish(&format);
+		wyo_drm_format_finish(&format);
 		if (output->cursor_swapchain == NULL) {
 			fprintf(stderr, "Failed to create cursor swapchain");
 			return NULL;
 		}
 	}
 
-	struct wlr_buffer *buffer = wlr_swapchain_acquire(output->cursor_swapchain);
+	struct wlr_buffer *buffer = wyo_swapchain_acquire(output->cursor_swapchain);
 	if (buffer == NULL) {
 		return NULL;
 	}
@@ -3820,7 +3818,7 @@ static struct wlr_buffer *render_cursor_buffer(struct wyo_output_cursor *cursor)
 	struct wlr_buffer_pass_options options = {
 		.color_transform = cursor->color_transform,
 	};
-	struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, buffer, &options);
+	struct wlr_render_pass *pass = wyo_renderer_begin_buffer_pass(renderer, buffer, &options);
 	if (pass == NULL) {
 		wyo_buffer_unlock(buffer);
 		return NULL;
@@ -3829,11 +3827,11 @@ static struct wlr_buffer *render_cursor_buffer(struct wyo_output_cursor *cursor)
 	enum wl_output_transform transform = wyo_output_transform_invert(cursor->transform);
 	transform = wyo_output_transform_compose(transform, output->transform);
 
-	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+	wyo_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
 		.box = { .width = buffer->width, .height = buffer->height },
 		.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
 	});
-	wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+	wyo_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
 		.texture = texture,
 		.src_box = cursor->src_box,
 		.dst_box = dst_box,
@@ -3842,7 +3840,7 @@ static struct wlr_buffer *render_cursor_buffer(struct wyo_output_cursor *cursor)
 		.wait_point = cursor->wait_point,
 	});
 
-	if (!wlr_render_pass_submit(pass)) {
+	if (!wyo_render_pass_submit(pass)) {
 		wyo_buffer_unlock(buffer);
 		return NULL;
 	}
@@ -3897,7 +3895,7 @@ bool wyo_output_cursor_set_buffer(struct wyo_output_cursor *cursor,
 	struct wlr_fbox src_box = {0};
 	int dst_width = 0, dst_height = 0;
 	if (buffer != NULL) {
-		texture = wlr_texture_from_buffer(renderer, buffer);
+		texture = wyo_texture_from_buffer(renderer, buffer);
 		if (texture == NULL) {
 			return false;
 		}
@@ -3959,14 +3957,14 @@ bool output_cursor_set_texture(struct wyo_output_cursor *cursor,
 	output_cursor_update_visible(cursor);
 
 	if (cursor->own_texture) {
-		wlr_texture_destroy(cursor->texture);
+		wyo_texture_destroy(cursor->texture);
 	}
 	cursor->texture = texture;
 	cursor->own_texture = own_texture;
 
-	wlr_drm_syncobj_timeline_unref(cursor->wait_timeline);
+	wyo_drm_syncobj_timeline_unref(cursor->wait_timeline);
 	if (wait_timeline != NULL) {
-		cursor->wait_timeline = wlr_drm_syncobj_timeline_ref(wait_timeline);
+		cursor->wait_timeline = wyo_drm_syncobj_timeline_ref(wait_timeline);
 		cursor->wait_point = wait_point;
 	} else {
 		cursor->wait_timeline = NULL;
@@ -4051,50 +4049,50 @@ void wyo_output_cursor_destroy(struct wyo_output_cursor *cursor) {
 	}
 	wl_list_remove(&cursor->renderer_destroy.link);
 	if (cursor->own_texture) {
-		wlr_texture_destroy(cursor->texture);
+		wyo_texture_destroy(cursor->texture);
 	}
-	wlr_drm_syncobj_timeline_unref(cursor->wait_timeline);
+	wyo_drm_syncobj_timeline_unref(cursor->wait_timeline);
 	wl_list_remove(&cursor->link);
-	wlr_color_transform_unref(cursor->color_transform);
+	wyo_color_transform_unref(cursor->color_transform);
 	free(cursor);
 }
 
 bool output_cursor_refresh_color_transform(struct wyo_output_cursor *output_cursor,
 		const struct wyo_output_image_description *img_desc) {
-	wlr_color_transform_unref(output_cursor->color_transform);
+	wyo_color_transform_unref(output_cursor->color_transform);
 	output_cursor->color_transform = NULL;
 	if (img_desc == NULL) {
 		return true;
 	}
 
 	struct wlr_color_primaries primaries_srgb;
-	wlr_color_primaries_from_named(&primaries_srgb, WLR_COLOR_NAMED_PRIMARIES_SRGB);
+	wyo_color_primaries_from_named(&primaries_srgb, WLR_COLOR_NAMED_PRIMARIES_SRGB);
 	struct wlr_color_primaries primaries;
-	wlr_color_primaries_from_named(&primaries, img_desc->primaries);
+	wyo_color_primaries_from_named(&primaries, img_desc->primaries);
 	float matrix[9];
-	wlr_color_primaries_transform_absolute_colorimetric(&primaries_srgb, &primaries, matrix);
+	wyo_color_primaries_transform_absolute_colorimetric(&primaries_srgb, &primaries, matrix);
 
 	// Source is sRGB, which has reference == max
 	struct wlr_color_luminances dst_lum;
-	wlr_color_transfer_function_get_default_luminance(img_desc->transfer_function, &dst_lum);
+	wyo_color_transfer_function_get_default_luminance(img_desc->transfer_function, &dst_lum);
 	float luminance_multiplier = dst_lum.reference / dst_lum.max;
 	for (int i = 0; i < 9; ++i) {
 		matrix[i] *= luminance_multiplier;
 	}
 
 	struct wlr_color_transform *transforms[] = {
-		wlr_color_transform_init_matrix(matrix),
-		wlr_color_transform_init_linear_to_inverse_eotf(img_desc->transfer_function),
+		wyo_color_transform_init_matrix(matrix),
+		wyo_color_transform_init_linear_to_inverse_eotf(img_desc->transfer_function),
 	};
 	if (transforms[0] == NULL || transforms[1] == NULL) {
-		wlr_color_transform_unref(transforms[0]);
-		wlr_color_transform_unref(transforms[1]);
+		wyo_color_transform_unref(transforms[0]);
+		wyo_color_transform_unref(transforms[1]);
 		return false;
 	}
-	output_cursor->color_transform = wlr_color_transform_init_pipeline(transforms,
+	output_cursor->color_transform = wyo_color_transform_init_pipeline(transforms,
 		sizeof(transforms) / sizeof(transforms[0]));
-	wlr_color_transform_unref(transforms[0]);
-	wlr_color_transform_unref(transforms[1]);
+	wyo_color_transform_unref(transforms[0]);
+	wyo_color_transform_unref(transforms[1]);
 	return output_cursor->color_transform != NULL;
 }
 
@@ -5106,7 +5104,7 @@ static void cursor_output_cursor_update(struct wyo_cursor_output_cursor *output_
 		struct wlr_fbox src_box = {0};
 		int dst_width = 0, dst_height = 0;
 		if (buffer != NULL) {
-			texture = wlr_texture_from_buffer(renderer, buffer);
+			texture = wyo_texture_from_buffer(renderer, buffer);
 			if (texture) {
 				src_box = (struct wlr_fbox){
 					.width = texture->width,

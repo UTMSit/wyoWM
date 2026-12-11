@@ -1133,9 +1133,9 @@ bool server_init(Server *server) {
     server->backend = wlr_backend_autocreate(server->loop, &server->session);
     if (!server->backend) return false;
 
-    server->renderer = wlr_renderer_autocreate(server->backend);
+    server->renderer = wyo_renderer_autocreate(server->backend);
     if (!server->renderer) return false;
-    wlr_renderer_init_wl_display(server->renderer, server->display);
+    wyo_renderer_init_wl_display(server->renderer, server->display);
 
     server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
     if (!server->allocator) return false;
@@ -9907,68 +9907,6 @@ void xwm_seat_unlink_drag_handlers(struct wyo_xwm *xwm) {
 #pragma GCC diagnostic pop
 
 /* Linux dmabuf, ported in-tree from wlroots 0.20.2 (MIT). */
-bool wlr_drm_format_copy(struct wlr_drm_format *dst, const struct wlr_drm_format *src) {
-	assert(src->len <= src->capacity);
-
-	uint64_t *modifiers = malloc(sizeof(*modifiers) * src->len);
-	if (!modifiers) {
-		return false;
-	}
-
-	memcpy(modifiers, src->modifiers, sizeof(*modifiers) * src->len);
-
-	wlr_drm_format_finish(dst);
-	dst->capacity = src->len;
-	dst->len = src->len;
-	dst->format = src->format;
-	dst->modifiers = modifiers;
-	return true;
-}
-void wlr_drm_format_set_finish(struct wlr_drm_format_set *set) {
-	for (size_t i = 0; i < set->len; ++i) {
-		wlr_drm_format_finish(&set->formats[i]);
-	}
-	free(set->formats);
-
-	set->len = 0;
-	set->capacity = 0;
-	set->formats = NULL;
-}
-bool wlr_drm_format_set_copy(struct wlr_drm_format_set *dst, const struct wlr_drm_format_set *src) {
-	struct wlr_drm_format *formats = malloc(src->len * sizeof(formats[0]));
-	if (formats == NULL) {
-		return false;
-	}
-
-	struct wlr_drm_format_set out = {
-		.len = 0,
-		.capacity = src->len,
-		.formats = formats,
-	};
-
-	size_t i;
-	for (i = 0; i < src->len; i++) {
-		out.formats[out.len] = (struct wlr_drm_format){0};
-		if (!wlr_drm_format_copy(&out.formats[out.len], &src->formats[i])) {
-			wlr_drm_format_set_finish(&out);
-			return false;
-		}
-
-		out.len++;
-	}
-
-	*dst = out;
-
-	return true;
-}
-bool wlr_drm_format_has(const struct wlr_drm_format *fmt, uint64_t modifier) {
-	for (size_t i = 0; i < fmt->len; ++i) {
-		if (fmt->modifiers[i] == modifier) {
-			return true;
-		}
-	}
-	return false;
-}
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
@@ -10560,7 +10498,7 @@ static struct wyo_linux_dmabuf_feedback_v1_compiled *feedback_compile(
 	struct wlr_drm_format_set all_formats = {0};
 	for (size_t i = 0; i < tranches_len; i++) {
 		const struct wyo_linux_dmabuf_feedback_v1_tranche *tranche = &tranches[i];
-		if (!wlr_drm_format_set_union(&all_formats, &all_formats, &tranche->formats)) {
+		if (!wyo_drm_format_set_union(&all_formats, &all_formats, &tranche->formats)) {
 			fprintf(stderr, "Failed to union scanout formats into one tranche");
 			goto err_all_formats;
 		}
@@ -10656,7 +10594,7 @@ static struct wyo_linux_dmabuf_feedback_v1_compiled *feedback_compile(
 		compiled_tranche->indices.size = n * sizeof(uint16_t);
 	}
 
-	wlr_drm_format_set_finish(&all_formats);
+	wyo_drm_format_set_finish(&all_formats);
 
 	return compiled;
 
@@ -10664,7 +10602,7 @@ error_compiled:
 	close(compiled->table_fd);
 	free(compiled);
 err_all_formats:
-	wlr_drm_format_set_finish(&all_formats);
+	wyo_drm_format_set_finish(&all_formats);
 	return NULL;
 }
 
@@ -10837,7 +10775,7 @@ static const struct zwp_linux_dmabuf_v1_interface linux_dmabuf_impl = {
 static void linux_dmabuf_send_modifiers(struct wl_resource *resource,
 		const struct wlr_drm_format *fmt) {
 	if (wl_resource_get_version(resource) < ZWP_LINUX_DMABUF_V1_MODIFIER_SINCE_VERSION) {
-		if (wlr_drm_format_has(fmt, DRM_FORMAT_MOD_INVALID)) {
+		if (wyo_drm_format_has(fmt, DRM_FORMAT_MOD_INVALID)) {
 			zwp_linux_dmabuf_v1_send_format(resource, fmt->format);
 		}
 		return;
@@ -10845,8 +10783,8 @@ static void linux_dmabuf_send_modifiers(struct wl_resource *resource,
 
 	// In case only INVALID and LINEAR are advertised, send INVALID only due to XWayland:
 	// https://gitlab.freedesktop.org/xorg/xserver/-/issues/1166
-	if (fmt->len == 2 && wlr_drm_format_has(fmt, DRM_FORMAT_MOD_INVALID)
-			&& wlr_drm_format_has(fmt, DRM_FORMAT_MOD_LINEAR)) {
+	if (fmt->len == 2 && wyo_drm_format_has(fmt, DRM_FORMAT_MOD_INVALID)
+			&& wyo_drm_format_has(fmt, DRM_FORMAT_MOD_LINEAR)) {
 		uint64_t mod = DRM_FORMAT_MOD_INVALID;
 		zwp_linux_dmabuf_v1_send_modifier(resource, fmt->format,
 			mod >> 32, mod & 0xFFFFFFFF);
@@ -10910,7 +10848,7 @@ static void linux_dmabuf_v1_destroy(struct wyo_linux_dmabuf_v1 *linux_dmabuf) {
 	}
 
 	compiled_feedback_destroy(linux_dmabuf->default_feedback);
-	wlr_drm_format_set_finish(&linux_dmabuf->default_formats);
+	wyo_drm_format_set_finish(&linux_dmabuf->default_formats);
 	if (linux_dmabuf->main_device_fd >= 0) {
 		close(linux_dmabuf->main_device_fd);
 	}
@@ -10966,7 +10904,7 @@ static bool set_default_feedback(struct wyo_linux_dmabuf_v1 *linux_dmabuf,
 	for (size_t i = 0; i < tranches_len; i++) {
 		const struct wyo_linux_dmabuf_feedback_v1_tranche *tranche = &tranches[i];
 
-		if (!wlr_drm_format_set_union(&formats, &formats, &tranche->formats)) {
+		if (!wyo_drm_format_set_union(&formats, &formats, &tranche->formats)) {
 			goto error_formats;
 		}
 	}
@@ -10979,13 +10917,13 @@ static bool set_default_feedback(struct wyo_linux_dmabuf_v1 *linux_dmabuf,
 	}
 	linux_dmabuf->main_device_fd = main_device_fd;
 
-	wlr_drm_format_set_finish(&linux_dmabuf->default_formats);
+	wyo_drm_format_set_finish(&linux_dmabuf->default_formats);
 	linux_dmabuf->default_formats = formats;
 
 	return true;
 
 error_formats:
-	wlr_drm_format_set_finish(&formats);
+	wyo_drm_format_set_finish(&formats);
 error_compiled:
 	compiled_feedback_destroy(compiled);
 	return false;
@@ -11100,7 +11038,7 @@ struct wyo_linux_dmabuf_feedback_v1_tranche *wyo_linux_dmabuf_feedback_add_tranc
 void wyo_linux_dmabuf_feedback_v1_finish(struct wyo_linux_dmabuf_feedback_v1 *feedback) {
 	struct wyo_linux_dmabuf_feedback_v1_tranche *tranche;
 	wl_array_for_each(tranche, &feedback->tranches) {
-		wlr_drm_format_set_finish(&tranche->formats);
+		wyo_drm_format_set_finish(&tranche->formats);
 	}
 	wl_array_release(&feedback->tranches);
 }
@@ -11132,7 +11070,7 @@ bool wyo_linux_dmabuf_feedback_v1_init_with_options(struct wyo_linux_dmabuf_feed
 
 	*feedback = (struct wyo_linux_dmabuf_feedback_v1){0};
 
-	int renderer_drm_fd = wlr_renderer_get_drm_fd(options->main_renderer);
+	int renderer_drm_fd = wyo_renderer_get_drm_fd(options->main_renderer);
 	if (renderer_drm_fd < 0) {
 		fprintf(stderr, "Failed to get renderer DRM FD");
 		goto error;
@@ -11145,7 +11083,7 @@ bool wyo_linux_dmabuf_feedback_v1_init_with_options(struct wyo_linux_dmabuf_feed
 	feedback->main_device = renderer_dev;
 
 	const struct wlr_drm_format_set *renderer_formats =
-		wlr_renderer_get_texture_formats(options->main_renderer, WLR_BUFFER_CAP_DMABUF);
+		wyo_renderer_get_texture_formats(options->main_renderer, WLR_BUFFER_CAP_DMABUF);
 	if (renderer_formats == NULL) {
 		fprintf(stderr, "Failed to get renderer DMA-BUF texture formats");
 		goto error;
@@ -11162,7 +11100,7 @@ bool wyo_linux_dmabuf_feedback_v1_init_with_options(struct wyo_linux_dmabuf_feed
 
 		tranche->target_device = event->target_device;
 		tranche->flags = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT;
-		if (!wlr_drm_format_set_intersect(&tranche->formats, event->formats, renderer_formats)) {
+		if (!wyo_drm_format_set_intersect(&tranche->formats, event->formats, renderer_formats)) {
 			fprintf(stderr, "Failed to intersect renderer and scanout formats");
 			goto error;
 		}
@@ -11193,7 +11131,7 @@ bool wyo_linux_dmabuf_feedback_v1_init_with_options(struct wyo_linux_dmabuf_feed
 
 		tranche->target_device = backend_dev;
 		tranche->flags = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT;
-		if (!wlr_drm_format_set_intersect(&tranche->formats, scanout_formats, renderer_formats)) {
+		if (!wyo_drm_format_set_intersect(&tranche->formats, scanout_formats, renderer_formats)) {
 			fprintf(stderr, "Failed to intersect renderer and scanout formats");
 			goto error;
 		}
@@ -11206,7 +11144,7 @@ bool wyo_linux_dmabuf_feedback_v1_init_with_options(struct wyo_linux_dmabuf_feed
 	}
 
 	tranche->target_device = renderer_dev;
-	if (!wlr_drm_format_set_copy(&tranche->formats, renderer_formats)) {
+	if (!wyo_drm_format_set_copy(&tranche->formats, renderer_formats)) {
 		goto error;
 	}
 

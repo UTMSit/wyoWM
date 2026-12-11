@@ -3569,10 +3569,10 @@ WyoXCursor *wyo_xcursor_manager_get_xcursor(
 /* Upload a cursor image's pixels into a wlr_buffer for the cursor. */
 struct wlr_buffer *input_cursor_image_to_buffer(Server *server, WyoXCursorImage *image) {
     if (!server || !server->renderer || !server->allocator || !image) return NULL;
-    const struct wlr_drm_format_set *formats = wlr_renderer_get_texture_formats(server->renderer, WLR_BUFFER_CAP_DATA_PTR);
+    const struct wlr_drm_format_set *formats = wyo_renderer_get_texture_formats(server->renderer, WLR_BUFFER_CAP_DATA_PTR);
     if (!formats) return NULL;
-    const struct wlr_drm_format *fmt = wlr_drm_format_set_get(formats, DRM_FORMAT_ARGB8888);
-    if (!fmt) fmt = wlr_drm_format_set_get(formats, DRM_FORMAT_XRGB8888);
+    const struct wlr_drm_format *fmt = wyo_drm_format_set_get(formats, DRM_FORMAT_ARGB8888);
+    if (!fmt) fmt = wyo_drm_format_set_get(formats, DRM_FORMAT_XRGB8888);
     if (!fmt) return NULL;
     struct wlr_buffer *buf = wlr_allocator_create_buffer(server->allocator, image->width, image->height, fmt);
     if (!buf) return NULL;

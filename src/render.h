@@ -673,5 +673,161 @@ bool pixel_format_has_alpha(uint32_t fmt);
 
 bool pixel_format_is_ycbcr(uint32_t fmt);
 
+#include <wlr/render/allocator.h>
+#include <wlr/render/drm_syncobj.h>
+#include <wlr/render/pass.h>
+#include <wlr/render/swapchain.h>
+#include <wlr/render/color.h>
+/* Renderer core, ported in-tree from wlroots 0.20.2 (MIT). */
+enum wlr_color_transform_type {
+	COLOR_TRANSFORM_INVERSE_EOTF,
+	COLOR_TRANSFORM_LCMS2,
+	COLOR_TRANSFORM_LUT_3X1D,
+	COLOR_TRANSFORM_MATRIX,
+	COLOR_TRANSFORM_PIPELINE,
+};
 
+struct wlr_color_transform {
+	int ref_count;
+	struct wlr_addon_set addons; // per-renderer helper state
+
+	enum wlr_color_transform_type type;
+};
+
+struct wlr_color_transform_inverse_eotf {
+	struct wlr_color_transform base;
+
+	enum wlr_color_transfer_function tf;
+};
+
+
+struct wlr_color_transform_lut_3x1d {
+	struct wlr_color_transform base;
+
+	uint16_t *lut_3x1d;
+	size_t dim;
+};
+
+struct wlr_color_transform_matrix {
+	struct wlr_color_transform base;
+
+	float matrix[9];
+};
+
+struct wlr_color_transform_pipeline {
+	struct wlr_color_transform base;
+
+	struct wlr_color_transform **transforms;
+	size_t len;
+};
+
+void wlr_color_transform_init(struct wlr_color_transform *tr,
+	enum wlr_color_transform_type type);
+
+
+struct wlr_color_transform_lcms2 *color_transform_lcms2_from_base(
+	struct wlr_color_transform *tr);
+
+void color_transform_lcms2_finish(struct wlr_color_transform_lcms2 *tr);
+
+
+void color_transform_lcms2_eval(struct wlr_color_transform_lcms2 *tr,
+	float out[static 3], const float in[static 3]);
+
+
+struct wlr_color_transform_inverse_eotf *wlr_color_transform_inverse_eotf_from_base(
+	struct wlr_color_transform *tr);
+
+
+struct wlr_color_transform_lut_3x1d *color_transform_lut_3x1d_from_base(
+	struct wlr_color_transform *tr);
+
+
+bool color_transform_compose(struct wlr_color_transform **result,
+	struct wlr_color_transform **transforms, size_t len);
+
+
+void wlr_color_primaries_to_xyz(const struct wlr_color_primaries *primaries, float matrix[static 9]);
+
+
+void wlr_color_transfer_function_get_default_luminance(enum wlr_color_transfer_function tf,
+	struct wlr_color_luminances *lum);
+
+
+bool wyo_texture_read_pixels(struct wlr_texture *texture, const struct wlr_texture_read_pixels_options *options);
+uint32_t wyo_texture_preferred_read_format(struct wlr_texture *texture);
+struct wlr_texture *wyo_texture_from_pixels(struct wlr_renderer *renderer, uint32_t fmt, uint32_t stride, uint32_t width, uint32_t height, const void *data);
+struct wlr_texture *wyo_texture_from_dmabuf(struct wlr_renderer *renderer, struct wlr_dmabuf_attributes *attribs);
+bool wyo_texture_update_from_buffer(struct wlr_texture *texture, struct wlr_buffer *buffer, const pixman_region32_t *damage);
+void wyo_texture_destroy(struct wlr_texture *texture);
+struct wlr_texture *wyo_texture_from_buffer(struct wlr_renderer *renderer, struct wlr_buffer *buffer);
+struct wlr_renderer *wyo_renderer_autocreate(struct wlr_backend *backend);
+const struct wlr_drm_format_set *wyo_renderer_get_texture_formats( struct wlr_renderer *r, uint32_t buffer_caps);
+bool wyo_renderer_init_wl_display(struct wlr_renderer *r, struct wl_display *wl_display);
+bool wyo_renderer_init_wl_shm(struct wlr_renderer *r, struct wl_display *wl_display);
+int wyo_renderer_get_drm_fd(struct wlr_renderer *r);
+void wyo_renderer_destroy(struct wlr_renderer *renderer);
+struct wlr_render_pass *wyo_renderer_begin_buffer_pass(struct wlr_renderer *renderer, struct wlr_buffer *buffer, const struct wlr_buffer_pass_options *options);
+bool wyo_render_pass_submit(struct wlr_render_pass *render_pass);
+void wyo_render_pass_add_texture(struct wlr_render_pass *render_pass, const struct wlr_render_texture_options *options);
+void wyo_render_pass_add_rect(struct wlr_render_pass *render_pass, const struct wlr_render_rect_options *options);
+struct wlr_swapchain *wyo_swapchain_create( struct wlr_allocator *alloc, int width, int height, const struct wlr_drm_format *format);
+void wyo_swapchain_destroy(struct wlr_swapchain *swapchain);
+struct wlr_buffer *wyo_swapchain_acquire(struct wlr_swapchain *swapchain);
+bool wyo_swapchain_has_buffer(struct wlr_swapchain *swapchain, struct wlr_buffer *buffer);
+void wyo_drm_format_finish(struct wlr_drm_format *format);
+void wyo_drm_format_set_finish(struct wlr_drm_format_set *set);
+const struct wlr_drm_format *wyo_drm_format_set_get( const struct wlr_drm_format_set *set, uint32_t format);
+bool wyo_drm_format_set_remove(struct wlr_drm_format_set *set, uint32_t format, uint64_t modifier);
+bool wyo_drm_format_set_has(const struct wlr_drm_format_set *set, uint32_t format, uint64_t modifier);
+bool wyo_drm_format_set_add(struct wlr_drm_format_set *set, uint32_t format, uint64_t modifier);
+bool wyo_drm_format_set_intersect(struct wlr_drm_format_set *dst, const struct wlr_drm_format_set *a, const struct wlr_drm_format_set *b);
+bool wyo_drm_format_set_union(struct wlr_drm_format_set *dst, const struct wlr_drm_format_set *a, const struct wlr_drm_format_set *b);
+bool wyo_drm_format_has(const struct wlr_drm_format *fmt, uint64_t modifier);
+bool wyo_drm_format_add(struct wlr_drm_format *fmt, uint64_t modifier);
+bool wyo_drm_format_copy(struct wlr_drm_format *dst, const struct wlr_drm_format *src);
+bool wyo_drm_format_intersect(struct wlr_drm_format *dst, const struct wlr_drm_format *a, const struct wlr_drm_format *b);
+bool wyo_drm_format_set_copy(struct wlr_drm_format_set *dst, const struct wlr_drm_format_set *src);
+struct wlr_drm_syncobj_timeline *wyo_drm_syncobj_timeline_create(int drm_fd);
+struct wlr_drm_syncobj_timeline *wyo_drm_syncobj_timeline_import(int drm_fd, int drm_syncobj_fd);
+struct wlr_drm_syncobj_timeline *wyo_drm_syncobj_timeline_ref(struct wlr_drm_syncobj_timeline *timeline);
+void wyo_drm_syncobj_timeline_unref(struct wlr_drm_syncobj_timeline *timeline);
+int wyo_drm_syncobj_timeline_export(struct wlr_drm_syncobj_timeline *timeline);
+bool wyo_drm_syncobj_timeline_transfer(struct wlr_drm_syncobj_timeline *dst, uint64_t dst_point, struct wlr_drm_syncobj_timeline *src, uint64_t src_point);
+bool wyo_drm_syncobj_timeline_check(struct wlr_drm_syncobj_timeline *timeline, uint64_t point, uint32_t flags, bool *result);
+bool wyo_drm_syncobj_timeline_signal(struct wlr_drm_syncobj_timeline *timeline, uint64_t point);
+bool wyo_drm_syncobj_timeline_waiter_init(struct wlr_drm_syncobj_timeline_waiter *waiter, struct wlr_drm_syncobj_timeline *timeline, uint64_t point, uint32_t flags, struct wl_event_loop *loop, wlr_drm_syncobj_timeline_ready_callback callback);
+void wyo_drm_syncobj_timeline_waiter_finish(struct wlr_drm_syncobj_timeline_waiter *waiter);
+int wyo_drm_syncobj_timeline_export_sync_file(struct wlr_drm_syncobj_timeline *timeline, uint64_t src_point);
+bool wyo_drm_syncobj_timeline_import_sync_file(struct wlr_drm_syncobj_timeline *timeline, uint64_t dst_point, int sync_file_fd);
+struct wlr_color_transform *wyo_color_transform_init_linear_to_icc( const void *data, size_t size);
+struct wlr_color_transform *wyo_color_transform_init_linear_to_inverse_eotf( enum wlr_color_transfer_function tf);
+struct wlr_color_transform *wyo_color_transform_init_lut_3x1d(size_t dim, const uint16_t *r, const uint16_t *g, const uint16_t *b);
+struct wlr_color_transform *wyo_color_transform_init_matrix(const float matrix[static 9]);
+struct wlr_color_transform *wyo_color_transform_init_pipeline( struct wlr_color_transform **transforms, size_t len);
+struct wlr_color_transform *wyo_color_transform_ref(struct wlr_color_transform *tr);
+void wyo_color_transform_unref(struct wlr_color_transform *tr);
+void wyo_color_transform_eval(struct wlr_color_transform *tr, float out[static 3], const float in[static 3]);
+void wyo_color_primaries_from_named(struct wlr_color_primaries *out, enum wlr_color_named_primaries named);
+void wyo_color_primaries_transform_absolute_colorimetric( const struct wlr_color_primaries *source, const struct wlr_color_primaries *destination, float matrix[static 9]);
+const struct wlr_drm_format_set *wyo_renderer_get_render_formats( struct wlr_renderer *renderer);
+struct wlr_renderer *renderer_autocreate_with_drm_fd(int drm_fd);
+void wyo_drm_format_init(struct wlr_drm_format *fmt, uint32_t format);
+bool wyo_renderer_is_gles2(struct wlr_renderer *renderer);
+
+/* DRM syncobj merger, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wlr_drm_syncobj_merger {
+	int n_ref;
+	struct wlr_drm_syncobj_timeline *dst_timeline;
+	uint64_t dst_point;
+	int sync_fd;
+};
+struct wlr_drm_syncobj_merger *wyo_drm_syncobj_merger_create(struct wlr_drm_syncobj_timeline *dst_timeline, uint64_t dst_point);
+struct wlr_drm_syncobj_merger *wyo_drm_syncobj_merger_ref(struct wlr_drm_syncobj_merger *merger);
+void wyo_drm_syncobj_merger_unref(struct wlr_drm_syncobj_merger *merger);
+bool wyo_drm_syncobj_merger_add(struct wlr_drm_syncobj_merger *merger, struct wlr_drm_syncobj_timeline *dst_timeline, uint64_t dst_point, struct wl_event_loop *loop);
+void matrix_invert(float out[9], float m[9]);
+bool wyo_env_parse_bool_common(const char *option);
+size_t wyo_env_parse_switch_common(const char *option, const char **switches);
+void wyo_color_transfer_function_get_default_luminance(enum wlr_color_transfer_function tf, struct wlr_color_luminances *lum);
 #endif

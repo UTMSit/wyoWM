@@ -73,7 +73,7 @@ bool wallpaper_load_file(
         }
     }
 
-    struct wlr_texture *texture = wlr_texture_from_pixels(
+    struct wlr_texture *texture = wyo_texture_from_pixels(
         renderer, DRM_FORMAT_ARGB8888, (uint32_t)stride, (uint32_t)w, (uint32_t)h, pixels
     );
     free(pixels);
@@ -81,19 +81,19 @@ bool wallpaper_load_file(
     g_object_unref(pixbuf);
 
     if (!texture) {
-        fprintf(stderr, "wyoWM: wallpaper: wlr_texture_from_pixels failed\n");
+        fprintf(stderr, "wyoWM: wallpaper: wyo_texture_from_pixels failed\n");
         return false;
     }
 
-    const struct wlr_drm_format_set *formats = wlr_renderer_get_texture_formats(renderer, WLR_BUFFER_CAP_DATA_PTR);
+    const struct wlr_drm_format_set *formats = wyo_renderer_get_texture_formats(renderer, WLR_BUFFER_CAP_DATA_PTR);
     if (!formats) {
-        formats = wlr_renderer_get_texture_formats(renderer, 0);
+        formats = wyo_renderer_get_texture_formats(renderer, 0);
     }
 
     struct wlr_buffer *buf = NULL;
     if (formats) {
-        const struct wlr_drm_format *format = wlr_drm_format_set_get(formats, DRM_FORMAT_ARGB8888);
-        if (!format) format = wlr_drm_format_set_get(formats, DRM_FORMAT_XRGB8888);
+        const struct wlr_drm_format *format = wyo_drm_format_set_get(formats, DRM_FORMAT_ARGB8888);
+        if (!format) format = wyo_drm_format_set_get(formats, DRM_FORMAT_XRGB8888);
         if (format) {
             buf = wlr_allocator_create_buffer(allocator, w, h, format);
         }
@@ -101,26 +101,26 @@ bool wallpaper_load_file(
 
     if (!buf) {
         fprintf(stderr, "wyoWM: wallpaper: wlr_allocator_create_buffer failed\n");
-        wlr_texture_destroy(texture);
+        wyo_texture_destroy(texture);
         return false;
     }
 
     wyo_buffer_lock(buf);
     struct wlr_buffer_pass_options opts = {0};
-    struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, buf, &opts);
+    struct wlr_render_pass *pass = wyo_renderer_begin_buffer_pass(renderer, buf, &opts);
     if (pass) {
         struct wlr_render_texture_options tex_opts = {0};
         tex_opts.texture = texture;
-        wlr_render_pass_add_texture(pass, &tex_opts);
-        wlr_render_pass_submit(pass);
+        wyo_render_pass_add_texture(pass, &tex_opts);
+        wyo_render_pass_submit(pass);
     } else {
-        fprintf(stderr, "wyoWM: wallpaper: wlr_renderer_begin_buffer_pass failed\n");
+        fprintf(stderr, "wyoWM: wallpaper: wyo_renderer_begin_buffer_pass failed\n");
     }
     wyo_buffer_unlock(buf);
 
     (void)wyo_buffer_lock(buf);
 
-    wlr_texture_destroy(texture);
+    wyo_texture_destroy(texture);
 
     *buffer = buf;
     if (width) *width = w;
