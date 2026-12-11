@@ -419,7 +419,7 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     (void)data;
     if (!server->xwayland) return;
     setenv("DISPLAY", server->xwayland->display_name, 1);
-    wyo_xwayland_set_seat(server->xwayland, server->seat);
+    wyo_xwayland_set_seat(server->xwayland, (struct wlr_seat *)server->seat);
     server_xwayland_update_cursor(server);
 }
 
@@ -4037,6 +4037,8 @@ struct wyo_subcompositor *wyo_subcompositor_create(struct wl_display *display) {
 
 #pragma GCC diagnostic pop
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 /* Region protocol, ported in-tree from wlroots 0.20.2 (MIT). */
 static const struct wl_region_interface region_impl;
 
@@ -11216,4 +11218,5 @@ error:
 	return false;
 }
 
+#pragma GCC diagnostic pop
 #pragma GCC diagnostic pop

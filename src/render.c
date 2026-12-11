@@ -4079,7 +4079,7 @@ static void handle_scene_buffer_output_sample(
 	}
 
 	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
-		wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);
+		wlr_linux_drm_syncobj_v1_get_surface_state((struct wlr_surface *)surface->surface);
 	if (syncobj_surface_state != NULL && event->release_timeline != NULL) {
 		wlr_linux_drm_syncobj_v1_state_add_release_point(syncobj_surface_state,
 			event->release_timeline, event->release_point, output->event_loop);
@@ -4164,7 +4164,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 
 	float opacity = 1.0;
 	const struct wlr_alpha_modifier_surface_v1_state *alpha_modifier_state =
-		wlr_alpha_modifier_v1_get_surface_state(surface);
+		wlr_alpha_modifier_v1_get_surface_state((struct wlr_surface *)surface);
 	if (alpha_modifier_state != NULL) {
 		opacity = (float)alpha_modifier_state->multiplier;
 	}
@@ -4172,7 +4172,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 	enum wlr_color_transfer_function tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
 	enum wlr_color_named_primaries primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB;
 	const struct wlr_image_description_v1_data *img_desc =
-		wlr_surface_get_image_description_v1_data(surface);
+		wlr_surface_get_image_description_v1_data((struct wlr_surface *)surface);
 	if (img_desc != NULL) {
 		tf = wlr_color_manager_v1_transfer_function_to_wlr(img_desc->tf_named);
 		primaries = wlr_color_manager_v1_primaries_to_wlr(img_desc->primaries_named);
@@ -4181,7 +4181,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 	enum wlr_color_encoding color_encoding = WLR_COLOR_ENCODING_NONE;
 	enum wlr_color_range color_range = WLR_COLOR_RANGE_NONE;
 	const struct wlr_color_representation_v1_surface_state *color_repr =
-		wlr_color_representation_v1_get_surface_state(surface);
+		wlr_color_representation_v1_get_surface_state((struct wlr_surface *)surface);
 	if (color_repr != NULL) {
 		if (color_repr->coefficients != 0) {
 			color_encoding = wlr_color_representation_v1_color_encoding_to_wlr(color_repr->coefficients);
@@ -4209,7 +4209,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 		// can't use the cached scene_buffer->is_single_pixel_buffer
 		// because that's only set later on.
 		struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
-			wlr_linux_drm_syncobj_v1_get_surface_state(surface);
+			wlr_linux_drm_syncobj_v1_get_surface_state((struct wlr_surface *)surface);
 
 		struct wyo_scene_buffer_set_buffer_options options = {
 			.damage = &surface->buffer_damage,
