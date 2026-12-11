@@ -1279,7 +1279,7 @@ struct wyo_xwayland {
 
 	void *data;
 
-	struct {
+
 		struct wlr_buffer *cursor_buffer;
 		struct {
 			int32_t x, y;
@@ -1290,8 +1290,7 @@ struct wyo_xwayland {
 		struct wl_listener server_destroy;
 		struct wl_listener seat_destroy;
 		struct wl_listener shell_destroy;
-	} WLR_PRIVATE;
-};
+	};
 
 enum wyo_xwayland_surface_decorations {
 	WYO_XWAYLAND_SURFACE_DECORATIONS_ALL = 0,
@@ -1639,5 +1638,58 @@ bool wyo_xwayland_surface_fetch_icon(
  */
 xcb_connection_t *wyo_xwayland_get_xwm_connection(
 	struct wyo_xwayland *wyo_xwayland);
+
+
+
+struct wyo_xwayland_server_options {
+	bool lazy;
+	bool enable_wm;
+	bool no_touch_pointer_emulation;
+	bool force_xrandr_emulation;
+	int terminate_delay; // in seconds, 0 to terminate immediately
+};
+
+struct wyo_xwayland_server {
+	pid_t pid;
+	struct wl_client *client;
+	struct wl_event_source *pipe_source;
+	int wm_fd[2], wl_fd[2];
+	bool ready;
+
+	time_t server_start;
+
+	/* Anything above display is reset on Xwayland restart, rest is conserved */
+
+	int display;
+	char display_name[16];
+	int x_fd[2];
+	struct wl_event_source *x_fd_read_event[2];
+	struct wyo_xwayland_server_options options;
+
+	struct wl_display *wl_display;
+	struct wl_event_source *idle_source;
+
+	struct {
+		struct wl_signal start;
+		struct wl_signal ready;
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+	struct {
+		struct wl_listener client_destroy;
+		struct wl_listener display_destroy;
+	} WLR_PRIVATE;
+};
+
+struct wyo_xwayland_server_ready_event {
+	struct wyo_xwayland_server *server;
+	int wm_fd;
+};
+
+struct wyo_xwayland_server *wyo_xwayland_server_create(
+	struct wl_display *display, struct wyo_xwayland_server_options *options);
+void wyo_xwayland_server_destroy(struct wyo_xwayland_server *server);
 
 #endif

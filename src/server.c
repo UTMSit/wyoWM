@@ -4092,6 +4092,11 @@ struct wl_resource *region_create(struct wl_client *client,
 }
 
 /* Xwayland, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wyo_xwayland_shell_v1;
+struct wyo_xwayland_shell_v1 *wyo_xwayland_shell_v1_create(struct wl_display *display, uint32_t version);
+void wyo_xwayland_shell_v1_destroy(struct wyo_xwayland_shell_v1 *shell);
+void wyo_xwayland_shell_v1_set_client(struct wyo_xwayland_shell_v1 *shell, struct wl_client *client);
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
