@@ -1143,9 +1143,7 @@ bool server_init(Server *server) {
     server->allocator = wyo_allocator_autocreate(server->backend, server->renderer);
     if (!server->allocator) return false;
 
-    if (!wyo_linux_dmabuf_v1_create_with_renderer(server->display, 4, server->renderer)) {
-    }
-
+    /* zwp_linux_dmabuf_v1 is created by wyo_renderer_init_wl_display above. */
     wyo_tearing_control_manager_create(server->display, 1);
     if (false) wlr_primary_selection_v1_device_manager_create(server->display);
     if (false) wlr_idle_inhibit_v1_create(server->display);

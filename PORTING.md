@@ -806,3 +806,21 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   Stripped 709,592 -> 717,784 B (+8,192 B).
 - Remaining stubs: color-management globals, tablet manager,
   Vulkan, X11 backend.
+
+## Update 56 - color-management decision; duplicate dmabuf global removed
+
+- wp_color_management_v1 deliberately NOT enabled: in wlroots
+  0.20 only the Vulkan renderer sets
+  features.input_color_transform=true (gles2/pixman leave it
+  false and their passes ignore texture transfer_function/
+  primaries entirely - verified by grep of upstream gles2/pass.c
+  and our port). Advertising the protocol on GLES2 would let
+  clients set PQ/BT2020 descriptions that are then rendered
+  untransformed - wrong colors, worse than not advertising.
+  Current behavior (getter NULL -> gamma22/sRGB defaults in
+  render.c) is exactly upstream wlroots+GLES2 behavior. Revisit
+  only together with a renderer that implements input transforms.
+- Fixed duplicate zwp_linux_dmabuf_v1 global: server_create both
+  called wyo_renderer_init_wl_display (creates it, wlroots-style)
+  and wyo_linux_dmabuf_v1_create_with_renderer directly. Removed
+  the direct call; list_globals now shows it once. Harness 5/5.
