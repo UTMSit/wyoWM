@@ -841,3 +841,24 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   all live (main, X11 event handling, PNP now packed).
   No further demonstrably-dead chunks found; remaining size is
   working code.
+
+## Update 57 - tablet manager deferred (evidence-based)
+
+- Investigated porting types/tablet_v2/*.c (2,077 lines). In
+  wlroots 0.20.2 nothing in-tree calls wlr_tablet_v2_create() or
+  wlr_tablet_create(): types/seat/wlr_seat.c contains no "tablet"
+  references at all, and wyo_seat (our seat port) likewise has no
+  tablet signals/fields. Upstream leaves manager creation and
+  per-device protocol-object creation to compositors listening
+  to backend new_input.
+- Doing this properly means seat surgery (tablet state + signals
+  on wyo_seat), manager creation in wyo_seat_create, and hooking
+  libinput tablet device creation in server.c to also create
+  protocol tablet/tool/pad objects - a large change on the core
+  input path with no tablet hardware to test against here.
+- Decision: defer until tablet hardware is available to test.
+  The cursor-shape tablet branch stub (returns NULL) is safe:
+  without a tablet manager no tablet clients can exist, matching
+  upstream-without-manager behavior. Device-level tablet input
+  (wlr_tablet/wlr_tablet_tool from the libinput backend) already
+  works through the ported input-device types.
