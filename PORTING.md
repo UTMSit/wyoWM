@@ -789,3 +789,20 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   flake on first run). Stripped 701,368 -> 709,592 B (+8,224 B).
 - Remaining stubs: linux-drm-syncobj-v1 and color-management
   globals (getters NULL), tablet manager, Vulkan, X11 backend.
+
+## Update 55 - linux-drm-syncobj-v1 enabled
+
+- types/wlr_linux_drm_syncobj_v1.c ported into src/server.c
+  (manager/timeline/surface objects, acquire-point commit locking
+  via wyo_surface_synced + cached-state locks, release merger
+  completed on buffer release), created from
+  wyo_compositor_create with the renderer's DRM fd. The global
+  is only advertised when the DRM fd supports syncobj timeline
+  eventfd (checked like upstream), matching wlroots behavior.
+- Real getter/add_release_point/signal_release_with_buffer replace
+  the NULL stubs in render.c (return types corrected to bool).
+- Verified advertised in sandbox (wp_linux_drm_syncobj_manager_v1
+  alongside alpha-modifier and color-representation); harness 5/5.
+  Stripped 709,592 -> 717,784 B (+8,192 B).
+- Remaining stubs: color-management globals, tablet manager,
+  Vulkan, X11 backend.

@@ -14224,16 +14224,6 @@ const struct wlr_image_description_v1_data *wyo_surface_get_image_description_v1
 	(void)surface;
 	return NULL;
 }
-struct wlr_linux_drm_syncobj_surface_v1_state *wyo_linux_drm_syncobj_v1_get_surface_state(struct wyo_surface *surface) {
-	(void)surface;
-	return NULL;
-}
-void wyo_linux_drm_syncobj_v1_state_add_release_point(struct wlr_linux_drm_syncobj_surface_v1_state *state, struct wlr_drm_syncobj_timeline *timeline, uint64_t point, struct wl_event_loop *loop) {
-	(void)state; (void)timeline; (void)point; (void)loop;
-}
-void wyo_linux_drm_syncobj_v1_state_signal_release_with_buffer(struct wlr_linux_drm_syncobj_surface_v1_state *state, struct wlr_buffer *buffer) {
-	(void)state; (void)buffer;
-}
 /* DMA-BUF attributes, ported in-tree from wlroots 0.20.2 (MIT). */
 void wyo_dmabuf_attributes_finish(struct wlr_dmabuf_attributes *attribs) {
 	for (int i = 0; i < attribs->n_planes; ++i) {
