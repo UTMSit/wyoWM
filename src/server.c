@@ -2,6 +2,7 @@
 #include <poll.h>
 #include "server.h"
 #include "alpha-modifier-v1-protocol.h"
+#include "color-representation-v1-protocol.h"
 #include "xwayland-shell-v1-protocol.h"
 #include "view.h"
 #include "input.h"
@@ -3464,6 +3465,7 @@ struct wyo_compositor *wyo_compositor_create(struct wl_display *display,
 	wl_display_add_destroy_listener(display, &compositor->display_destroy);
 
 	wyo_alpha_modifier_v1_create(display);
+	wyo_color_representation_manager_v1_create_with_renderer(display, 1 /* WP_COLOR_REPRESENTATION_VERSION */, renderer);
 
 	wyo_compositor_set_renderer(compositor, renderer);
 
@@ -23504,6 +23506,481 @@ const struct wlr_alpha_modifier_surface_v1_state *wyo_alpha_modifier_v1_get_surf
 		return NULL;
 	}
 	return &surface->current;
+}
+
+#pragma GCC diagnostic pop
+
+/* Color representation, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+
+static bool memdup_crep(void **dst, const void *src, size_t n) {
+	void *p = malloc(n ? n : 1);
+	if (!p) return false;
+	memcpy(p, src, n);
+	*dst = p;
+	return true;
+}
+#define WP_COLOR_REPRESENTATION_VERSION 1
+
+enum wlr_alpha_mode wlr_color_representation_v1_alpha_mode_to_wlr(
+		enum wp_color_representation_surface_v1_alpha_mode wp_val) {
+	switch (wp_val) {
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_PREMULTIPLIED_ELECTRICAL:
+		return WLR_COLOR_ALPHA_MODE_PREMULTIPLIED_ELECTRICAL;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_PREMULTIPLIED_OPTICAL:
+		return WLR_COLOR_ALPHA_MODE_PREMULTIPLIED_OPTICAL;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_STRAIGHT:
+		return WLR_COLOR_ALPHA_MODE_STRAIGHT;
+	}
+	abort(); // unreachable
+}
+
+
+
+
+
+enum wlr_color_chroma_location wyo_color_representation_v1_chroma_location_to_wlr(
+		enum wp_color_representation_surface_v1_chroma_location wp_val) {
+	switch (wp_val) {
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_0:
+		return WLR_COLOR_CHROMA_LOCATION_TYPE0;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_1:
+		return WLR_COLOR_CHROMA_LOCATION_TYPE1;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_2:
+		return WLR_COLOR_CHROMA_LOCATION_TYPE2;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_3:
+		return WLR_COLOR_CHROMA_LOCATION_TYPE3;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_4:
+		return WLR_COLOR_CHROMA_LOCATION_TYPE4;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_5:
+		return WLR_COLOR_CHROMA_LOCATION_TYPE5;
+	}
+	abort(); // unreachable
+}
+
+struct wlr_color_representation_v1 {
+	struct wl_resource *resource;
+	struct wyo_surface *surface;
+
+	struct wlr_color_representation_manager_v1 *manager;
+
+	// Associate the wlr_color_representation_v1 with a wlr_surface
+	struct wlr_addon addon;
+
+	struct wyo_surface_synced synced;
+	struct wlr_color_representation_v1_surface_state pending, current;
+};
+
+static const struct wp_color_representation_surface_v1_interface color_repr_impl_crep;
+
+static struct wlr_color_representation_v1 *color_repr_from_resource_crep(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&wp_color_representation_surface_v1_interface,
+		&color_repr_impl_crep));
+	return wl_resource_get_user_data(resource);
+}
+
+static void color_repr_handle_destroy_crep(struct wl_client *client,
+		struct wl_resource *resource) {
+	// Actual destroying is done by the resource-destroy handler
+	wl_resource_destroy(resource);
+}
+
+static void color_repr_handle_set_alpha_mode_crep(struct wl_client *client,
+		struct wl_resource *resource, uint32_t alpha_mode) {
+	struct wlr_color_representation_v1 *color_repr =
+		color_repr_from_resource_crep(resource);
+	if (color_repr == NULL) {
+		wl_resource_post_error(resource, WP_COLOR_REPRESENTATION_SURFACE_V1_ERROR_INERT,
+			"Associated surface has been destroyed, object is inert");
+		return;
+	}
+
+	bool found = false;
+	for (size_t i = 0; i < color_repr->manager->supported_alpha_modes_len; i++) {
+		if (color_repr->manager->supported_alpha_modes[i] == alpha_mode) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		wl_resource_post_error(resource,
+			WP_COLOR_REPRESENTATION_SURFACE_V1_ERROR_ALPHA_MODE,
+			"Unsupported alpha mode");
+		return;
+	}
+
+	color_repr->pending.alpha_mode = alpha_mode;
+}
+
+static void color_repr_handle_set_coefficients_and_range_crep(struct wl_client *client,
+		struct wl_resource *resource, uint32_t coefficients,
+		uint32_t range) {
+	struct wlr_color_representation_v1 *color_repr =
+		color_repr_from_resource_crep(resource);
+	if (color_repr == NULL) {
+		wl_resource_post_error(resource, WP_COLOR_REPRESENTATION_SURFACE_V1_ERROR_INERT,
+			"Associated surface has been destroyed, object is inert");
+		return;
+	}
+
+	bool found = false;
+	for (size_t i = 0; i < color_repr->manager->supported_coeffs_and_ranges_len; i++) {
+		struct wlr_color_representation_v1_coeffs_and_range *supported =
+			&color_repr->manager->supported_coeffs_and_ranges[i];
+		if (supported->coeffs == coefficients && supported->range == range) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		wl_resource_post_error(resource,
+			WP_COLOR_REPRESENTATION_SURFACE_V1_ERROR_COEFFICIENTS,
+			"Unsupported coefficients/range pair");
+		return;
+	}
+
+	color_repr->pending.coefficients = coefficients;
+	color_repr->pending.range = range;
+}
+
+static void color_repr_handle_set_chroma_location_crep(struct wl_client *client,
+		struct wl_resource *resource, uint32_t chroma_location) {
+	struct wlr_color_representation_v1 *color_repr =
+		color_repr_from_resource_crep(resource);
+	if (color_repr == NULL) {
+		wl_resource_post_error(resource, WP_COLOR_REPRESENTATION_SURFACE_V1_ERROR_INERT,
+			"Associated surface has been destroyed, object is inert");
+		return;
+	}
+
+	uint32_t version = wl_resource_get_version(resource);
+	if (!wp_color_representation_surface_v1_chroma_location_is_valid(
+			version, chroma_location)) {
+		wl_resource_post_error(resource, WP_COLOR_REPRESENTATION_SURFACE_V1_ERROR_CHROMA_LOCATION,
+			"Chroma location is not a valid enum value");
+		return;
+	}
+
+	// In this protocol there's no concept of supported chroma locations
+	// from a client point-of-view. The compositor should just ignore any
+	// chroma locations it doesn't know what to do with.
+
+	color_repr->pending.chroma_location = chroma_location;
+}
+
+static const struct wp_color_representation_surface_v1_interface color_repr_impl_crep = {
+	.destroy = color_repr_handle_destroy_crep,
+	.set_alpha_mode = color_repr_handle_set_alpha_mode_crep,
+	.set_coefficients_and_range = color_repr_handle_set_coefficients_and_range_crep,
+	.set_chroma_location = color_repr_handle_set_chroma_location_crep,
+};
+
+static void color_repr_destroy_crep(struct wlr_color_representation_v1 *color_repr) {
+	if (color_repr == NULL) {
+		return;
+	}
+	wyo_surface_synced_finish(&color_repr->synced);
+	wyo_addon_finish(&color_repr->addon);
+	wl_resource_set_user_data(color_repr->resource, NULL);
+	free(color_repr);
+}
+
+static void color_repr_addon_destroy_crep(struct wlr_addon *addon) {
+	struct wlr_color_representation_v1 *color_repr =
+		wl_container_of(addon, color_repr, addon);
+	color_repr_destroy_crep(color_repr);
+}
+
+static const struct wlr_addon_interface surface_addon_impl_crep = {
+	.name = "wlr_color_representation_v1",
+	.destroy = color_repr_addon_destroy_crep,
+};
+
+static void color_repr_handle_resource_destroy_crep(struct wl_resource *resource) {
+	struct wlr_color_representation_v1 *color_repr =
+		color_repr_from_resource_crep(resource);
+	color_repr_destroy_crep(color_repr);
+}
+
+static void color_repr_manager_handle_destroy_crep(struct wl_client *client,
+		struct wl_resource *resource) {
+	// Actual destroying is done by the resource-destroy handler
+	wl_resource_destroy(resource);
+}
+
+static void surface_synced_commit_crep(struct wyo_surface_synced *synced) {
+	struct wlr_color_representation_v1 *color_repr = wl_container_of(synced, color_repr, synced);
+
+	if (color_repr->current.coefficients == 0 && color_repr->current.range == 0) {
+		return;
+	}
+
+	uint32_t drm_format = DRM_FORMAT_INVALID;
+	if (color_repr->surface->buffer){
+		drm_format = buffer_get_drm_format(&color_repr->surface->buffer->base);
+	}
+	if (drm_format == DRM_FORMAT_INVALID) {
+		return;
+	}
+	bool is_ycbcr = pixel_format_is_ycbcr(drm_format);
+
+	bool is_identity_full =
+		color_repr->current.coefficients == WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY &&
+		color_repr->current.range == WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL;
+
+	if (is_ycbcr) {
+		if (is_identity_full) {
+			wl_resource_post_error(color_repr->resource,
+				WP_COLOR_REPRESENTATION_SURFACE_V1_ERROR_PIXEL_FORMAT,
+				"unexpected encoding/range for yuv");
+		}
+	} else /* rgb */ {
+		if (!is_identity_full) {
+			wl_resource_post_error(color_repr->resource,
+				WP_COLOR_REPRESENTATION_SURFACE_V1_ERROR_PIXEL_FORMAT,
+				"unexpected encoding/range for rgb");
+		}
+	}
+}
+
+static const struct wyo_surface_synced_impl surface_synced_impl_crep = {
+	.state_size = sizeof(struct wlr_color_representation_v1_surface_state),
+	.commit = surface_synced_commit_crep
+};
+
+static struct wlr_color_representation_v1 *color_repr_from_surface_crep(
+		struct wyo_surface *surface) {
+	struct wlr_addon *addon = wyo_addon_find(&surface->addons, NULL, &surface_addon_impl_crep);
+	if (addon == NULL) {
+		return NULL;
+	}
+	struct wlr_color_representation_v1 *color_repr = wl_container_of(addon, color_repr, addon);
+	return color_repr;
+}
+
+static const struct wp_color_representation_manager_v1_interface color_repr_manager_impl_crep;
+
+static struct wlr_color_representation_manager_v1 *manager_from_resource_crep(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&wp_color_representation_manager_v1_interface,
+		&color_repr_manager_impl_crep));
+	return wl_resource_get_user_data(resource);
+}
+
+static void color_repr_manager_handle_get_surface_crep(struct wl_client *client,
+		struct wl_resource *manager_resource,
+		uint32_t color_repr_id,
+		struct wl_resource *surface_resource) {
+	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
+
+	// Check if there's already a color-representation attached to
+	// this surface
+	if (color_repr_from_surface_crep(surface) != NULL) {
+		wl_resource_post_error(manager_resource,
+			WP_COLOR_REPRESENTATION_MANAGER_V1_ERROR_SURFACE_EXISTS,
+			"wp_color_representation_surface_v1 already exists for this surface");
+		return;
+	}
+
+	struct wlr_color_representation_v1 *color_repr = calloc(1, sizeof(*color_repr));
+	if (!color_repr) {
+		wl_resource_post_no_memory(manager_resource);
+		return;
+	}
+
+	color_repr->manager = manager_from_resource_crep(manager_resource);
+	color_repr->surface = surface;
+
+	if (!wyo_surface_synced_init(&color_repr->synced, surface,
+			&surface_synced_impl_crep, &color_repr->pending, &color_repr->current)) {
+		free(color_repr);
+		wl_resource_post_no_memory(manager_resource);
+		return;
+	}
+
+	uint32_t version = wl_resource_get_version(manager_resource);
+	color_repr->resource = wl_resource_create(client,
+		&wp_color_representation_surface_v1_interface, version, color_repr_id);
+	if (color_repr->resource == NULL) {
+		wyo_surface_synced_finish(&color_repr->synced);
+		free(color_repr);
+		wl_resource_post_no_memory(manager_resource);
+		return;
+	}
+	wl_resource_set_implementation(color_repr->resource,
+		&color_repr_impl_crep, color_repr, color_repr_handle_resource_destroy_crep);
+
+	wyo_addon_init(&color_repr->addon, &surface->addons, NULL, &surface_addon_impl_crep);
+}
+
+static const struct wp_color_representation_manager_v1_interface color_repr_manager_impl_crep = {
+	.destroy = color_repr_manager_handle_destroy_crep,
+	.get_surface = color_repr_manager_handle_get_surface_crep,
+};
+
+static void send_supported_crep(struct wlr_color_representation_manager_v1 *manager,
+		struct wl_resource *resource) {
+	for (size_t i = 0; i < manager->supported_alpha_modes_len; i++) {
+		wp_color_representation_manager_v1_send_supported_alpha_mode(
+			resource, manager->supported_alpha_modes[i]);
+	}
+
+	for (size_t i = 0; i < manager->supported_coeffs_and_ranges_len; i++) {
+		struct wlr_color_representation_v1_coeffs_and_range *supported =
+			&manager->supported_coeffs_and_ranges[i];
+		wp_color_representation_manager_v1_send_supported_coefficients_and_ranges(
+			resource, supported->coeffs, supported->range);
+	}
+
+	// Note that there is no event for supported chroma locations in the
+	// v1 protocol.
+
+	wp_color_representation_manager_v1_send_done(resource);
+}
+
+static void manager_bind_crep(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_color_representation_manager_v1 *manager = data;
+
+	struct wl_resource *resource = wl_resource_create(client,
+		&wp_color_representation_manager_v1_interface,
+		version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &color_repr_manager_impl_crep, manager, NULL);
+
+	send_supported_crep(manager, resource);
+}
+
+static void handle_display_destroy_crep(struct wl_listener *listener, void *data) {
+	struct wlr_color_representation_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+
+	wl_signal_emit_mutable(&manager->events.destroy, NULL);
+
+	assert(wl_list_empty(&manager->events.destroy.listener_list));
+
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager->supported_alpha_modes);
+	free(manager->supported_coeffs_and_ranges);
+	free(manager);
+}
+
+struct wlr_color_representation_manager_v1 *wyo_color_representation_manager_v1_create(
+		struct wl_display *display, uint32_t version,
+		const struct wlr_color_representation_v1_options *options) {
+	assert(version <= WP_COLOR_REPRESENTATION_VERSION);
+
+	struct wlr_color_representation_manager_v1 *manager = calloc(1, sizeof(*manager));
+	if (manager == NULL) {
+		return NULL;
+	}
+
+	bool ok = true;
+	ok &= memdup_crep((void **)&manager->supported_alpha_modes,
+		options->supported_alpha_modes,
+		sizeof(options->supported_alpha_modes[0]) * options->supported_alpha_modes_len);
+	manager->supported_alpha_modes_len = options->supported_alpha_modes_len;
+	ok &= memdup_crep((void **)&manager->supported_coeffs_and_ranges,
+		options->supported_coeffs_and_ranges,
+		sizeof(options->supported_coeffs_and_ranges[0]) * options->supported_coeffs_and_ranges_len);
+	manager->supported_coeffs_and_ranges_len = options->supported_coeffs_and_ranges_len;
+	if (!ok) {
+		goto err_options;
+	}
+
+	manager->global = wl_global_create(display,
+		&wp_color_representation_manager_v1_interface,
+		version, manager, manager_bind_crep);
+	if (manager->global == NULL) {
+		goto err_options;
+	}
+
+	wl_signal_init(&manager->events.destroy);
+
+	manager->display_destroy.notify = handle_display_destroy_crep;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
+
+err_options:
+	free(manager->supported_alpha_modes);
+	free(manager->supported_coeffs_and_ranges);
+	free(manager);
+	return NULL;
+}
+
+static const enum wp_color_representation_surface_v1_coefficients coefficients[] = {
+	WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY,
+	WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT709,
+	WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_FCC,
+	WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT601,
+	WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_SMPTE240,
+	WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT2020,
+	WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT2020_CL,
+	WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_ICTCP,
+};
+
+#define COEFFICIENTS_LEN (sizeof(coefficients) / sizeof(coefficients[0]))
+
+static const enum wp_color_representation_surface_v1_range ranges[] = {
+	WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_LIMITED,
+	WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL,
+};
+
+#define RANGES_LEN (sizeof(ranges) / sizeof(ranges[0]))
+
+struct wlr_color_representation_manager_v1 *wyo_color_representation_manager_v1_create_with_renderer(
+		struct wl_display *display, uint32_t version, struct wlr_renderer *renderer) {
+	const enum wp_color_representation_surface_v1_alpha_mode alpha_modes[] = {
+		WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_PREMULTIPLIED_ELECTRICAL,
+	};
+
+	struct wlr_color_representation_v1_coeffs_and_range coeffs_and_ranges[COEFFICIENTS_LEN * RANGES_LEN];
+	size_t coeffs_and_ranges_len = 0;
+	coeffs_and_ranges[coeffs_and_ranges_len++] = (struct wlr_color_representation_v1_coeffs_and_range){
+		.coeffs = WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY,
+		.range = WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL,
+	};
+	for (size_t i = 0; i < COEFFICIENTS_LEN; i++) {
+		enum wp_color_representation_surface_v1_coefficients coeffs = coefficients[i];
+		enum wlr_color_encoding enc = wyo_color_representation_v1_color_encoding_to_wlr(coeffs);
+		if (!(renderer->color_encodings & enc)) {
+			continue;
+		}
+		for (size_t j = 0; j < RANGES_LEN; j++) {
+			coeffs_and_ranges[coeffs_and_ranges_len] = (struct wlr_color_representation_v1_coeffs_and_range){
+				.coeffs = coeffs,
+				.range = ranges[j],
+			};
+			coeffs_and_ranges_len++;
+		}
+	}
+
+	const struct wlr_color_representation_v1_options options = {
+		.supported_alpha_modes = alpha_modes,
+		.supported_alpha_modes_len = sizeof(alpha_modes) / sizeof(alpha_modes[0]),
+		.supported_coeffs_and_ranges = coeffs_and_ranges,
+		.supported_coeffs_and_ranges_len = coeffs_and_ranges_len,
+	};
+	return wyo_color_representation_manager_v1_create(display, version, &options);
+}
+
+const struct wlr_color_representation_v1_surface_state *wyo_color_representation_v1_get_surface_state(
+		struct wyo_surface *surface) {
+	struct wlr_color_representation_v1 *color_repr = color_repr_from_surface_crep(surface);
+	if (color_repr == NULL) {
+		return NULL;
+	}
+	return &color_repr->current;
 }
 
 #pragma GCC diagnostic pop

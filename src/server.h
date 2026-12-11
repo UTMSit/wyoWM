@@ -2669,4 +2669,5 @@ struct wlr_backend *wyo_wl_backend_create(struct wl_event_loop *loop, struct wl_
 struct wyo_output *wyo_wl_output_create(struct wlr_backend *backend);
 bool wyo_output_is_wl(struct wyo_output *output);
 struct wlr_alpha_modifier_v1 *wyo_alpha_modifier_v1_create(struct wl_display *display);
+struct wlr_color_representation_manager_v1 *wyo_color_representation_manager_v1_create_with_renderer(struct wl_display *display, uint32_t version, struct wlr_renderer *renderer);
 #endif

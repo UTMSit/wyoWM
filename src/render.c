@@ -14220,10 +14220,6 @@ enum wlr_color_range wyo_color_representation_v1_color_range_to_wlr(
  * yet (see PORTING.md): no surface addons exist, so these return
  * NULL exactly as the wlroots versions do today. The *_to_wlr()
  * converters above are ported verbatim. */
-const struct wlr_color_representation_v1_surface_state *wyo_color_representation_v1_get_surface_state(struct wyo_surface *surface) {
-	(void)surface;
-	return NULL;
-}
 const struct wlr_image_description_v1_data *wyo_surface_get_image_description_v1_data(struct wyo_surface *surface) {
 	(void)surface;
 	return NULL;

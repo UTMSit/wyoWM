@@ -776,3 +776,16 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   the NULL stub getter in render.c with the real surface-addon
   getter. Verified advertised via list_globals in the sandbox.
   Stripped size 701,336 -> 701,368 B (+32 B).
+
+## Update 54 - color-representation protocol enabled
+
+- types/wlr_color_representation_v1.c ported into src/server.c
+  (created with renderer from wyo_compositor_create, adapted to
+  wyo_surface/wyo_surface_synced/wyo_addon; protocol generated
+  into src/). Real getter replaces the NULL stub in render.c;
+  the two converters already ported there are reused.
+- Verified advertised in sandbox (wp_color_representation_manager_v1
+  alongside wp_alpha_modifier_v1); harness 5/5 (one socket-race
+  flake on first run). Stripped 701,368 -> 709,592 B (+8,224 B).
+- Remaining stubs: linux-drm-syncobj-v1 and color-management
+  globals (getters NULL), tablet manager, Vulkan, X11 backend.
