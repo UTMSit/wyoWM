@@ -1177,7 +1177,7 @@ bool server_init(Server *server) {
         wl_signal_add(&server->pointer_constraints->events.new_constraint, &server->new_constraint);
     }
 
-    wlr_text_input_manager_v3_create(server->display);
+    wyo_text_input_manager_v3_create(server->display);
     wyo_pointer_gestures_v1_create(server->display);
     wlr_screencopy_manager_v1_create(server->display);
 

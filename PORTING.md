@@ -337,3 +337,11 @@ libwlroots (check the wlr_*_create calls that remain).
 Bisect order for the surface assert: screencopy, cursor-shape,
 primary-selection, then output-layout. Some of these already have
 in-tree implementations and only the create call needs flipping.
+
+## Update 27
+
+- Flipped wlr_text_input_manager_v3_create to the in-tree
+  wyo_text_input_manager_v3_create.
+- The X11 diagnostic still aborts on the surface assert, so the source
+  is still among: screencopy, cursor-shape, primary-selection,
+  output-layout, idle-inhibit, decoration, or another remaining global.
