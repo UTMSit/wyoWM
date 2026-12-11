@@ -404,3 +404,12 @@ Consumers: scene (wyo_scene_set_linux_dmabuf_v1), server.c create call, Xwayland
 - Full headless harness passes: all three X11 menu cases close
   correctly and the Wayland window receives the real press/release.
 - The core cluster port is runtime-verified end to end.
+
+## Update 32 - backend/renderer cluster scope
+
+  total:  22837 total
+
+Order: output core (types/output/*, wlr_output_layout, wlr_cursor),
+renderer (render/*, gles2, allocator), then backends
+(headless for tests, libinput, session, DRM, wayland/x11).
+Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
