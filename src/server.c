@@ -4092,6 +4092,23 @@ struct wl_resource *region_create(struct wl_client *client,
 }
 
 /* Xwayland, ported in-tree from wlroots 0.20.2 (MIT). */
+bool set_cloexec(int fd, bool cloexec) {
+	int flags = fcntl(fd, F_GETFD);
+	if (flags == -1) {
+		fprintf(stderr, "fcntl failed");
+		return false;
+	}
+	if (cloexec) {
+		flags = flags | FD_CLOEXEC;
+	} else {
+		flags = flags & ~FD_CLOEXEC;
+	}
+	if (fcntl(fd, F_SETFD, flags) == -1) {
+		fprintf(stderr, "fcntl failed");
+		return false;
+	}
+	return true;
+}
 struct wyo_xwayland_shell_v1;
 struct wyo_xwayland_shell_v1 *wyo_xwayland_shell_v1_create(struct wl_display *display, uint32_t version);
 void wyo_xwayland_shell_v1_destroy(struct wyo_xwayland_shell_v1 *shell);
@@ -4390,7 +4407,7 @@ noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
 	enum wlr_log_importance verbosity = wlr_log_get_verbosity();
 	int devnull = open("/dev/null", O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
 	if (devnull < 0) {
-		wlr_log_errno(WLR_ERROR, "XWayland: failed to open /dev/null");
+		fprintf(stderr, "XWayland: failed to open /dev/null");
 		_exit(EXIT_FAILURE);
 	}
 	if (verbosity < WLR_INFO) {
@@ -4411,7 +4428,7 @@ noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
 	// This returns if and only if the call fails
 	execvp(xwayland_path, argv);
 
-	wlr_log_errno(WLR_ERROR, "failed to exec %s", xwayland_path);
+	fprintf(stderr, "failed to exec %s", xwayland_path);
 	close(devnull);
 	_exit(EXIT_FAILURE);
 }
@@ -4525,7 +4542,7 @@ static int xserver_handle_ready(int fd, uint32_t mask, void *data) {
 		ssize_t n = read(fd, buf, sizeof(buf));
 		if (n < 0 && errno != EINTR) {
 			/* Clear mask to signal start failure after reaping child */
-			wlr_log_errno(WLR_ERROR, "read from Xwayland display_fd failed");
+			fprintf(stderr, "read from Xwayland display_fd failed");
 			mask = 0;
 		} else if (n <= 0 || buf[n-1] != '\n') {
 			/* Returning 1 here means recheck and call us again if required. */
@@ -4548,7 +4565,7 @@ static int xserver_handle_ready(int fd, uint32_t mask, void *data) {
 		if (errno == ECHILD) {
 			break;
 		}
-		wlr_log_errno(WLR_ERROR, "waitpid for Xwayland fork failed");
+		fprintf(stderr, "waitpid for Xwayland fork failed");
 		goto error;
 	}
 	/* Xwayland will only write on the fd once it has finished its
@@ -4602,7 +4619,7 @@ static bool server_start_display(struct wyo_xwayland_server *server,
 
 static bool server_start(struct wyo_xwayland_server *server) {
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, server->wl_fd) != 0) {
-		wlr_log_errno(WLR_ERROR, "socketpair failed");
+		fprintf(stderr, "socketpair failed");
 		server_finish_process(server);
 		return false;
 	}
@@ -4614,7 +4631,7 @@ static bool server_start(struct wyo_xwayland_server *server) {
 	}
 	if (server->options.enable_wm) {
 		if (socketpair(AF_UNIX, SOCK_STREAM, 0, server->wm_fd) != 0) {
-			wlr_log_errno(WLR_ERROR, "socketpair failed");
+			fprintf(stderr, "socketpair failed");
 			server_finish_process(server);
 			return false;
 		}
@@ -4630,7 +4647,7 @@ static bool server_start(struct wyo_xwayland_server *server) {
 
 	server->client = wl_client_create(server->wl_display, server->wl_fd[0]);
 	if (!server->client) {
-		wlr_log_errno(WLR_ERROR, "wl_client_create failed");
+		fprintf(stderr, "wl_client_create failed");
 		server_finish_process(server);
 		return false;
 	}
@@ -4642,7 +4659,7 @@ static bool server_start(struct wyo_xwayland_server *server) {
 
 	int notify_fd[2];
 	if (pipe(notify_fd) == -1) {
-		wlr_log_errno(WLR_ERROR, "pipe failed");
+		fprintf(stderr, "pipe failed");
 		server_finish_process(server);
 		return false;
 	}
@@ -4662,7 +4679,7 @@ static bool server_start(struct wyo_xwayland_server *server) {
 
 	server->pid = fork();
 	if (server->pid < 0) {
-		wlr_log_errno(WLR_ERROR, "fork failed");
+		fprintf(stderr, "fork failed");
 		close(notify_fd[0]);
 		close(notify_fd[1]);
 		server_finish_process(server);
@@ -4670,7 +4687,7 @@ static bool server_start(struct wyo_xwayland_server *server) {
 	} else if (server->pid == 0) {
 		pid_t pid = fork();
 		if (pid < 0) {
-			wlr_log_errno(WLR_ERROR, "second fork failed");
+			fprintf(stderr, "second fork failed");
 			_exit(EXIT_FAILURE);
 		} else if (pid == 0) {
 			exec_xwayland(server, notify_fd[1]);
@@ -4829,7 +4846,7 @@ static int open_socket(struct sockaddr_un *addr, size_t path_size) {
 
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0) {
-		wlr_log_errno(WLR_ERROR, "Failed to create socket %c%s",
+		fprintf(stderr, "Failed to create socket %c%s",
 			addr->sun_path[0] ? addr->sun_path[0] : '@',
 			addr->sun_path + 1);
 		return -1;
@@ -4844,14 +4861,14 @@ static int open_socket(struct sockaddr_un *addr, size_t path_size) {
 	}
 	if (bind(fd, (struct sockaddr*)addr, size) < 0) {
 		rc = errno;
-		wlr_log_errno(WLR_ERROR, "Failed to bind socket %c%s",
+		fprintf(stderr, "Failed to bind socket %c%s",
 			addr->sun_path[0] ? addr->sun_path[0] : '@',
 			addr->sun_path + 1);
 		goto cleanup;
 	}
 	if (listen(fd, 1) < 0) {
 		rc = errno;
-		wlr_log_errno(WLR_ERROR, "Failed to listen to socket %c%s",
+		fprintf(stderr, "Failed to listen to socket %c%s",
 			addr->sun_path[0] ? addr->sun_path[0] : '@',
 			addr->sun_path + 1);
 		goto cleanup;
@@ -4872,7 +4889,7 @@ static bool check_socket_dir(void) {
 	struct stat buf;
 
 	if (lstat(socket_dir, &buf)) {
-		wlr_log_errno(WLR_ERROR, "Failed to stat %s", socket_dir);
+		fprintf(stderr, "Failed to stat %s", socket_dir);
 		return false;
 	}
 	if (!(buf.st_mode & S_IFDIR)) {
@@ -4903,7 +4920,7 @@ static bool open_sockets(int socks[2], int display) {
 			"be unable to create X11 UNIX sockets of their own",
 			socket_dir);
 	} else if (errno != EEXIST) {
-		wlr_log_errno(WLR_ERROR, "Unable to mkdir %s", socket_dir);
+		fprintf(stderr, "Unable to mkdir %s", socket_dir);
 		return false;
 	} else if (!check_socket_dir()) {
 		return false;
@@ -8579,7 +8596,7 @@ static int write_selection_property_to_wl_client(int fd, uint32_t mask,
 
 	ssize_t len = write(fd, property + transfer->property_start, remainder);
 	if (len == -1) {
-		wlr_log_errno(WLR_ERROR, "write error to target fd %d", fd);
+		fprintf(stderr, "write error to target fd %d", fd);
 		xwm_selection_transfer_destroy(transfer);
 		return 0;
 	}
@@ -9086,7 +9103,7 @@ static int xwm_data_source_read(int fd, uint32_t mask, void *data) {
 	size_t available = transfer->source_data.alloc - current;
 	ssize_t len = read(fd, p, available);
 	if (len == -1) {
-		wlr_log_errno(WLR_ERROR, "read error from data source");
+		fprintf(stderr, "read error from data source");
 		goto error_out;
 	}
 
@@ -9282,7 +9299,7 @@ static bool xwm_selection_send_data(struct wyo_xwm_selection *selection,
 
 	int p[2];
 	if (pipe(p) == -1) {
-		wlr_log_errno(WLR_ERROR, "pipe() failed");
+		fprintf(stderr, "pipe() failed");
 		wl_array_release(&transfer->source_data);
 		free(transfer);
 		return false;

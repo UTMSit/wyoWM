@@ -1692,4 +1692,71 @@ struct wyo_xwayland_server *wyo_xwayland_server_create(
 	struct wl_display *display, struct wyo_xwayland_server_options *options);
 void wyo_xwayland_server_destroy(struct wyo_xwayland_server *server);
 
+
+
+/**
+ * The Xwayland shell.
+ *
+ * This is a shell only exposed to Xwayland.
+ */
+struct wyo_xwayland_shell_v1 {
+	struct wl_global *global;
+
+	struct {
+		struct wl_signal destroy;
+		struct wl_signal new_surface; // struct wyo_xwayland_surface_v1
+	} events;
+
+	struct {
+		struct wl_client *client;
+		struct wl_list surfaces; // wyo_xwayland_surface_v1.link
+
+		struct wl_listener display_destroy;
+		struct wl_listener client_destroy;
+	} WLR_PRIVATE;
+};
+
+/**
+ * An Xwayland shell surface.
+ */
+struct wyo_xwayland_surface_v1 {
+	struct wlr_surface *surface;
+	uint64_t serial;
+
+	struct {
+		struct wl_resource *resource;
+		struct wl_list link;
+		struct wyo_xwayland_shell_v1 *shell;
+		bool added;
+	} WLR_PRIVATE;
+};
+
+/**
+ * Create the xwayland_shell_v1 global.
+ *
+ * Compositors should add a global filter (see wl_display_set_global_filter())
+ * to only expose this global to Xwayland clients.
+ */
+struct wyo_xwayland_shell_v1 *wyo_xwayland_shell_v1_create(
+	struct wl_display *display, uint32_t version);
+
+/**
+ * Destroy the xwayland_shell_v1 global.
+ */
+void wyo_xwayland_shell_v1_destroy(struct wyo_xwayland_shell_v1 *shell);
+
+/**
+ * Allow a client to bind to the xwayland_shell_v1 global.
+ */
+void wyo_xwayland_shell_v1_set_client(struct wyo_xwayland_shell_v1 *shell,
+	struct wl_client *client);
+
+/**
+ * Get a Wayland surface from an xwayland_shell_v1 serial.
+ *
+ * Returns NULL if the serial hasn't been associated with any surface.
+ */
+struct wlr_surface *wyo_xwayland_shell_v1_surface_from_serial(
+	struct wyo_xwayland_shell_v1 *shell, uint64_t serial);
+
 #endif
