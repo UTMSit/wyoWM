@@ -84,8 +84,8 @@ static void ipc_build_workspaces(Server *server, char *out, size_t out_size) {
         bool empty = workspace_empty(server, ws);
 
         const char *output_name = "";
-        if (ws->output && ws->output->wlr_output && ws->output->wlr_output->name[0]) {
-            output_name = ws->output->wlr_output->name;
+        if (ws->output && ws->output->wyo_output && ws->output->wyo_output->name[0]) {
+            output_name = ws->output->wyo_output->name;
         }
 
         if (!first) {
@@ -133,8 +133,8 @@ static void ipc_build_views(Server *server, char *out, size_t out_size) {
     View *view;
     wl_list_for_each(view, &server->views, link) {
         const char *output_name = "";
-        if (view->output && view->output->wlr_output && view->output->wlr_output->name[0]) {
-            output_name = view->output->wlr_output->name;
+        if (view->output && view->output->wyo_output && view->output->wyo_output->name[0]) {
+            output_name = view->output->wyo_output->name;
         }
 
         if (!first) {
@@ -194,7 +194,7 @@ static void ipc_process_command(IPCClient *client, char *line) {
         wl_list_for_each(o, &server->outputs, link) {
             if (i++ == idx) {
                 server->active_output = o;
-                fprintf(stderr, "WYODBG active output -> %s\n", o->wlr_output->name);
+                fprintf(stderr, "WYODBG active output -> %s\n", o->wyo_output->name);
                 break;
             }
         }

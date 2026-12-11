@@ -62,7 +62,7 @@ struct WyoLayerSurfaceConfigure {
 
 struct WyoLayerSurface {
     struct wyo_surface *surface;
-    struct wlr_output *output;
+    struct wyo_output *output;
     struct wl_resource *resource;
     struct WyoLayerShell *shell;
     struct wl_list popups;

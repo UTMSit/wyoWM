@@ -242,7 +242,7 @@ static void view_foreign_destroy(View *view) {
 void view_foreign_sync(View *view) {
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
 if (!view || !view->foreign_handle) return;
-struct wlr_output *out = view->output ? view->output->wlr_output : NULL;
+struct wyo_output *out = view->output ? view->output->wyo_output : NULL;
 if (out != view->foreign_output) {
     if (view->foreign_output) {
         wyo_foreign_toplevel_handle_v1_output_leave(view->foreign_handle, view->foreign_output);
@@ -493,8 +493,8 @@ static void view_schedule_frame(View *view) {
     if (!view || !view->server || view->server->shutting_down) return;
 
     Output *out = view->output ? view->output : view->server->active_output;
-    if (out && out->wlr_output && out->wlr_output->enabled) {
-        wlr_output_schedule_frame(out->wlr_output);
+    if (out && out->wyo_output && out->wyo_output->enabled) {
+        wyo_output_schedule_frame(out->wyo_output);
     }
 }
 
@@ -1515,7 +1515,7 @@ void view_set_geometry(View *view, int x, int y, int width, int height) {
 		animation_set_target(&view->anim_h, (double)height, duration, curve, bezier);
 
 		if (view->output) {
-			wlr_output_schedule_frame(view->output->wlr_output);
+			wyo_output_schedule_frame(view->output->wyo_output);
 		}
 	} else if (visual_changed || !anim_running) {
 		animation_set_target(&view->anim_x, new_cx, 0, EASING_LINEAR, NULL);
@@ -1598,7 +1598,7 @@ void view_focus(View *view) {
     view_foreign_sync(view);
 
     if (view->output) {
-        wlr_output_schedule_frame(view->output->wlr_output);
+        wyo_output_schedule_frame(view->output->wyo_output);
     }
 }
 
@@ -1641,7 +1641,7 @@ void view_unfocus(View *view) {
     view_foreign_sync(view);
 
     if (view->output) {
-        wlr_output_schedule_frame(view->output->wlr_output);
+        wyo_output_schedule_frame(view->output->wyo_output);
     }
 }
 
@@ -1842,7 +1842,7 @@ static void view_play_open_animation(View *view) {
 	animation_set_target(&view->anim_scale, 1.0, win_ms, win_curve, win_bez);
 
 	if (view->output) {
-		wlr_output_schedule_frame(view->output->wlr_output);
+		wyo_output_schedule_frame(view->output->wyo_output);
 	}
 }
 
@@ -1882,7 +1882,7 @@ static void view_play_close_animation(View *view) {
     animation_set_target(&view->opacity, 0.0, fade_ms, fade_curve, fade_bez);
     animation_set_target(&view->anim_scale, 0.92, win_ms, win_curve, win_bez);
     if (view->output) {
-        wlr_output_schedule_frame(view->output->wlr_output);
+        wyo_output_schedule_frame(view->output->wyo_output);
     }
 }
 
@@ -2384,7 +2384,7 @@ static void vp_handle_resource_destroy(struct wl_resource *resource) {
 static bool vp_check_src_buffer_bounds(const struct wyo_surface_state *state) {
 	int width = state->buffer_width / state->scale;
 	int height = state->buffer_height / state->scale;
-	wlr_output_transform_coords(state->transform, &width, &height);
+	wyo_output_transform_coords(state->transform, &width, &height);
 
 	struct wlr_fbox box = state->viewport.src;
 	return box.x + box.width <= width && box.y + box.height <= height;
@@ -3953,7 +3953,7 @@ static void handle_fullscreen_output_destroy(struct wl_listener *listener,
 }
 
 static void store_fullscreen_requested(struct wyo_xdg_toplevel *toplevel,
-		bool fullscreen, struct wlr_output *output) {
+		bool fullscreen, struct wyo_output *output) {
 	struct wyo_xdg_toplevel_requested *req = &toplevel->requested;
 	req->fullscreen = fullscreen;
 	if (req->fullscreen_output) {
@@ -3973,9 +3973,9 @@ static void xdg_toplevel_handle_set_fullscreen(struct wl_client *client,
 	struct wyo_xdg_toplevel *toplevel =
 		wyo_xdg_toplevel_from_resource(resource);
 
-	struct wlr_output *output = NULL;
+	struct wyo_output *output = NULL;
 	if (output_resource != NULL) {
-		output = wlr_output_from_resource(output_resource);
+		output = wyo_output_from_resource(output_resource);
 	}
 
 	store_fullscreen_requested(toplevel, true, output);
@@ -5712,9 +5712,9 @@ static void toplevel_send_fullscreen_event(struct wl_resource *resource,
 		return;
 	}
 
-	struct wlr_output *output = NULL;
+	struct wyo_output *output = NULL;
 	if (output_resource) {
-		output = wlr_output_from_resource(output_resource);
+		output = wyo_output_from_resource(output_resource);
 	}
 	struct wyo_foreign_toplevel_handle_v1_fullscreen_event event = {
 		.toplevel = toplevel,
@@ -5863,7 +5863,7 @@ void wyo_foreign_toplevel_handle_v1_set_app_id(
 }
 
 static void send_output_to_resource(struct wl_resource *resource,
-		struct wlr_output *output, bool enter) {
+		struct wyo_output *output, bool enter) {
 	struct wl_client *client = wl_resource_get_client(resource);
 	struct wl_resource *output_resource;
 
@@ -5881,7 +5881,7 @@ static void send_output_to_resource(struct wl_resource *resource,
 }
 
 static void toplevel_send_output(struct wyo_foreign_toplevel_handle_v1 *toplevel,
-		struct wlr_output *output, bool enter) {
+		struct wyo_output *output, bool enter) {
 	struct wl_resource *resource;
 	wl_resource_for_each(resource, &toplevel->resources) {
 		send_output_to_resource(resource, output, enter);
@@ -5894,7 +5894,7 @@ static void toplevel_handle_output_bind(struct wl_listener *listener,
 		void *data) {
 	struct wyo_foreign_toplevel_handle_v1_output *toplevel_output =
 		wl_container_of(listener, toplevel_output, output_bind);
-	struct wlr_output_event_bind *event = data;
+	struct wyo_output_event_bind *event = data;
 	struct wl_client *client = wl_resource_get_client(event->resource);
 
 	struct wl_resource *resource;
@@ -5918,7 +5918,7 @@ static void toplevel_output_destroy(
 static void toplevel_output_leave(
 		struct wyo_foreign_toplevel_handle_v1_output *toplevel_output) {
 	struct wyo_foreign_toplevel_handle_v1 *toplevel = toplevel_output->toplevel;
-	struct wlr_output *output = toplevel_output->output;
+	struct wyo_output *output = toplevel_output->output;
 	toplevel_send_output(toplevel, output, false);
 	toplevel_output_destroy(toplevel_output);
 }
@@ -5932,7 +5932,7 @@ static void toplevel_handle_output_destroy(struct wl_listener *listener,
 
 void wyo_foreign_toplevel_handle_v1_output_enter(
 		struct wyo_foreign_toplevel_handle_v1 *toplevel,
-		struct wlr_output *output) {
+		struct wyo_output *output) {
 	struct wyo_foreign_toplevel_handle_v1_output *toplevel_output;
 	wl_list_for_each(toplevel_output, &toplevel->outputs, link) {
 		if (toplevel_output->output == output) {
@@ -5961,7 +5961,7 @@ void wyo_foreign_toplevel_handle_v1_output_enter(
 
 void wyo_foreign_toplevel_handle_v1_output_leave(
 		struct wyo_foreign_toplevel_handle_v1 *toplevel,
-		struct wlr_output *output) {
+		struct wyo_output *output) {
 	struct wyo_foreign_toplevel_handle_v1_output *toplevel_output_iterator;
 	wl_list_for_each(toplevel_output_iterator, &toplevel->outputs, link) {
 		if (toplevel_output_iterator->output == output) {

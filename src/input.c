@@ -159,7 +159,7 @@ static void focus_output_direction(Server *server, int dir) {
 	}
 	server->active_output = target;
 	if (server->cursor) {
-		wlr_cursor_warp(
+		wyo_cursor_warp(
 			server->cursor,
 			NULL,
 			target->x + target->width / 2,
@@ -288,7 +288,7 @@ static void resize_view_in_direction(Server *server, int dir) {
 
     if (view->tiled && view->workspace) {
 		dwindle_resize(&view->workspace->layout, dx, dy);
-        wlr_output_schedule_frame(view->output->wlr_output);
+        wyo_output_schedule_frame(view->output->wyo_output);
         return;
     }
 
@@ -709,9 +709,9 @@ static void process_cursor(Server *server, uint64_t time_msec) {
 void input_mark_cursor_output(Server *server) {
     if (!server || !server->cursor) return;
     Output *out = output_at(server, server->cursor->x, server->cursor->y);
-    if (!out || !out->wlr_output) return;
+    if (!out || !out->wyo_output) return;
     out->render_pending = true;
-    wlr_output_schedule_frame(out->wlr_output);
+    wyo_output_schedule_frame(out->wyo_output);
 }
 
 static void process_drag(Server *server) {
@@ -903,7 +903,7 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
 		return;
 	}
 
-	wlr_cursor_move(server->cursor, &event->pointer->base, event->delta_x, event->delta_y);
+	wyo_cursor_move(server->cursor, &event->pointer->base, event->delta_x, event->delta_y);
 
 	if (server->relative_pointer_manager) {
 		wyo_relative_pointer_send_motion(
@@ -963,7 +963,7 @@ static void handle_cursor_motion_absolute(struct wl_listener *listener, void *da
 		return;
 	}
 
-	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base, event->x, event->y);
+	wyo_cursor_warp_absolute(server->cursor, &event->pointer->base, event->x, event->y);
 
 	if (server->cursor_hidden) return;
 	cursor_try_restore(server, animation_now_ms());
@@ -1309,7 +1309,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 /* Test-only: warp the cursor and deliver a click through the normal path. */
 void input_debug_click(struct Server *server, double x, double y, int button) {
     if (!server || !server->cursor || !server->seat) return;
-    wlr_cursor_warp(server->cursor, NULL, x, y);
+    wyo_cursor_warp(server->cursor, NULL, x, y);
     uint32_t time = (uint32_t)animation_now_ms();
     struct wlr_pointer_button_event ev = {
         .pointer = NULL,
@@ -1565,7 +1565,7 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
     if (device->type == WLR_INPUT_DEVICE_KEYBOARD) {
         keyboard_create(server, device);
     } else if (device->type == WLR_INPUT_DEVICE_POINTER) {
-        wlr_cursor_attach_input_device(server->cursor, device);
+        wyo_cursor_attach_input_device(server->cursor, device);
     }
 
     uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
@@ -1638,7 +1638,7 @@ static void handle_request_set_cursor(struct wl_listener *listener, void *data) 
 	if (event->surface) {
 		bool hidden = wyo_surface_get_texture(event->surface) == NULL;
 
-		wlr_cursor_set_surface(
+		wyo_cursor_set_surface(
 			server->cursor,
 			(struct wlr_surface *)event->surface,
 			event->hotspot_x,
@@ -1753,7 +1753,7 @@ void input_reload_cursor(Server *server) {
     input_setup_xcursor_fallback(server);
 
     if (server->xcursor_manager) {
-        wlr_cursor_unset_image(server->cursor);
+        wyo_cursor_unset_image(server->cursor);
         wyo_xcursor_manager_destroy(server->xcursor_manager);
         server->xcursor_manager = NULL;
     }
@@ -1770,8 +1770,8 @@ void input_reload_cursor(Server *server) {
 
     Output *output;
     wl_list_for_each(output, &server->outputs, link) {
-        if (output->wlr_output && output->wlr_output->scale > 0.0f) {
-            wyo_xcursor_manager_load(server->xcursor_manager, output->wlr_output->scale);
+        if (output->wyo_output && output->wyo_output->scale > 0.0f) {
+            wyo_xcursor_manager_load(server->xcursor_manager, output->wyo_output->scale);
         }
     }
 
@@ -1784,10 +1784,10 @@ void input_reload_cursor(Server *server) {
 void input_init(Server *server) {
     wl_list_init(&server->keyboards);
 
-    server->cursor = wlr_cursor_create();
-    wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
+    server->cursor = wyo_cursor_create();
+    wyo_cursor_attach_output_layout(server->cursor, server->output_layout);
 
-    wlr_cursor_warp(server->cursor, NULL, 0, 0);
+    wyo_cursor_warp(server->cursor, NULL, 0, 0);
 
     input_reload_cursor(server);
 
@@ -1848,7 +1848,7 @@ void input_destroy(Server *server) {
     wyo_seat_set_keyboard(server->seat, NULL);
     listener_remove(&server->request_set_cursor);
     if (server->cursor) {
-        wlr_cursor_destroy(server->cursor);
+        wyo_cursor_destroy(server->cursor);
         server->cursor = NULL;
     }
     if (server->xcursor_manager) {
@@ -3594,13 +3594,13 @@ struct wlr_buffer *input_cursor_image_to_buffer(Server *server, WyoXCursorImage 
 }
 
 /* Set the cursor image by name, using the theme scaled for the output
- * under the cursor. Replaces wlr_cursor_set_xcursor. */
+ * under the cursor. Replaces wyo_cursor_set_xcursor. */
 void input_set_cursor(Server *server, const char *name) {
     if (!server || !server->cursor || !server->xcursor_manager || !name) return;
 
     float scale = 1.0f;
     if (server->output_layout) {
-        struct wlr_output *out = wlr_output_layout_output_at(server->output_layout,
+        struct wyo_output *out = wyo_output_layout_output_at(server->output_layout,
             server->cursor->x, server->cursor->y);
         if (out && out->scale > 0.0f) scale = out->scale;
     }
@@ -3623,7 +3623,7 @@ void input_set_cursor(Server *server, const char *name) {
      */
     if (manager->cached_buffer && manager->cached_scale == scale &&
         manager->cached_name && strcmp(manager->cached_name, name) == 0) {
-        wlr_cursor_set_buffer(server->cursor, manager->cached_buffer,
+        wyo_cursor_set_buffer(server->cursor, manager->cached_buffer,
             manager->cached_hotspot_x, manager->cached_hotspot_y, scale);
         return;
     }
@@ -3641,7 +3641,7 @@ void input_set_cursor(Server *server, const char *name) {
     manager->cached_hotspot_x = hotspot_x;
     manager->cached_hotspot_y = hotspot_y;
 
-    wlr_cursor_set_buffer(server->cursor, buf, hotspot_x, hotspot_y, scale);
+    wyo_cursor_set_buffer(server->cursor, buf, hotspot_x, hotspot_y, scale);
 }
 
 

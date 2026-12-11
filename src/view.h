@@ -123,7 +123,7 @@ typedef struct View {
     AnimatedValue border_blend;
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     struct wyo_foreign_toplevel_handle_v1 *foreign_handle;
-    struct wlr_output *foreign_output;
+    struct wyo_output *foreign_output;
     bool foreign_activated;
     bool foreign_maximized;
     bool foreign_fullscreen;
@@ -325,7 +325,7 @@ struct wyo_xdg_toplevel_configure {
 
 struct wyo_xdg_toplevel_requested {
 	bool maximized, minimized, fullscreen;
-	struct wlr_output *fullscreen_output;
+	struct wyo_output *fullscreen_output;
 
 
 		struct wl_listener fullscreen_output_destroy;
@@ -824,7 +824,7 @@ enum wyo_foreign_toplevel_handle_v1_state {
 
 struct wyo_foreign_toplevel_handle_v1_output {
 	struct wl_list link; // wyo_foreign_toplevel_handle_v1.outputs
-	struct wlr_output *output;
+	struct wyo_output *output;
 	struct wyo_foreign_toplevel_handle_v1 *toplevel;
 
 
@@ -881,7 +881,7 @@ struct wyo_foreign_toplevel_handle_v1_activated_event {
 struct wyo_foreign_toplevel_handle_v1_fullscreen_event {
 	struct wyo_foreign_toplevel_handle_v1 *toplevel;
 	bool fullscreen;
-	struct wlr_output *output;
+	struct wyo_output *output;
 };
 
 struct wyo_foreign_toplevel_handle_v1_set_rectangle_event {
@@ -912,9 +912,9 @@ void wyo_foreign_toplevel_handle_v1_set_app_id(
 	struct wyo_foreign_toplevel_handle_v1 *toplevel, const char *app_id);
 
 void wyo_foreign_toplevel_handle_v1_output_enter(
-	struct wyo_foreign_toplevel_handle_v1 *toplevel, struct wlr_output *output);
+	struct wyo_foreign_toplevel_handle_v1 *toplevel, struct wyo_output *output);
 void wyo_foreign_toplevel_handle_v1_output_leave(
-	struct wyo_foreign_toplevel_handle_v1 *toplevel, struct wlr_output *output);
+	struct wyo_foreign_toplevel_handle_v1 *toplevel, struct wyo_output *output);
 
 void wyo_foreign_toplevel_handle_v1_set_maximized(
 	struct wyo_foreign_toplevel_handle_v1 *toplevel, bool maximized);

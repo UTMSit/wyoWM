@@ -112,7 +112,7 @@ static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
     layer->mapped = false;
 
     if (!layer_surface->output && server->active_output) {
-        layer_surface->output = server->active_output->wlr_output;
+        layer_surface->output = server->active_output->wyo_output;
     }
 
     struct wyo_scene_tree *parent = server->layer_tree ? server->layer_tree : server->scene_tree;
@@ -228,17 +228,17 @@ bool layer_shell_arrange(Server *server) {
                 if (!ls->scene || !ls->layer_surface) continue;
                 if (ls->layer_surface->current.layer != layer) continue;
 
-                struct wlr_output *surface_output = ls->layer_surface->output;
+                struct wyo_output *surface_output = ls->layer_surface->output;
 
                 if (!surface_output) {
                     Output *chosen = server->active_output ? server->active_output : output;
                     if (chosen != output) continue;
 
-                    ls->layer_surface->output = chosen->wlr_output;
-                    surface_output = chosen->wlr_output;
+                    ls->layer_surface->output = chosen->wyo_output;
+                    surface_output = chosen->wyo_output;
                 }
 
-                if (surface_output != output->wlr_output) continue;
+                if (surface_output != output->wyo_output) continue;
                 if (!ls->layer_surface->initialized) continue;
 
                 if (ls->mapped) {
@@ -797,7 +797,7 @@ static void ls_handle_get_layer_surface(struct wl_client *wl_client,
 	surface->shell = shell;
 	surface->surface = wyo_surface;
 	if (output_resource) {
-		surface->output = wlr_output_from_resource(output_resource);
+		surface->output = wyo_output_from_resource(output_resource);
 	}
 	surface->namespace = strdup(namespace);
 	if (surface->namespace == NULL) {

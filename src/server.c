@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <sys/mman.h>
 #include <wlr/interfaces/wlr_buffer.h>
-#include <wlr/types/wlr_output_layer.h>
+#include <wlr/types/wyo_output_layer.h>
 #include "linux-dmabuf-v1-protocol.h"
 #include <xf86drm.h>
 #include <wlr/util/region.h>
@@ -43,7 +43,7 @@
 #include <sys/signalfd.h>
 #endif
 #include <wlr/types/wlr_screencopy_v1.h>
-#include <wlr/types/wlr_cursor_shape_v1.h>
+#include <wlr/types/wyo_cursor_shape_v1.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_buffer.h>
@@ -85,12 +85,12 @@ static bool server_apply_output_config(Server *server, struct wyo_output_configu
     if (ok) {
         struct wyo_output_configuration_head_v1 *head;
         wl_list_for_each(head, &config->heads, link) {
-            struct wlr_output *wlr_output = head->state.output;
+            struct wyo_output *wyo_output = head->state.output;
             if (!head->state.enabled) {
-                wlr_output_layout_remove(server->output_layout, wlr_output);
+                wyo_output_layout_remove(server->output_layout, wyo_output);
             } else {
-                wlr_output_layout_add(
-                    server->output_layout, wlr_output,
+                wyo_output_layout_add(
+                    server->output_layout, wyo_output,
                     head->state.x, head->state.y);
             }
         }
@@ -151,19 +151,19 @@ void server_update_output_manager_config(Server *server) {
 
     Output *output;
     wl_list_for_each(output, &server->outputs, link) {
-        struct wlr_output *wlr_output = output->wlr_output;
+        struct wyo_output *wyo_output = output->wyo_output;
         struct wyo_output_configuration_head_v1 *head =
-            wyo_output_configuration_head_v1_create(config, wlr_output);
+            wyo_output_configuration_head_v1_create(config, wyo_output);
         if (!head) continue;
 
         struct wlr_box box = {0};
-        wlr_output_layout_get_box(server->output_layout, wlr_output, &box);
+        wyo_output_layout_get_box(server->output_layout, wyo_output, &box);
         head->state.x = box.x;
         head->state.y = box.y;
-        head->state.enabled = wlr_output->enabled;
-        head->state.mode = wlr_output->current_mode;
-        head->state.scale = wlr_output->scale;
-        head->state.transform = wlr_output->transform;
+        head->state.enabled = wyo_output->enabled;
+        head->state.mode = wyo_output->current_mode;
+        head->state.scale = wyo_output->scale;
+        head->state.transform = wyo_output->transform;
     }
 
     wyo_output_manager_v1_set_configuration(server->output_manager, config);
@@ -175,41 +175,41 @@ void server_apply_output_rules(Server *server) {
     for (int i = 0; i < server->config.output_rule_count; i++) {
         const ConfigOutputRule *rule = &server->config.output_rules[i];
         Output *output = output_find_by_name(server, rule->name);
-        if (!output || !output->wlr_output) continue;
+        if (!output || !output->wyo_output) continue;
 
-        struct wlr_output_state state;
-        wlr_output_state_init(&state);
+        struct wyo_output_state state;
+        wyo_output_state_init(&state);
 
         if (!rule->enabled) {
-            wlr_output_state_set_enabled(&state, false);
-            wlr_output_commit_state(output->wlr_output, &state);
-            wlr_output_state_finish(&state);
-            wlr_output_layout_remove(server->output_layout, output->wlr_output);
+            wyo_output_state_set_enabled(&state, false);
+            wyo_output_commit_state(output->wyo_output, &state);
+            wyo_output_state_finish(&state);
+            wyo_output_layout_remove(server->output_layout, output->wyo_output);
             continue;
         }
 
-        wlr_output_state_set_enabled(&state, true);
+        wyo_output_state_set_enabled(&state, true);
 
         if (!rule->use_preferred) {
-            struct wlr_output_mode *mode;
-            wl_list_for_each(mode, &output->wlr_output->modes, link) {
+            struct wyo_output_mode *mode;
+            wl_list_for_each(mode, &output->wyo_output->modes, link) {
                 if (mode->width == rule->mode_width &&
                     mode->height == rule->mode_height) {
                     if (rule->mode_refresh == 0 ||
                         mode->refresh == rule->mode_refresh) {
-                        wlr_output_state_set_mode(&state, mode);
+                        wyo_output_state_set_mode(&state, mode);
                         break;
                     }
                 }
             }
         }
 
-        bool ok = wlr_output_commit_state(output->wlr_output, &state);
-        wlr_output_state_finish(&state);
+        bool ok = wyo_output_commit_state(output->wyo_output, &state);
+        wyo_output_state_finish(&state);
 
         if (ok) {
-            wlr_output_layout_add(
-                server->output_layout, output->wlr_output,
+            wyo_output_layout_add(
+                server->output_layout, output->wyo_output,
                 rule->x, rule->y);
         }
     }
@@ -286,8 +286,8 @@ static void reload_config(Server *server) {
                 animation_init(&output->wallpaper_fade_anim, 1.0);
                 animation_set_target(&output->wallpaper_fade_anim, 0.0, fade_ms, EASING_EASE_OUT, NULL);
                 wyo_scene_buffer_set_opacity(output->wallpaper_fade, 1.0f);
-                if (output->wlr_output) {
-                    wlr_output_schedule_frame(output->wlr_output);
+                if (output->wyo_output) {
+                    wyo_output_schedule_frame(output->wyo_output);
                 }
             }
         }
@@ -466,7 +466,7 @@ static const char *cursor_shape_fallback(const char *name) {
 
 static void handle_request_set_cursor_shape(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, request_set_cursor_shape);
-    struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
+    struct wyo_cursor_shape_manager_v1_request_set_shape_event *event = data;
     if (!server || !server->seat || !server->cursor || !event) {
         return;
     }
@@ -477,7 +477,7 @@ static void handle_request_set_cursor_shape(struct wl_listener *listener, void *
         return;
     }
     if (server->xcursor_manager) {
-        const char *name = wlr_cursor_shape_v1_name(event->shape);
+        const char *name = wyo_cursor_shape_v1_name(event->shape);
         const char *fallback_name = cursor_shape_fallback(name);
         if (fallback_name && fallback_name[0]) {
             input_set_cursor(server, fallback_name);
@@ -487,8 +487,8 @@ static void handle_request_set_cursor_shape(struct wl_listener *listener, void *
 
 static void handle_new_output(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, new_output);
-    struct wlr_output *wlr_output = data;
-    output_create(server, wlr_output);
+    struct wyo_output *wyo_output = data;
+    output_create(server, wyo_output);
 }
 
 static void handle_new_toplevel(struct wl_listener *listener, void *data) {
@@ -556,7 +556,7 @@ void server_view_mapped(Server *server, View *view) {
     fprintf(stderr, "wyowm: map %p (%s) ws=%d out=%s tiled=%d floating=%d\n",
         (void *)view, view_app_id(view),
         view->workspace ? view->workspace->id : -1,
-        view->output && view->output->wlr_output ? view->output->wlr_output->name : "-",
+        view->output && view->output->wyo_output ? view->output->wyo_output->name : "-",
         view->tiled, view->floating);
 
     if (!view->workspace) return;
@@ -688,7 +688,7 @@ static void server_release_workspace_if_empty(Server *server, Workspace *ws) {
     if (!replacement) {
         /* Same rule as above: never move a non-empty workspace here. */
         fprintf(stderr, "wyowm: output %s left without a workspace\n",
-            out->wlr_output && out->wlr_output->name[0] ? out->wlr_output->name : "?");
+            out->wyo_output && out->wyo_output->name[0] ? out->wyo_output->name : "?");
     }
 
     out->active_workspace = replacement;
@@ -1038,8 +1038,8 @@ void server_arrange(Server *server) {
     server_raise_floating(server);
 
     wl_list_for_each(output, &server->outputs, link) {
-        if (output->wlr_output) {
-            wlr_output_schedule_frame(output->wlr_output);
+        if (output->wyo_output) {
+            wyo_output_schedule_frame(output->wyo_output);
         }
     }
 }
@@ -1077,8 +1077,8 @@ static void handle_new_constraint(struct wl_listener *listener, void *data) {
     if (constraint->type == WYO_POINTER_CONSTRAINT_V1_LOCKED) {
         server->cursor_hidden = true;
         server->client_cursor_hidden = true;
-        wlr_cursor_set_surface(server->cursor, NULL, 0, 0);
-        wlr_cursor_unset_image(server->cursor);
+        wyo_cursor_set_surface(server->cursor, NULL, 0, 0);
+        wyo_cursor_unset_image(server->cursor);
     } else {
         server->cursor_hidden = false;
         server->client_cursor_hidden = false;
@@ -1185,7 +1185,7 @@ bool server_init(Server *server) {
     wyo_pointer_gestures_v1_create(server->display);
     if (false) wlr_screencopy_manager_v1_create(server->display);
 
-    server->cursor_shape_manager = wlr_cursor_shape_manager_v1_create(server->display, 1);
+    server->cursor_shape_manager = wyo_cursor_shape_manager_v1_create(server->display, 1);
     if (server->cursor_shape_manager) {
         server->request_set_cursor_shape.notify = handle_request_set_cursor_shape;
         wl_signal_add(&server->cursor_shape_manager->events.request_set_shape, &server->request_set_cursor_shape);
@@ -1194,7 +1194,7 @@ bool server_init(Server *server) {
     wyo_fractional_scale_manager_v1_create(server->display, 1);
     (void)wyo_xdg_toplevel_icon_manager_v1_create(server->display, 1);
 
-    server->output_layout = wlr_output_layout_create(server->display);
+    server->output_layout = wyo_output_layout_create(server->display);
     if (!server->output_layout) return false;
 
     server->scene = wyo_scene_create();
@@ -2225,7 +2225,7 @@ static void surface_state_transformed_buffer_size(struct wyo_surface_state *stat
 		int *width, int *height) {
 	*width = state->buffer_width;
 	*height = state->buffer_height;
-	wlr_output_transform_coords(state->transform, width, height);
+	wyo_output_transform_coords(state->transform, width, height);
 }
 
 /**
@@ -2344,7 +2344,7 @@ static void surface_update_damage(pixman_region32_t *buffer_damage,
 	int width, height;
 	surface_state_transformed_buffer_size(state, &width, &height);
 	wlr_region_transform(&surface_damage, &surface_damage,
-		wlr_output_transform_invert(state->transform),
+		wyo_output_transform_invert(state->transform),
 		width, height);
 
 	pixman_region32_union(buffer_damage,
@@ -3132,7 +3132,7 @@ static void surface_output_destroy(struct wyo_surface_output *surface_output) {
 
 static void surface_handle_output_bind(struct wl_listener *listener,
 		void *data) {
-	struct wlr_output_event_bind *evt = data;
+	struct wyo_output_event_bind *evt = data;
 	struct wyo_surface_output *surface_output =
 		wl_container_of(listener, surface_output, bind);
 	struct wl_client *client = wl_resource_get_client(
@@ -3150,7 +3150,7 @@ static void surface_handle_output_destroy(struct wl_listener *listener,
 }
 
 void wyo_surface_send_enter(struct wyo_surface *surface,
-		struct wlr_output *output) {
+		struct wyo_output *output) {
 	struct wl_client *client = wl_resource_get_client(surface->resource);
 	struct wyo_surface_output *surface_output;
 	struct wl_resource *resource;
@@ -3183,7 +3183,7 @@ void wyo_surface_send_enter(struct wyo_surface *surface,
 }
 
 void wyo_surface_send_leave(struct wyo_surface *surface,
-		struct wlr_output *output) {
+		struct wyo_output *output) {
 	struct wl_client *client = wl_resource_get_client(surface->resource);
 	struct wyo_surface_output *surface_output, *tmp;
 	struct wl_resource *resource;
@@ -3332,7 +3332,7 @@ void wyo_surface_get_buffer_source_box(struct wyo_surface *surface,
 		int width, height;
 		surface_state_transformed_buffer_size(&surface->current, &width, &height);
 		wlr_fbox_transform(box, box,
-			wlr_output_transform_invert(surface->current.transform),
+			wyo_output_transform_invert(surface->current.transform),
 			width, height);
 	}
 }
@@ -11153,7 +11153,7 @@ bool wyo_linux_dmabuf_feedback_v1_init_with_options(struct wyo_linux_dmabuf_feed
 	}
 
 	if (options->output_layer_feedback_event != NULL) {
-		const struct wlr_output_layer_feedback_event *event = options->output_layer_feedback_event;
+		const struct wyo_output_layer_feedback_event *event = options->output_layer_feedback_event;
 
 		struct wyo_linux_dmabuf_feedback_v1_tranche *tranche =
 			wyo_linux_dmabuf_feedback_add_tranche(feedback);
@@ -11180,7 +11180,7 @@ bool wyo_linux_dmabuf_feedback_v1_init_with_options(struct wyo_linux_dmabuf_feed
 		}
 
 		const struct wlr_drm_format_set *scanout_formats =
-			wlr_output_get_primary_formats(options->scanout_primary_output, WLR_BUFFER_CAP_DMABUF);
+			wyo_output_get_primary_formats(options->scanout_primary_output, WLR_BUFFER_CAP_DMABUF);
 		if (scanout_formats == NULL) {
 			fprintf(stderr, "Failed to get output primary DMA-BUF formats");
 			goto error;

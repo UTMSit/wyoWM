@@ -13,11 +13,11 @@
 #include <wlr/backend/session.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
-#include <wlr/types/wlr_output.h>
-#include <wlr/types/wlr_output_layout.h>
-#include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/types/wyo_output.h>
+#include <wlr/types/wyo_output_layout.h>
+#include <wlr/types/wyo_output_management_v1.h>
 #include "render.h"
-#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wyo_cursor.h>
 
 
 #if __has_include(<wlr/xwayland.h>)
@@ -90,7 +90,7 @@ typedef struct Server {
     struct wyo_compositor *compositor;
     struct wyo_subcompositor *subcompositor;
     struct wyo_data_device_manager *data_device_manager;
-    struct wlr_output_layout *output_layout;
+    struct wyo_output_layout *output_layout;
     struct wyo_scene *scene;
     struct wyo_scene_tree *scene_tree;
     struct wyo_scene_tree *view_tree;
@@ -102,7 +102,7 @@ typedef struct Server {
     struct wyo_scene_rect *background;
     struct wyo_xdg_shell *xdg_shell;
     struct wyo_seat *seat;
-    struct wlr_cursor *cursor;
+    struct wyo_cursor *cursor;
     struct WyoXCursorManager *xcursor_manager;
     struct wlr_keyboard *active_keyboard;
     struct xkb_context *xkb_context;
@@ -164,7 +164,7 @@ typedef struct Server {
     bool client_cursor_hidden;
     int64_t client_cursor_hidden_time;
     struct wyo_pointer_constraint_v1 *active_constraint;
-    struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
+    struct wyo_cursor_shape_manager_v1 *cursor_shape_manager;
     struct wl_listener request_set_cursor_shape;
     struct wl_listener constraint_destroy;
     struct wyo_drag *dnd_drag;
@@ -375,7 +375,7 @@ struct wyo_surface_role {
 
 struct wyo_surface_output {
 	struct wyo_surface *surface;
-	struct wlr_output *output;
+	struct wyo_output *output;
 
 	struct wl_list link; // wyo_surface.current_outputs
 
@@ -643,7 +643,7 @@ struct wyo_surface *wyo_surface_surface_at(struct wyo_surface *surface,
  * This is a no-op if the surface has already entered the output.
  */
 void wyo_surface_send_enter(struct wyo_surface *surface,
-		struct wlr_output *output);
+		struct wyo_output *output);
 
 /**
  * Notify the client that the surface has left an output.
@@ -651,7 +651,7 @@ void wyo_surface_send_enter(struct wyo_surface *surface,
  * This is a no-op if the surface has already left the output.
  */
 void wyo_surface_send_leave(struct wyo_surface *surface,
-		struct wlr_output *output);
+		struct wyo_output *output);
 
 /**
  * Complete the queued frame callbacks for this surface.
@@ -1383,7 +1383,7 @@ struct wyo_xwayland_surface {
 	 * _NET_WM_STRUT_PARTIAL (used by e.g. XWayland panels).
 	 * Note that right/bottom values are offsets from the lower
 	 * right corner of the X11 screen, and the exact relation
-	 * between X11 screen coordinates and the wlr_output_layout
+	 * between X11 screen coordinates and the wyo_output_layout
 	 * depends on the XWayland implementation.
 	 */
 	xcb_ewmh_wm_strut_partial_t *strut_partial;

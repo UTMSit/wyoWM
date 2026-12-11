@@ -30,15 +30,15 @@ void render_cleanup(struct Server *server);
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
-#include <wlr/types/wlr_output.h>
+#include <wlr/types/wyo_output.h>
 #include <wlr/types/wlr_color_management_v1.h>
 #include <wlr/types/wlr_color_representation_v1.h>
 #include <wlr/types/wlr_alpha_modifier_v1.h>
 #include <wlr/util/addon.h>
 #include <wlr/util/box.h>
 
-struct wlr_output_layout;
-struct wlr_output_layout_output;
+struct wyo_output_layout;
+struct wyo_output_layout_output;
 struct wyo_xdg_surface;
 struct WyoLayerSurface;
 struct wyo_drag_icon;
@@ -156,9 +156,9 @@ struct wyo_linux_dmabuf_feedback_v1_init_options {
 	// Main renderer used by the compositor
 	struct wlr_renderer *main_renderer;
 	// Output on which direct scan-out is possible on the primary plane, or NULL
-	struct wlr_output *scanout_primary_output;
+	struct wyo_output *scanout_primary_output;
 	// Output layer feedback event, or NULL
-	const struct wlr_output_layer_feedback_event *output_layer_feedback_event;
+	const struct wyo_output_layer_feedback_event *output_layer_feedback_event;
 };
 
 /**
@@ -313,7 +313,7 @@ struct wyo_scene_buffer {
 };
 
 struct wyo_scene_output {
-	struct wlr_output *output;
+	struct wyo_output *output;
 	struct wl_list link;
 	struct wyo_scene *scene;
 	struct wlr_addon addon;
@@ -410,19 +410,19 @@ void wyo_scene_buffer_set_transform(struct wyo_scene_buffer *scene_buffer, enum 
 void wyo_scene_buffer_set_opacity(struct wyo_scene_buffer *scene_buffer, float opacity);
 void wyo_scene_buffer_set_filter_mode(struct wyo_scene_buffer *scene_buffer, enum wlr_scale_filter_mode filter_mode);
 void wyo_scene_buffer_send_frame_done(struct wyo_scene_buffer *scene_buffer, struct wyo_scene_frame_done_event *event);
-struct wyo_scene_output *wyo_scene_output_create(struct wyo_scene *scene, struct wlr_output *output);
+struct wyo_scene_output *wyo_scene_output_create(struct wyo_scene *scene, struct wyo_output *output);
 void wyo_scene_output_destroy(struct wyo_scene_output *scene_output);
 void wyo_scene_output_set_position(struct wyo_scene_output *scene_output, int lx, int ly);
 bool wyo_scene_output_needs_frame(struct wyo_scene_output *scene_output);
 bool wyo_scene_output_commit(struct wyo_scene_output *scene_output, const struct wyo_scene_output_state_options *options);
-bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output, struct wlr_output_state *state, const struct wyo_scene_output_state_options *options);
+bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output, struct wyo_output_state *state, const struct wyo_scene_output_state_options *options);
 int64_t wyo_scene_timer_get_duration_ns(struct wyo_scene_timer *timer);
 void wyo_scene_timer_finish(struct wyo_scene_timer *timer);
 void wyo_scene_output_send_frame_done(struct wyo_scene_output *scene_output, struct timespec *now);
 void wyo_scene_output_for_each_buffer(struct wyo_scene_output *scene_output, wyo_scene_buffer_iterator_func_t iterator, void *user_data);
-struct wyo_scene_output *wyo_scene_get_scene_output(struct wyo_scene *scene, struct wlr_output *output);
-struct wyo_scene_output_layout *wyo_scene_attach_output_layout(struct wyo_scene *scene, struct wlr_output_layout *output_layout);
-void wyo_scene_output_layout_add_output(struct wyo_scene_output_layout *sol, struct wlr_output_layout_output *lo, struct wyo_scene_output *so);
+struct wyo_scene_output *wyo_scene_get_scene_output(struct wyo_scene *scene, struct wyo_output *output);
+struct wyo_scene_output_layout *wyo_scene_attach_output_layout(struct wyo_scene *scene, struct wyo_output_layout *output_layout);
+void wyo_scene_output_layout_add_output(struct wyo_scene_output_layout *sol, struct wyo_output_layout_output *lo, struct wyo_scene_output *so);
 struct wyo_scene_tree *wyo_scene_subsurface_tree_create(struct wyo_scene_tree *parent, struct wyo_surface *surface);
 void wyo_scene_subsurface_tree_set_clip(struct wyo_scene_node *node, const struct wlr_box *clip);
 struct wyo_scene_tree *wyo_scene_xdg_surface_create(struct wyo_scene_tree *parent, struct wyo_xdg_surface *xdg_surface);
@@ -433,8 +433,8 @@ void wyo_scene_layer_surface_v1_configure(struct wyo_scene_layer_surface_v1 *sce
 
 struct wyo_surface;
 
-struct wlr_output;
-struct wlr_output_event_present;
+struct wyo_output;
+struct wyo_output_event_present;
 
 struct wyo_presentation {
 	struct wl_global *global;
@@ -452,7 +452,7 @@ struct wyo_presentation_feedback {
 
 	// Only when the wyo_presentation_surface_textured_on_output() or
 	// wyo_presentation_surface_scanned_out_on_output() helper has been called.
-	struct wlr_output *output;
+	struct wyo_output *output;
 	bool output_committed;
 	uint32_t output_commit_seq;
 	bool zero_copy;
@@ -464,7 +464,7 @@ struct wyo_presentation_feedback {
 	};
 
 struct wyo_presentation_event {
-	struct wlr_output *output;
+	struct wyo_output *output;
 	uint64_t tv_sec;
 	uint32_t tv_nsec;
 	uint32_t refresh;
@@ -498,21 +498,21 @@ void wyo_presentation_feedback_destroy(
 	struct wyo_presentation_feedback *feedback);
 
 /**
- * Fill a wyo_presentation_event from a struct wlr_output_event_present.
+ * Fill a wyo_presentation_event from a struct wyo_output_event_present.
  */
 void wyo_presentation_event_from_output(struct wyo_presentation_event *event,
-		const struct wlr_output_event_present *output_event);
+		const struct wyo_output_event_present *output_event);
 
 /**
  * Mark the current surface's buffer as textured on the given output.
  *
  * Instead of calling wyo_presentation_surface_sampled() and managing the
  * struct wyo_presentation_feedback itself, the compositor can call this function
- * before a wlr_output_commit_state() call to indicate that the surface's current
+ * before a wyo_output_commit_state() call to indicate that the surface's current
  * contents have been copied to a buffer which will be displayed on the output.
  */
 void wyo_presentation_surface_textured_on_output(struct wyo_surface *surface,
-	struct wlr_output *output);
+	struct wyo_output *output);
 /**
  * Mark the current surface's buffer as scanned out on the given output.
  *
@@ -520,6 +520,6 @@ void wyo_presentation_surface_textured_on_output(struct wyo_surface *surface,
  * scan-out.
  */
 void wyo_presentation_surface_scanned_out_on_output(struct wyo_surface *surface,
-	struct wlr_output *output);
+	struct wyo_output *output);
 
 #endif

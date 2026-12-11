@@ -6,7 +6,7 @@
 #include "ext_workspace.h"
 #include <stdlib.h>
 #include "input.h"
-#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wyo_cursor.h>
 
 typedef struct WorkspaceView {
     View *view;
@@ -140,20 +140,20 @@ void workspace_debug_check(Server *server) {
     wl_list_for_each(a, &server->outputs, link) {
         Workspace *aws = a->active_workspace;
         if (!aws) {
-            fprintf(stderr, "VIOLATION output %s has no active workspace\n", a->wlr_output->name);
+            fprintf(stderr, "VIOLATION output %s has no active workspace\n", a->wyo_output->name);
             continue;
         }
         if (aws->output != a) {
             fprintf(stderr, "VIOLATION output %s active=%d but ws->output is %s\n",
-                a->wlr_output->name, aws->id,
-                aws->output && aws->output->wlr_output ? aws->output->wlr_output->name : "none");
+                a->wyo_output->name, aws->id,
+                aws->output && aws->output->wyo_output ? aws->output->wyo_output->name : "none");
         }
         Output *b;
         wl_list_for_each(b, &server->outputs, link) {
             if (a == b) continue;
             if (b->active_workspace == aws) {
                 fprintf(stderr, "VIOLATION workspace %d active on %s and %s\n",
-                    aws->id, a->wlr_output->name, b->wlr_output->name);
+                    aws->id, a->wyo_output->name, b->wyo_output->name);
             }
         }
     }
@@ -184,8 +184,8 @@ void workspace_debug_check(Server *server) {
             }
             if (v->output && ws->output && v->output != ws->output) {
                 fprintf(stderr, "VIOLATION view %p (%s) output %s but ws=%d on %s\n",
-                    (void *)v, view_app_id(v), v->output->wlr_output->name, ws->id,
-                    ws->output->wlr_output->name);
+                    (void *)v, view_app_id(v), v->output->wyo_output->name, ws->id,
+                    ws->output->wyo_output->name);
             }
         }
     }
@@ -347,7 +347,7 @@ void server_switch_workspace(Server *server, Output *output, int id) {
 
 	fprintf(stderr, "wyowm: workspace %d -> %d on %s\n",
 		current ? current->id : -1, target->id,
-		output->wlr_output && output->wlr_output->name[0] ? output->wlr_output->name : "?");
+		output->wyo_output && output->wyo_output->name[0] ? output->wyo_output->name : "?");
 
 	View *source_fs = output_fullscreen_view(output);
 	if (source_fs && server->active_constraint) {
@@ -387,7 +387,7 @@ void server_switch_workspace(Server *server, Output *output, int id) {
 				 * next explicit switch instead.
 				 */
 				fprintf(stderr, "wyowm: output %s left without a workspace\n",
-					old_out->wlr_output && old_out->wlr_output->name[0] ? old_out->wlr_output->name : "?");
+					old_out->wyo_output && old_out->wyo_output->name[0] ? old_out->wyo_output->name : "?");
 			}
 
 			old_out->active_workspace = replacement;
@@ -428,7 +428,7 @@ void server_switch_workspace(Server *server, Output *output, int id) {
 		server_focus_view(server, next);
 
 		if (server->cursor) {
-			wlr_cursor_warp(
+			wyo_cursor_warp(
 				server->cursor,
 				NULL,
 				dest->x + dest->width / 2.0,
@@ -437,8 +437,8 @@ void server_switch_workspace(Server *server, Output *output, int id) {
 
 			dest->render_pending = true;
 
-			if (dest->wlr_output) {
-				wlr_output_schedule_frame(dest->wlr_output);
+			if (dest->wyo_output) {
+				wyo_output_schedule_frame(dest->wyo_output);
 			}
 		}
 

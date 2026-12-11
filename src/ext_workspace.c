@@ -53,7 +53,7 @@ void ext_workspace_init(Server *server) {
         Output *out;
         wl_list_for_each(out, &server->outputs, link) {
             wlr_ext_workspace_group_handle_v1_output_enter(
-                server->ext_workspace_group, out->wlr_output);
+                server->ext_workspace_group, out->wyo_output);
         }
     }
     Workspace *ws;
@@ -97,11 +97,11 @@ void ext_workspace_destroy(Server *server) {
 }
 
 void ext_workspace_output_add(Server *server, Output *output) {
-    if (!server || !output || !output->wlr_output) return;
+    if (!server || !output || !output->wyo_output) return;
     if (!server->ext_workspace_group) return;
     wlr_ext_workspace_group_handle_v1_output_enter(
         server->ext_workspace_group,
-        output->wlr_output
+        output->wyo_output
     );
 }
 

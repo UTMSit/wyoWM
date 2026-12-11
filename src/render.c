@@ -18,7 +18,7 @@
 #include <wlr/render/gles2.h>
 #include <wlr/render/egl.h>
 #include "render.h"
-#include <wlr/types/wlr_output.h>
+#include <wlr/types/wyo_output.h>
 #include "layer.h"
 #include <wlr/util/box.h>
 #include <wlr/util/region.h>
@@ -31,7 +31,7 @@
 #include <wlr/types/wlr_color_representation_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_viewporter.h>
-#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wyo_output_layout.h>
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <drm_fourcc.h>
@@ -346,7 +346,7 @@ static bool blur_surface_on_output(Server *server, struct wyo_surface *surface, 
 
 	struct WyoLayerSurface *ls = wyo_layer_surface_try_from_surface(root);
 	if (ls) {
-		if (ls->output == output->wlr_output) {
+		if (ls->output == output->wyo_output) {
 			return true;
 		}
 		if (ls->output == NULL) {
@@ -778,20 +778,20 @@ static struct wlr_buffer *ensure_buffer(
 
 static bool render_direct(struct Output *output) {
 	Server *server = output->server;
-	struct wlr_output *wlr_output = output->wlr_output;
+	struct wyo_output *wyo_output = output->wyo_output;
 
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
+	struct wyo_output_state state;
+	wyo_output_state_init(&state);
 
-	struct wlr_render_pass *pass = wlr_output_begin_render_pass(wlr_output, &state, NULL);
+	struct wlr_render_pass *pass = wyo_output_begin_render_pass(wyo_output, &state, NULL);
 	if (!pass) {
-		wlr_output_state_finish(&state);
+		wyo_output_state_finish(&state);
 		return false;
 	}
 
 	FrameTextureList owned = {0};
 	FrameSurfaceList surfaces = {0};
-	float scale = wlr_output->scale > 0.0f ? wlr_output->scale : 1.0f;
+	float scale = wyo_output->scale > 0.0f ? wyo_output->scale : 1.0f;
 
 	render_scene_tree(
 		pass,
@@ -806,17 +806,17 @@ static bool render_direct(struct Output *output) {
 		output
 	);
 
-	int dw = wlr_output->width > 0 ? wlr_output->width : 1;
-	int dh = wlr_output->height > 0 ? wlr_output->height : 1;
+	int dw = wyo_output->width > 0 ? wyo_output->width : 1;
+	int dh = wyo_output->height > 0 ? wyo_output->height : 1;
 
 	pixman_region32_t damage;
 	pixman_region32_init_rect(&damage, 0, 0, dw, dh);
-	wlr_output_state_set_damage(&state, &damage);
-	wlr_output_add_software_cursors_to_render_pass(wlr_output, pass, &damage);
+	wyo_output_state_set_damage(&state, &damage);
+	wyo_output_add_software_cursors_to_render_pass(wyo_output, pass, &damage);
 
 	bool ok = wlr_render_pass_submit(pass);
 	if (ok) {
-		ok = wlr_output_commit_state(wlr_output, &state);
+		ok = wyo_output_commit_state(wyo_output, &state);
 	}
 
 	if (ok) {
@@ -832,16 +832,16 @@ static bool render_direct(struct Output *output) {
 	pixman_region32_fini(&damage);
 	ftl_finish(&owned);
 	fsl_finish(&surfaces);
-	wlr_output_state_finish(&state);
+	wyo_output_state_finish(&state);
 	return ok;
 }
 
 static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rects, int blur_radius) {
 	Server *server = output->server;
-	struct wlr_output *wlr_output = output->wlr_output;
+	struct wyo_output *wyo_output = output->wyo_output;
 
-	int ow = wlr_output->width;
-	int oh = wlr_output->height;
+	int ow = wyo_output->width;
+	int oh = wyo_output->height;
 
 	if (ow <= 0 || oh <= 0) {
 		return render_direct(output);
@@ -862,7 +862,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 
 	FrameTextureList owned = {0};
 	FrameSurfaceList surfaces = {0};
-	float scale = wlr_output->scale > 0.0f ? wlr_output->scale : 1.0f;
+	float scale = wyo_output->scale > 0.0f ? wyo_output->scale : 1.0f;
 
 	render_scene_tree(
 		bpass,
@@ -933,12 +933,12 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		return render_direct(output);
 	}
 
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
+	struct wyo_output_state state;
+	wyo_output_state_init(&state);
 
-	struct wlr_render_pass *pass = wlr_output_begin_render_pass(wlr_output, &state, NULL);
+	struct wlr_render_pass *pass = wyo_output_begin_render_pass(wyo_output, &state, NULL);
 	if (!pass) {
-		wlr_output_state_finish(&state);
+		wyo_output_state_finish(&state);
 		ftl_finish(&owned);
 		fsl_finish(&surfaces);
 		return false;
@@ -1031,12 +1031,12 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 
 	pixman_region32_t damage;
 	pixman_region32_init_rect(&damage, 0, 0, ow, oh);
-	wlr_output_state_set_damage(&state, &damage);
-	wlr_output_add_software_cursors_to_render_pass(wlr_output, pass, &damage);
+	wyo_output_state_set_damage(&state, &damage);
+	wyo_output_add_software_cursors_to_render_pass(wyo_output, pass, &damage);
 
 	bool ok = wlr_render_pass_submit(pass);
 	if (ok) {
-		ok = wlr_output_commit_state(wlr_output, &state);
+		ok = wyo_output_commit_state(wyo_output, &state);
 	}
 
 	if (ok) {
@@ -1052,7 +1052,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 	pixman_region32_fini(&damage);
 	ftl_finish(&owned);
 	fsl_finish(&surfaces);
-	wlr_output_state_finish(&state);
+	wyo_output_state_finish(&state);
 	return ok;
 }
 
@@ -1133,9 +1133,9 @@ static bool buffer_get_dmabuf_format(struct wlr_buffer *buffer, uint32_t *format
 	return true;
 }
 
-static bool buffer_format_supported(struct wlr_output *wlr_output, uint32_t format) {
+static bool buffer_format_supported(struct wyo_output *wyo_output, uint32_t format) {
 	const struct wlr_drm_format_set *formats =
-		wlr_output_get_primary_formats(wlr_output, WLR_BUFFER_CAP_DMABUF);
+		wyo_output_get_primary_formats(wyo_output, WLR_BUFFER_CAP_DMABUF);
 
 	if (!formats) {
 		return true;
@@ -1145,7 +1145,7 @@ static bool buffer_format_supported(struct wlr_output *wlr_output, uint32_t form
 }
 
 bool output_try_direct_scanout(Output *output) {
-	if (!output || !output->server || output->server->shutting_down || !output->wlr_output) {
+	if (!output || !output->server || output->server->shutting_down || !output->wyo_output) {
 		return false;
 	}
 
@@ -1188,17 +1188,17 @@ bool output_try_direct_scanout(Output *output) {
 		return false;
 	}
 
-	if (buffer->width != output->wlr_output->width ||
-		buffer->height != output->wlr_output->height) {
+	if (buffer->width != output->wyo_output->width ||
+		buffer->height != output->wyo_output->height) {
 		return false;
 	}
 
-	if (surface->current.transform != output->wlr_output->transform) {
+	if (surface->current.transform != output->wyo_output->transform) {
 		return false;
 	}
 
 	if (surface->current.scale != 1 &&
-		(float)surface->current.scale != output->wlr_output->scale) {
+		(float)surface->current.scale != output->wyo_output->scale) {
 		return false;
 	}
 
@@ -1212,25 +1212,25 @@ bool output_try_direct_scanout(Output *output) {
 		return false;
 	}
 
-	if (!buffer_format_supported(output->wlr_output, buffer_format)) {
+	if (!buffer_format_supported(output->wyo_output, buffer_format)) {
 		return false;
 	}
 
-	if (!wlr_output_is_direct_scanout_allowed(output->wlr_output)) {
+	if (!wyo_output_is_direct_scanout_allowed(output->wyo_output)) {
 		return false;
 	}
 
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
-	wlr_output_state_set_buffer(&state, buffer);
+	struct wyo_output_state state;
+	wyo_output_state_init(&state);
+	wyo_output_state_set_buffer(&state, buffer);
 
 	pixman_region32_t damage;
 	pixman_region32_init_rect(&damage, 0, 0, buffer->width, buffer->height);
-	wlr_output_state_set_damage(&state, &damage);
+	wyo_output_state_set_damage(&state, &damage);
 	pixman_region32_fini(&damage);
 
-	bool ok = wlr_output_commit_state(output->wlr_output, &state);
-	wlr_output_state_finish(&state);
+	bool ok = wyo_output_commit_state(output->wyo_output, &state);
+	wyo_output_state_finish(&state);
 
 	if (ok) {
 		output->render_pending = false;
@@ -1481,15 +1481,15 @@ static int64_t wyo_timespec_to_nsec(const struct timespec *ts) {
 	return (int64_t)ts->tv_sec * 1000000000 + ts->tv_nsec;
 }
 
-static void wyo_output_pending_resolution(struct wlr_output *output,
-		const struct wlr_output_state *state, int *width, int *height) {
-	if (state->committed & WLR_OUTPUT_STATE_MODE) {
+static void wyo_output_pending_resolution(struct wyo_output *output,
+		const struct wyo_output_state *state, int *width, int *height) {
+	if (state->committed & WYO_OUTPUT_STATE_MODE) {
 		switch (state->mode_type) {
-		case WLR_OUTPUT_STATE_MODE_FIXED:
+		case WYO_OUTPUT_STATE_MODE_FIXED:
 			*width = state->mode->width;
 			*height = state->mode->height;
 			return;
-		case WLR_OUTPUT_STATE_MODE_CUSTOM:
+		case WYO_OUTPUT_STATE_MODE_CUSTOM:
 			*width = state->custom_mode.width;
 			*height = state->custom_mode.height;
 			return;
@@ -1818,17 +1818,17 @@ struct render_data {
 
 static void logical_to_buffer_coords(pixman_region32_t *region, const struct render_data *data,
 		bool round_up) {
-	enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+	enum wl_output_transform transform = wyo_output_transform_invert(data->transform);
 	scale_region(region, data->scale, round_up);
 	wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
 }
 
-static void output_to_buffer_coords(pixman_region32_t *damage, struct wlr_output *output) {
+static void output_to_buffer_coords(pixman_region32_t *damage, struct wyo_output *output) {
 	int width, height;
-	wlr_output_transformed_resolution(output, &width, &height);
+	wyo_output_transformed_resolution(output, &width, &height);
 
 	wlr_region_transform(damage, damage,
-		wlr_output_transform_invert(output->transform), width, height);
+		wyo_output_transform_invert(output->transform), width, height);
 }
 
 static int scale_length(int length, int offset, float scale) {
@@ -1843,21 +1843,21 @@ static void scale_box(struct wlr_box *box, float scale) {
 }
 
 static void transform_output_box(struct wlr_box *box, const struct render_data *data) {
-	enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+	enum wl_output_transform transform = wyo_output_transform_invert(data->transform);
 	scale_box(box, data->scale);
 	wlr_box_transform(box, box, transform, data->trans_width, data->trans_height);
 }
 
 static void scene_output_damage(struct wyo_scene_output *scene_output,
 		const pixman_region32_t *damage) {
-	struct wlr_output *output = scene_output->output;
+	struct wyo_output *output = scene_output->output;
 
 	pixman_region32_t clipped;
 	pixman_region32_init(&clipped);
 	pixman_region32_intersect_rect(&clipped, damage, 0, 0, output->width, output->height);
 
 	if (!pixman_region32_empty(&clipped)) {
-		wlr_output_schedule_frame(scene_output->output);
+		wyo_output_schedule_frame(scene_output->output);
 		wlr_damage_ring_add(&scene_output->damage_ring, &clipped);
 
 		pixman_region32_union(&scene_output->pending_commit_damage,
@@ -1868,7 +1868,7 @@ static void scene_output_damage(struct wyo_scene_output *scene_output,
 }
 
 static void scene_output_damage_whole(struct wyo_scene_output *scene_output) {
-	struct wlr_output *output = scene_output->output;
+	struct wyo_output *output = scene_output->output;
 
 	pixman_region32_t damage;
 	pixman_region32_init_rect(&damage, 0, 0, output->width, output->height);
@@ -1920,7 +1920,7 @@ static void update_node_update_outputs(struct wyo_scene_node *node,
 		pixman_region32_init(&visible);
 		wl_list_for_each(scene_output, outputs, link) {
 			int width, height;
-			wlr_output_effective_resolution(scene_output->output, &width, &height);
+			wyo_output_effective_resolution(scene_output->output, &width, &height);
 			pixman_region32_union_rect(&visible, &visible,
 				scene_output->x, scene_output->y, width, height);
 		}
@@ -1947,7 +1947,7 @@ static void update_node_update_outputs(struct wyo_scene_node *node,
 				.x = scene_output->x,
 				.y = scene_output->y,
 			};
-			wlr_output_effective_resolution(scene_output->output,
+			wyo_output_effective_resolution(scene_output->output,
 				&output_box.width, &output_box.height);
 
 			pixman_region32_t intersection;
@@ -2709,7 +2709,7 @@ void scene_node_get_size(struct wyo_scene_node *node, int *width, int *height) {
 		} else {
 			*width = scene_buffer->buffer_width;
 			*height = scene_buffer->buffer_height;
-			wlr_output_transform_coords(scene_buffer->transform, width, height);
+			wyo_output_transform_coords(scene_buffer->transform, width, height);
 		}
 		break;
 	}
@@ -3000,8 +3000,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 		}
 
 		enum wl_output_transform transform =
-			wlr_output_transform_invert(scene_buffer->transform);
-		transform = wlr_output_transform_compose(transform, data->transform);
+			wyo_output_transform_invert(scene_buffer->transform);
+		transform = wyo_output_transform_compose(transform, data->transform);
 
 		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
 			.texture = texture,
@@ -3094,14 +3094,14 @@ static void scene_output_update_geometry(struct wyo_scene_output *scene_output,
 static void scene_output_handle_commit(struct wl_listener *listener, void *data) {
 	struct wyo_scene_output *scene_output = wl_container_of(listener,
 		scene_output, output_commit);
-	struct wlr_output_event_commit *event = data;
-	const struct wlr_output_state *state = event->state;
+	struct wyo_output_event_commit *event = data;
+	const struct wyo_output_state *state = event->state;
 
 	// if the output has been committed with a certain damage, we know that region
 	// will be acknowledged by the backend so we don't need to keep track of it
 	// anymore
-	if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
-		if (state->committed & WLR_OUTPUT_STATE_DAMAGE) {
+	if (state->committed & WYO_OUTPUT_STATE_BUFFER) {
+		if (state->committed & WYO_OUTPUT_STATE_DAMAGE) {
 			pixman_region32_subtract(&scene_output->pending_commit_damage,
 				&scene_output->pending_commit_damage, &state->damage);
 		} else {
@@ -3111,35 +3111,35 @@ static void scene_output_handle_commit(struct wl_listener *listener, void *data)
 	}
 
 	bool force_update = state->committed & (
-		WLR_OUTPUT_STATE_TRANSFORM |
-		WLR_OUTPUT_STATE_SCALE |
-		WLR_OUTPUT_STATE_SUBPIXEL);
+		WYO_OUTPUT_STATE_TRANSFORM |
+		WYO_OUTPUT_STATE_SCALE |
+		WYO_OUTPUT_STATE_SUBPIXEL);
 
-	if (force_update || state->committed & (WLR_OUTPUT_STATE_MODE |
-			WLR_OUTPUT_STATE_ENABLED)) {
+	if (force_update || state->committed & (WYO_OUTPUT_STATE_MODE |
+			WYO_OUTPUT_STATE_ENABLED)) {
 		scene_output_update_geometry(scene_output, force_update);
 	}
 
 	if (scene_output->scene->debug_damage_option == WYO_SCENE_DEBUG_DAMAGE_HIGHLIGHT &&
 			!wl_list_empty(&scene_output->damage_highlight_regions)) {
-		wlr_output_schedule_frame(scene_output->output);
+		wyo_output_schedule_frame(scene_output->output);
 	}
 }
 
 static void scene_output_handle_damage(struct wl_listener *listener, void *data) {
 	struct wyo_scene_output *scene_output = wl_container_of(listener,
 		scene_output, output_damage);
-	struct wlr_output *output = scene_output->output;
-	struct wlr_output_event_damage *event = data;
+	struct wyo_output *output = scene_output->output;
+	struct wyo_output_event_damage *event = data;
 
 	int width, height;
-	wlr_output_transformed_resolution(output, &width, &height);
+	wyo_output_transformed_resolution(output, &width, &height);
 
 	pixman_region32_t damage;
 	pixman_region32_init(&damage);
 	pixman_region32_copy(&damage, event->damage);
 	wlr_region_transform(&damage, &damage,
-		wlr_output_transform_invert(output->transform), width, height);
+		wyo_output_transform_invert(output->transform), width, height);
 	scene_output_damage(scene_output, &damage);
 	pixman_region32_fini(&damage);
 }
@@ -3147,11 +3147,11 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
 static void scene_output_handle_needs_frame(struct wl_listener *listener, void *data) {
 	struct wyo_scene_output *scene_output = wl_container_of(listener,
 		scene_output, output_needs_frame);
-	wlr_output_schedule_frame(scene_output->output);
+	wyo_output_schedule_frame(scene_output->output);
 }
 
 struct wyo_scene_output *wyo_scene_output_create(struct wyo_scene *scene,
-		struct wlr_output *output) {
+		struct wyo_output *output) {
 	struct wyo_scene_output *scene_output = calloc(1, sizeof(*scene_output));
 	if (scene_output == NULL) {
 		return NULL;
@@ -3253,7 +3253,7 @@ void wyo_scene_output_destroy(struct wyo_scene_output *scene_output) {
 }
 
 struct wyo_scene_output *wyo_scene_get_scene_output(struct wyo_scene *scene,
-		struct wlr_output *output) {
+		struct wyo_output *output) {
 	struct wlr_addon *addon =
 		wlr_addon_find(&output->addons, scene, &output_addon_impl);
 	if (addon == NULL) {
@@ -3407,7 +3407,7 @@ static void scene_buffer_send_dmabuf_feedback(const struct wyo_scene *scene,
 	wyo_linux_dmabuf_feedback_v1_finish(&feedback);
 }
 
-static bool color_management_is_scanout_allowed(const struct wlr_output_image_description *img_desc,
+static bool color_management_is_scanout_allowed(const struct wyo_output_image_description *img_desc,
 		const struct wyo_scene_buffer *buffer) {
 	// Disallow scanout if the output has colorimetry information but buffer
 	// doesn't; allow it only if the output also lacks it.
@@ -3442,7 +3442,7 @@ enum scene_direct_scanout_result {
 };
 
 static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
-		struct render_list_entry *entry, struct wlr_output_state *state,
+		struct render_list_entry *entry, struct wyo_output_state *state,
 		const struct render_data *data) {
 	struct wyo_scene_output *scene_output = data->output;
 	struct wyo_scene_node *node = entry->node;
@@ -3455,14 +3455,14 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 		return SCANOUT_INELIGIBLE;
 	}
 
-	if (state->committed & (WLR_OUTPUT_STATE_MODE |
-			WLR_OUTPUT_STATE_ENABLED |
-			WLR_OUTPUT_STATE_RENDER_FORMAT)) {
+	if (state->committed & (WYO_OUTPUT_STATE_MODE |
+			WYO_OUTPUT_STATE_ENABLED |
+			WYO_OUTPUT_STATE_RENDER_FORMAT)) {
 		// Legacy DRM will explode if we try to modeset with a direct scanout buffer
 		return SCANOUT_INELIGIBLE;
 	}
 
-	if (!wlr_output_is_direct_scanout_allowed(scene_output->output)) {
+	if (!wyo_output_is_direct_scanout_allowed(scene_output->output)) {
 		return SCANOUT_INELIGIBLE;
 	}
 
@@ -3474,7 +3474,7 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 	// The native size of the buffer after any transform is applied
 	int default_width = buffer->buffer->width;
 	int default_height = buffer->buffer->height;
-	wlr_output_transform_coords(buffer->transform, &default_width, &default_height);
+	wyo_output_transform_coords(buffer->transform, &default_width, &default_height);
 	struct wlr_fbox default_box = {
 		.width = default_width,
 		.height = default_height,
@@ -3510,9 +3510,9 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 		scene_buffer_send_dmabuf_feedback(scene_output->scene, buffer, &options);
 	}
 
-	struct wlr_output_state pending;
-	wlr_output_state_init(&pending);
-	if (!wlr_output_state_copy(&pending, state)) {
+	struct wyo_output_state pending;
+	wyo_output_state_init(&pending);
+	if (!wyo_output_state_copy(&pending, state)) {
 		return SCANOUT_CANDIDATE;
 	}
 
@@ -3534,23 +3534,23 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 		wlr_buffer = client_buffer->source;
 	}
 
-	wlr_output_state_set_buffer(&pending, wlr_buffer);
+	wyo_output_state_set_buffer(&pending, wlr_buffer);
 	if (buffer->wait_timeline != NULL) {
-		wlr_output_state_set_wait_timeline(&pending, buffer->wait_timeline, buffer->wait_point);
+		wyo_output_state_set_wait_timeline(&pending, buffer->wait_timeline, buffer->wait_point);
 	}
 
 	if (scene_output->out_timeline) {
 		scene_output->out_point++;
-		wlr_output_state_set_signal_timeline(&pending, scene_output->out_timeline, scene_output->out_point);
+		wyo_output_state_set_signal_timeline(&pending, scene_output->out_timeline, scene_output->out_point);
 	}
 
-	if (!wlr_output_test_state(scene_output->output, &pending)) {
-		wlr_output_state_finish(&pending);
+	if (!wyo_output_test_state(scene_output->output, &pending)) {
+		wyo_output_state_finish(&pending);
 		return SCANOUT_CANDIDATE;
 	}
 
-	wlr_output_state_copy(state, &pending);
-	wlr_output_state_finish(&pending);
+	wyo_output_state_copy(state, &pending);
+	wyo_output_state_finish(&pending);
 
 	struct wyo_scene_output_sample_event sample_event = {
 		.output = scene_output,
@@ -3574,24 +3574,24 @@ bool wyo_scene_output_commit(struct wyo_scene_output *scene_output,
 	}
 
 	bool ok = false;
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
+	struct wyo_output_state state;
+	wyo_output_state_init(&state);
 	if (!wyo_scene_output_build_state(scene_output, &state, options)) {
 		goto out;
 	}
 
-	ok = wlr_output_commit_state(scene_output->output, &state);
+	ok = wyo_output_commit_state(scene_output->output, &state);
 	if (!ok) {
 		goto out;
 	}
 
 out:
-	wlr_output_state_finish(&state);
+	wyo_output_state_finish(&state);
 	return ok;
 }
 
 bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
-		struct wlr_output_state *state, const struct wyo_scene_output_state_options *options) {
+		struct wyo_output_state *state, const struct wyo_scene_output_state_options *options) {
 	struct wyo_scene_output_state_options default_options = {0};
 	if (!options) {
 		options = &default_options;
@@ -3604,12 +3604,12 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 		*timer = (struct wyo_scene_timer){0};
 	}
 
-	if ((state->committed & WLR_OUTPUT_STATE_ENABLED) && !state->enabled) {
+	if ((state->committed & WYO_OUTPUT_STATE_ENABLED) && !state->enabled) {
 		// if the state is being disabled, do nothing.
 		return true;
 	}
 
-	struct wlr_output *output = scene_output->output;
+	struct wyo_output *output = scene_output->output;
 	enum wyo_scene_debug_damage_option debug_damage =
 		scene_output->scene->debug_damage_option;
 
@@ -3624,7 +3624,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 	wyo_output_pending_resolution(output, state,
 		&resolution_width, &resolution_height);
 
-	if (state->committed & WLR_OUTPUT_STATE_TRANSFORM) {
+	if (state->committed & WYO_OUTPUT_STATE_TRANSFORM) {
 		if (render_data.transform != state->transform) {
 			scene_output_damage_whole(scene_output);
 		}
@@ -3632,7 +3632,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 		render_data.transform = state->transform;
 	}
 
-	if (state->committed & WLR_OUTPUT_STATE_SCALE) {
+	if (state->committed & WYO_OUTPUT_STATE_SCALE) {
 		if (render_data.scale != state->scale) {
 			scene_output_damage_whole(scene_output);
 		}
@@ -3642,7 +3642,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 
 	render_data.trans_width = resolution_width;
 	render_data.trans_height = resolution_height;
-	wlr_output_transform_coords(render_data.transform,
+	wyo_output_transform_coords(render_data.transform,
 		&render_data.trans_width, &render_data.trans_height);
 
 	render_data.logical.width = render_data.trans_width / render_data.scale;
@@ -3706,7 +3706,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 		pixman_region32_fini(&acc_damage);
 	}
 
-	wlr_output_state_set_damage(state, &scene_output->pending_commit_damage);
+	wyo_output_state_set_damage(state, &scene_output->pending_commit_damage);
 
 	// We only want to try direct scanout if:
 	// - There is only one entry in the render list
@@ -3748,7 +3748,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 
 	struct wlr_swapchain *swapchain = options->swapchain;
 	if (!swapchain) {
-		if (!wlr_output_configure_primary_swapchain(output, state, &scene_output->swapchain)) {
+		if (!wyo_output_configure_primary_swapchain(output, state, &scene_output->swapchain)) {
 			return false;
 		}
 
@@ -3870,7 +3870,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 		}
 	}
 
-	wlr_output_add_software_cursors_to_render_pass(output, render_pass, &render_data.damage);
+	wyo_output_add_software_cursors_to_render_pass(output, render_pass, &render_data.damage);
 	pixman_region32_fini(&render_data.damage);
 
 	if (!wlr_render_pass_submit(render_pass)) {
@@ -3882,14 +3882,14 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 		return false;
 	}
 
-	wlr_output_state_set_buffer(state, buffer);
+	wyo_output_state_set_buffer(state, buffer);
 	wlr_buffer_unlock(buffer);
 
 	if (scene_output->in_timeline != NULL) {
-		wlr_output_state_set_wait_timeline(state, scene_output->in_timeline,
+		wyo_output_state_set_wait_timeline(state, scene_output->in_timeline,
 			scene_output->in_point);
 		scene_output->out_point++;
-		wlr_output_state_set_signal_timeline(state, scene_output->out_timeline,
+		wyo_output_state_set_signal_timeline(state, scene_output->out_timeline,
 			scene_output->out_point);
 	}
 
@@ -3973,7 +3973,7 @@ static void scene_output_for_each_scene_buffer(const struct wlr_box *output_box,
 void wyo_scene_output_for_each_buffer(struct wyo_scene_output *scene_output,
 		wyo_scene_buffer_iterator_func_t iterator, void *user_data) {
 	struct wlr_box box = { .x = scene_output->x, .y = scene_output->y };
-	wlr_output_effective_resolution(scene_output->output,
+	wyo_output_effective_resolution(scene_output->output,
 		&box.width, &box.height);
 	scene_output_for_each_scene_buffer(&box, &scene_output->scene->tree.node, 0, 0,
 		iterator, user_data);
@@ -3992,8 +3992,8 @@ static double get_surface_preferred_buffer_scale(struct wyo_surface *surface) {
 
 // Output used for frame pacing (surface frame callbacks, presentation
 // time feedback, etc), may be NULL
-static struct wlr_output *get_surface_frame_pacing_output(struct wyo_surface *surface) {
-	struct wlr_output *frame_pacing_output = NULL;
+static struct wyo_output *get_surface_frame_pacing_output(struct wyo_surface *surface) {
+	struct wyo_output *frame_pacing_output = NULL;
 	struct wyo_surface_output *surface_output;
 	wl_list_for_each(surface_output, &surface->current_outputs, link) {
 		if (frame_pacing_output == NULL ||
@@ -4067,7 +4067,7 @@ static void handle_scene_buffer_output_sample(
 	struct wyo_scene_surface *surface =
 		wl_container_of(listener, surface, output_sample);
 	const struct wyo_scene_output_sample_event *event = data;
-	struct wlr_output *output = event->output->output;
+	struct wyo_output *output = event->output->output;
 	if (get_surface_frame_pacing_output(surface->surface) != output) {
 		return;
 	}
@@ -4142,14 +4142,14 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 
 		wlr_fbox_transform(&src_box, &src_box, state->transform,
 			buffer_width, buffer_height);
-		wlr_output_transform_coords(state->transform, &buffer_width, &buffer_height);
+		wyo_output_transform_coords(state->transform, &buffer_width, &buffer_height);
 
 		src_box.x += (double)(clip->x * src_box.width) / state->width;
 		src_box.y += (double)(clip->y * src_box.height) / state->height;
 		src_box.width *= (double)width / state->width;
 		src_box.height *= (double)height / state->height;
 
-		wlr_fbox_transform(&src_box, &src_box, wlr_output_transform_invert(state->transform),
+		wlr_fbox_transform(&src_box, &src_box, wyo_output_transform_invert(state->transform),
 			buffer_width, buffer_height);
 
 		pixman_region32_translate(&opaque, -clip->x, -clip->y);
@@ -4242,9 +4242,9 @@ static void handle_scene_surface_surface_commit(
 	// the surface anyway.
 	int lx, ly;
 	bool enabled = wyo_scene_node_coords(&scene_buffer->node, &lx, &ly);
-	struct wlr_output *output = get_surface_frame_pacing_output(surface->surface);
+	struct wyo_output *output = get_surface_frame_pacing_output(surface->surface);
 	if (!wl_list_empty(&surface->surface->current.frame_callback_list) && output && enabled) {
-		wlr_output_schedule_frame(output);
+		wyo_output_schedule_frame(output);
 	}
 }
 
@@ -4946,7 +4946,7 @@ struct wyo_scene_layer_surface_v1 *wyo_scene_layer_surface_v1_create(
 }
 
 struct wyo_scene_output_layout {
-	struct wlr_output_layout *layout;
+	struct wyo_output_layout *layout;
 	struct wyo_scene *scene;
 
 	struct wl_list outputs; // wyo_scene_output_layout_output.link
@@ -4957,7 +4957,7 @@ struct wyo_scene_output_layout {
 };
 
 struct wyo_scene_output_layout_output {
-	struct wlr_output_layout_output *layout_output;
+	struct wyo_output_layout_output *layout_output;
 	struct wyo_scene_output *scene_output;
 
 	struct wl_list link; // wyo_scene_output_layout.outputs
@@ -5012,7 +5012,7 @@ static void scene_output_layout_handle_layout_change(
 }
 
 void wyo_scene_output_layout_add_output(struct wyo_scene_output_layout *sol,
-		struct wlr_output_layout_output *lo, struct wyo_scene_output *so) {
+		struct wyo_output_layout_output *lo, struct wyo_scene_output *so) {
 	assert(lo->output == so->output);
 
 	struct wyo_scene_output_layout_output *solo;
@@ -5059,7 +5059,7 @@ static void scene_output_layout_handle_scene_destroy(
 }
 
 struct wyo_scene_output_layout *wyo_scene_attach_output_layout(struct wyo_scene *scene,
-		struct wlr_output_layout *output_layout) {
+		struct wyo_output_layout *output_layout) {
 	struct wyo_scene_output_layout *sol = calloc(1, sizeof(*sol));
 	if (sol == NULL) {
 		return NULL;
@@ -5324,7 +5324,7 @@ void wyo_presentation_feedback_destroy(
 }
 
 void wyo_presentation_event_from_output(struct wyo_presentation_event *event,
-		const struct wlr_output_event_present *output_event) {
+		const struct wyo_output_event_present *output_event) {
 	*event = (struct wyo_presentation_event){
 		.output = output_event->output,
 		.tv_sec = (uint64_t)output_event->when.tv_sec,
@@ -5361,7 +5361,7 @@ static void feedback_handle_output_present(struct wl_listener *listener,
 		void *data) {
 	struct wyo_presentation_feedback *feedback =
 		wl_container_of(listener, feedback, output_present);
-	struct wlr_output_event_present *output_event = data;
+	struct wyo_output_event_present *output_event = data;
 
 	if (!feedback->output_committed ||
 			output_event->commit_seq != feedback->output_commit_seq) {
@@ -5373,7 +5373,7 @@ static void feedback_handle_output_present(struct wl_listener *listener,
 		wyo_presentation_event_from_output(&event, output_event);
 		struct wl_resource *resource = wl_resource_from_link(feedback->resources.next);
 		if (wl_resource_get_version(resource) == 1 &&
-				event.output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
+				event.output->adaptive_sync_status == WYO_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
 			event.refresh = 0;
 		}
 		if (!feedback->zero_copy) {
@@ -5392,7 +5392,7 @@ static void feedback_handle_output_destroy(struct wl_listener *listener,
 }
 
 static void presentation_surface_queued_on_output(struct wyo_surface *surface,
-		struct wlr_output *output, bool zero_copy) {
+		struct wyo_output *output, bool zero_copy) {
 	struct wyo_presentation_feedback *feedback =
 		wyo_presentation_surface_sampled(surface);
 	if (feedback == NULL) {
@@ -5412,12 +5412,12 @@ static void presentation_surface_queued_on_output(struct wyo_surface *surface,
 }
 
 void wyo_presentation_surface_textured_on_output(struct wyo_surface *surface,
-		struct wlr_output *output) {
+		struct wyo_output *output) {
 	return presentation_surface_queued_on_output(surface, output, false);
 }
 
 void wyo_presentation_surface_scanned_out_on_output(struct wyo_surface *surface,
-		struct wlr_output *output) {
+		struct wyo_output *output) {
 	return presentation_surface_queued_on_output(surface, output, true);
 }
 
