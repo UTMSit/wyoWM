@@ -1141,8 +1141,8 @@ bool server_init(Server *server) {
     }
 
     wyo_tearing_control_manager_create(server->display, 1);
-    wlr_primary_selection_v1_device_manager_create(server->display);
-    wlr_idle_inhibit_v1_create(server->display);
+    if (false) wlr_primary_selection_v1_device_manager_create(server->display);
+    if (false) wlr_idle_inhibit_v1_create(server->display);
     wyo_gamma_control_manager_v1_create(server->display);
 
     server->compositor = wyo_compositor_create(server->display, 6, server->renderer);
@@ -1179,7 +1179,7 @@ bool server_init(Server *server) {
 
     wyo_text_input_manager_v3_create(server->display);
     wyo_pointer_gestures_v1_create(server->display);
-    wlr_screencopy_manager_v1_create(server->display);
+    if (false) wlr_screencopy_manager_v1_create(server->display);
 
     server->cursor_shape_manager = wlr_cursor_shape_manager_v1_create(server->display, 1);
     if (server->cursor_shape_manager) {

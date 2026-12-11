@@ -345,3 +345,15 @@ in-tree implementations and only the create call needs flipping.
 - The X11 diagnostic still aborts on the surface assert, so the source
   is still among: screencopy, cursor-shape, primary-selection,
   output-layout, idle-inhibit, decoration, or another remaining global.
+
+## Update 28 - bisect result
+
+Disabling screencopy, cursor-shape, primary-selection and idle-inhibit
+together did NOT remove the assert. nm -u shows no wlroots Xwayland,
+server-decoration, session-lock or xdg-activation imports; only
+linux-dmabuf feedback symbols remain (and the dmabuf global is
+disabled). So the caller is not any of these globals - next suspect is
+a wlroots module used internally by the renderer/backend path, or a
+surface resource validated by a code path we have not identified.
+Debug approach next: build with -g, get a backtrace from the abort
+(coredump/gdb) instead of guessing.
