@@ -508,3 +508,25 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   race "no display", passed on rerun). wyowm 753,000 B; wlr_* 51 -> 49.
 - Next: gles2/{renderer,texture,pass,pixel_format}.c, then
   allocator/* and pixman renderer, then wlr_shm.c.
+
+## Update 39 - GLES2 renderer ported
+
+- render/gles2/{renderer,texture,pass,pixel_format}.c ported into
+  src/render.c/.h (wyo_gles2_*; shader sources embedded from
+  render/gles2/shaders/*.glsl as byte arrays).
+- wyo_renderer_is_gles2 wrapper removed; real definition ported.
+  wyo_renderer_autocreate now creates our GLES2 renderer.
+- Bug found by harness+gdb: a global rename had turned the wl_shm
+  fallback bridge in wyo_buffer_try_from_resource into infinite
+  self-recursion (stack-overflow segfault once a Wayland SHM
+  client mapped). Bridge restored to call libwlroots explicitly;
+  removed for real when wlr_shm.c is ported (next).
+- Harness startup sleep raised 3s -> 6s in the local test script
+  (fixed-sleep race when the socket appears later under load).
+- Strict build green, harness 5/5 with our GLES2 renderer active.
+  wyowm 804,208 B; wlr_* 49 -> 48 (gles2 internal lib calls
+  renamed to our wyo_ equivalents where defined).
+- Next: allocator/{gbm,shm,drm_dumb,udmabuf,allocator}.c, pixman
+  renderer, wlr_shm.c; then backends (headless/libinput/drm/multi/
+  session/wayland-x11), then ext-workspace/cursor-shape/protocol
+  stragglers, then drop libwlroots from UMK.
