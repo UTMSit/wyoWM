@@ -2668,4 +2668,5 @@ extern const struct wlr_tablet_impl wl_tablet_impl;
 struct wlr_backend *wyo_wl_backend_create(struct wl_event_loop *loop, struct wl_display *display);
 struct wyo_output *wyo_wl_output_create(struct wlr_backend *backend);
 bool wyo_output_is_wl(struct wyo_output *output);
+struct wlr_alpha_modifier_v1 *wyo_alpha_modifier_v1_create(struct wl_display *display);
 #endif

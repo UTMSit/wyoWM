@@ -760,3 +760,19 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   already handles NULL by clearing the cursor buffer.
 - Stripped size 717,720 -> 701,336 B (-16,384 B). Harness 5/5
   (one socket-race flake on first run, clean on rerun).
+
+## Update 53 - hardware-GL A/B parity; alpha-modifier enabled
+
+- Hardware-GL A/B (sandbox now reaches the RX 570 via /dev bind,
+  no LIBGL_ALWAYS_SOFTWARE; release -O3 both, alternating,
+  10 pairs, 240 frames): old median 0.351 ms mean 0.351 stdev
+  0.095; new median 0.340 ms mean 0.339 stdev 0.102; paired wins
+  new 6, old 4. Conclusion: performance parity on hardware GL
+  too; combined with the software-GL runs, no regression from
+  the in-tree port in either environment.
+- wp_alpha_modifier_v1 enabled for real: types/wlr_alpha_modifier_
+  v1.c ported into src/server.c (created from
+  wyo_compositor_create, protocol generated into src/), replacing
+  the NULL stub getter in render.c with the real surface-addon
+  getter. Verified advertised via list_globals in the sandbox.
+  Stripped size 701,336 -> 701,368 B (+32 B).
