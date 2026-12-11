@@ -442,3 +442,19 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   color luminance), wlroots xcursor-manager path in cursor code.
 - Master merged at 26b63e1: build 718,608 B, stripped 597,976 B,
   undefined wlr_* symbols 120 (was 146).
+
+## Update 35 - leaf utilities ported
+
+- util/box.c, util/region.c, util/addon.c, types/wlr_damage_ring.c
+  ported into src/render.c/.h (functions renamed wyo_*; struct tags
+  wlr_box/wlr_fbox/wlr_addon*/wlr_damage_ring kept while libwlroots
+  headers are still in use).
+- types/wlr_region.c was already ported in server.c (compositor
+  cluster); the duplicate copy was dropped.
+- -DWLR_PRIVATE= added to UMK CFLAGS (wlroots' own build flag) so
+  the flattened addon/damage-ring fields are visible; layouts are
+  unchanged.
+- Strict build green, harness 5/5. wyowm 726,920 B; wlr_* 120 -> 95.
+- Next: buffer core (types/buffer/*, single-pixel-buffer),
+  then texture/pass/swapchain/drm_format_set/color/syncobj,
+  gles2, egl, allocator.

@@ -2430,7 +2430,7 @@ void wyo_output_init(struct wyo_output *output, struct wlr_backend *backend,
 		fprintf(stderr, "WLR_NO_HARDWARE_CURSORS set, forcing software cursors");
 	}
 
-	wlr_addon_set_init(&output->addons);
+	wyo_addon_set_init(&output->addons);
 
 	wl_list_init(&output->display_destroy.link);
 	output->display_destroy.notify = handle_display_destroy_core;
@@ -2442,7 +2442,7 @@ void wyo_output_init(struct wyo_output *output, struct wlr_backend *backend,
 
 void wyo_output_finish(struct wyo_output *output) {
 	wl_signal_emit_mutable(&output->events.destroy, output);
-	wlr_addon_set_finish(&output->addons);
+	wyo_addon_set_finish(&output->addons);
 
 	assert(wl_list_empty(&output->events.frame.listener_list));
 	assert(wl_list_empty(&output->events.damage.listener_list));
@@ -2651,7 +2651,7 @@ static bool output_basic_test(struct wyo_output *output,
 
 		// Source box must not be empty (but it can be smaller than 1 pixel,
 		// some DRM devices support sub-pixel crops)
-		if (wlr_fbox_empty(&src_box)) {
+		if (wyo_fbox_empty(&src_box)) {
 			fprintf(stderr, "Tried to commit with an empty buffer_src_box");
 			return false;
 		}
@@ -2667,7 +2667,7 @@ static bool output_basic_test(struct wyo_output *output,
 		};
 		struct wlr_box dst_box;
 		output_state_get_buffer_dst_box(state, &dst_box);
-		if (!wlr_box_intersection(&output_box, &output_box, &dst_box)) {
+		if (!wyo_box_intersection(&output_box, &output_box, &dst_box)) {
 			fprintf(stderr, "Primary buffer is entirely off-screen or 0-sized");
 			return false;
 		}
@@ -3668,7 +3668,7 @@ void wyo_output_add_software_cursors_to_render_pass(struct wyo_output *output,
 
 		struct wlr_box box;
 		output_cursor_get_box(cursor, &box);
-		wlr_box_transform(&box, &box,
+		wyo_box_transform(&box, &box,
 			wyo_output_transform_invert(output->transform), width, height);
 
 		pixman_region32_t cursor_damage;
@@ -3722,7 +3722,7 @@ static void output_cursor_update_visible(struct wyo_output_cursor *cursor) {
 
 	struct wlr_box intersection;
 	cursor->visible =
-		wlr_box_intersection(&intersection, &output_box, &cursor_box);
+		wyo_box_intersection(&intersection, &output_box, &cursor_box);
 }
 
 static bool output_pick_cursor_format(struct wyo_output *output,
@@ -3814,7 +3814,7 @@ static struct wlr_buffer *render_cursor_buffer(struct wyo_output_cursor *cursor)
 		.width = cursor->width,
 		.height = cursor->height,
 	};
-	wlr_box_transform(&dst_box, &dst_box, wyo_output_transform_invert(output->transform),
+	wyo_box_transform(&dst_box, &dst_box, wyo_output_transform_invert(output->transform),
 		buffer->width, buffer->height);
 
 	struct wlr_buffer_pass_options options = {
@@ -3876,7 +3876,7 @@ static bool output_cursor_attempt_hardware(struct wyo_output_cursor *cursor) {
 		.x = cursor->hotspot_x,
 		.y = cursor->hotspot_y,
 	};
-	wlr_box_transform(&hotspot, &hotspot,
+	wyo_box_transform(&hotspot, &hotspot,
 		wyo_output_transform_invert(output->transform),
 		buffer ? buffer->width : 0, buffer ? buffer->height : 0);
 
@@ -4133,7 +4133,7 @@ static void output_layout_output_destroy(
 	wyo_output_destroy_global(l_output->output);
 	wl_list_remove(&l_output->commit.link);
 	wl_list_remove(&l_output->link);
-	wlr_addon_finish(&l_output->addon);
+	wyo_addon_finish(&l_output->addon);
 	free(l_output);
 }
 
@@ -4270,7 +4270,7 @@ static struct wyo_output_layout_output *output_layout_output_create(
 	wl_signal_add(&output->events.commit, &l_output->commit);
 	l_output->commit.notify = handle_output_commit;
 
-	wlr_addon_init(&l_output->addon, &output->addons, layout, &addon_impl);
+	wyo_addon_init(&l_output->addon, &output->addons, layout, &addon_impl);
 
 	return l_output;
 }
@@ -4326,7 +4326,7 @@ struct wyo_output_layout_output *wyo_output_layout_get(
 		struct wyo_output_layout *layout, struct wyo_output *reference) {
 	struct wyo_output_layout_output *l_output = NULL;
 	struct wlr_addon *addon =
-		wlr_addon_find(&reference->addons, layout, &addon_impl);
+		wyo_addon_find(&reference->addons, layout, &addon_impl);
 	if (addon) {
 		l_output = wl_container_of(addon, l_output, addon);
 	}
@@ -4343,7 +4343,7 @@ bool wyo_output_layout_contains_point(struct wyo_output_layout *layout,
 		}
 		struct wlr_box output_box;
 		output_layout_output_get_box(l_output, &output_box);
-		return wlr_box_contains_point(&output_box, lx, ly);
+		return wyo_box_contains_point(&output_box, lx, ly);
 	} else {
 		return !!wyo_output_layout_output_at(layout, lx, ly);
 	}
@@ -4358,7 +4358,7 @@ bool wyo_output_layout_intersects(struct wyo_output_layout *layout,
 		wl_list_for_each(l_output, &layout->outputs, link) {
 			struct wlr_box output_box;
 			output_layout_output_get_box(l_output, &output_box);
-			if (wlr_box_intersection(&out_box, &output_box, target_lbox)) {
+			if (wyo_box_intersection(&out_box, &output_box, target_lbox)) {
 				return true;
 			}
 		}
@@ -4372,7 +4372,7 @@ bool wyo_output_layout_intersects(struct wyo_output_layout *layout,
 
 		struct wlr_box output_box;
 		output_layout_output_get_box(l_output, &output_box);
-		return wlr_box_intersection(&out_box, &output_box, target_lbox);
+		return wyo_box_intersection(&out_box, &output_box, target_lbox);
 	}
 }
 
@@ -4382,7 +4382,7 @@ struct wyo_output *wyo_output_layout_output_at(struct wyo_output_layout *layout,
 	wl_list_for_each(l_output, &layout->outputs, link) {
 		struct wlr_box output_box;
 		output_layout_output_get_box(l_output, &output_box);
-		if (wlr_box_contains_point(&output_box, lx, ly)) {
+		if (wyo_box_contains_point(&output_box, lx, ly)) {
 			return l_output->output;
 		}
 	}
@@ -4422,7 +4422,7 @@ void wyo_output_layout_closest_point(struct wyo_output_layout *layout,
 		double output_x, output_y, output_distance;
 		struct wlr_box output_box;
 		output_layout_output_get_box(l_output, &output_box);
-		wlr_box_closest_point(&output_box, lx, ly, &output_x, &output_y);
+		wyo_box_closest_point(&output_box, lx, ly, &output_x, &output_y);
 
 		// calculate squared distance suitable for comparison
 		output_distance =
@@ -4521,7 +4521,7 @@ static struct wyo_output *wyo_output_layout_output_in_direction(
 
 	struct wlr_box ref_box;
 	wyo_output_layout_get_box(layout, reference, &ref_box);
-	if (wlr_box_empty(&ref_box)) {
+	if (wyo_box_empty(&ref_box)) {
 		// The output doesn't belong to the layout
 		return NULL;
 	}
@@ -4914,7 +4914,7 @@ static void get_mapping(struct wyo_cursor *cur,
 
 	struct wyo_cursor_device *c_device = get_cursor_device(cur, dev);
 	if (c_device) {
-		if (!wlr_box_empty(&c_device->mapped_box)) {
+		if (!wyo_box_empty(&c_device->mapped_box)) {
 			*box = c_device->mapped_box;
 			return;
 		}
@@ -4925,7 +4925,7 @@ static void get_mapping(struct wyo_cursor *cur,
 		}
 	}
 
-	if (!wlr_box_empty(&cur->state->mapped_box)) {
+	if (!wyo_box_empty(&cur->state->mapped_box)) {
 		*box = cur->state->mapped_box;
 		return;
 	}
@@ -4943,8 +4943,8 @@ bool wyo_cursor_warp(struct wyo_cursor *cur, struct wlr_input_device *dev,
 	bool result = false;
 	struct wlr_box mapping;
 	get_mapping(cur, dev, &mapping);
-	if (!wlr_box_empty(&mapping)) {
-		result = wlr_box_contains_point(&mapping, lx, ly);
+	if (!wyo_box_empty(&mapping)) {
+		result = wyo_box_contains_point(&mapping, lx, ly);
 	} else {
 		result = wyo_output_layout_contains_point(cur->state->layout, NULL,
 			lx, ly);
@@ -4961,8 +4961,8 @@ void wyo_cursor_warp_closest(struct wyo_cursor *cur,
 		struct wlr_input_device *dev, double lx, double ly) {
 	struct wlr_box mapping;
 	get_mapping(cur, dev, &mapping);
-	if (!wlr_box_empty(&mapping)) {
-		wlr_box_closest_point(&mapping, lx, ly, &lx, &ly);
+	if (!wyo_box_empty(&mapping)) {
+		wyo_box_closest_point(&mapping, lx, ly, &lx, &ly);
 	} else if (!wl_list_empty(&cur->state->layout->outputs)) {
 		wyo_output_layout_closest_point(cur->state->layout, NULL, lx, ly,
 			&lx, &ly);
@@ -4988,7 +4988,7 @@ void wyo_cursor_absolute_to_layout_coords(struct wyo_cursor *cur,
 
 	struct wlr_box mapping;
 	get_mapping(cur, dev, &mapping);
-	if (wlr_box_empty(&mapping)) {
+	if (wyo_box_empty(&mapping)) {
 		wyo_output_layout_get_box(cur->state->layout, NULL, &mapping);
 	}
 
@@ -5805,7 +5805,7 @@ void wyo_cursor_map_input_to_output(struct wyo_cursor *cur,
 
 void wyo_cursor_map_to_region(struct wyo_cursor *cur,
 		const struct wlr_box *box) {
-	cur->state->mapped_box = wlr_box_empty(box) ? (struct wlr_box){0} : *box;
+	cur->state->mapped_box = wyo_box_empty(box) ? (struct wlr_box){0} : *box;
 }
 
 void wyo_cursor_map_input_to_region(struct wyo_cursor *cur,
@@ -5817,7 +5817,7 @@ void wyo_cursor_map_input_to_region(struct wyo_cursor *cur,
 		return;
 	}
 
-	c_device->mapped_box = wlr_box_empty(box) ? (struct wlr_box){0} : *box;
+	c_device->mapped_box = wyo_box_empty(box) ? (struct wlr_box){0} : *box;
 }
 
 #pragma GCC diagnostic pop
@@ -5833,7 +5833,7 @@ struct wyo_output_layer *wyo_output_layer_create(struct wyo_output *output) {
 	}
 
 	wl_list_insert(&output->layers, &layer->link);
-	wlr_addon_set_init(&layer->addons);
+	wyo_addon_set_init(&layer->addons);
 
 	wl_signal_init(&layer->events.feedback);
 
@@ -5845,7 +5845,7 @@ void wyo_output_layer_destroy(struct wyo_output_layer *layer) {
 		return;
 	}
 
-	wlr_addon_set_finish(&layer->addons);
+	wyo_addon_set_finish(&layer->addons);
 
 	assert(wl_list_empty(&layer->events.feedback.listener_list));
 

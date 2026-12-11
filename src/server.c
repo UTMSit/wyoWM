@@ -2198,7 +2198,7 @@ static void surface_handle_set_opaque_region(struct wl_client *client,
 	struct wyo_surface *surface = wyo_surface_from_resource(resource);
 	surface->pending.committed |= WYO_SURFACE_STATE_OPAQUE_REGION;
 	if (region_resource) {
-		const pixman_region32_t *region = wlr_region_from_resource(region_resource);
+		const pixman_region32_t *region = wyo_region_from_resource(region_resource);
 		pixman_region32_copy(&surface->pending.opaque, region);
 	} else {
 		pixman_region32_clear(&surface->pending.opaque);
@@ -2211,7 +2211,7 @@ static void surface_handle_set_input_region(struct wl_client *client,
 	struct wyo_surface *surface = wyo_surface_from_resource(resource);
 	surface->pending.committed |= WYO_SURFACE_STATE_INPUT_REGION;
 	if (region_resource) {
-		const pixman_region32_t *region = wlr_region_from_resource(region_resource);
+		const pixman_region32_t *region = wyo_region_from_resource(region_resource);
 		pixman_region32_copy(&surface->pending.input, region);
 	} else {
 		pixman_region32_fini(&surface->pending.input);
@@ -2328,7 +2328,7 @@ static void surface_update_damage(pixman_region32_t *buffer_damage,
 		surface_state_viewport_src_size(state, &src_width, &src_height);
 		float scale_x = (float)state->viewport.dst_width / src_width;
 		float scale_y = (float)state->viewport.dst_height / src_height;
-		wlr_region_scale_xy(&surface_damage, &surface_damage,
+		wyo_region_scale_xy(&surface_damage, &surface_damage,
 			1.0 / scale_x, 1.0 / scale_y);
 	}
 	if (state->viewport.has_src) {
@@ -2338,11 +2338,11 @@ static void surface_update_damage(pixman_region32_t *buffer_damage,
 			floor(state->viewport.src.y));
 	}
 
-	wlr_region_scale(&surface_damage, &surface_damage, state->scale);
+	wyo_region_scale(&surface_damage, &surface_damage, state->scale);
 
 	int width, height;
 	surface_state_transformed_buffer_size(state, &width, &height);
-	wlr_region_transform(&surface_damage, &surface_damage,
+	wyo_region_transform(&surface_damage, &surface_damage,
 		wyo_output_transform_invert(state->transform),
 		width, height);
 
@@ -2800,7 +2800,7 @@ static void surface_handle_resource_destroy(struct wl_resource *resource) {
 	surface_destroy_role_object(surface);
 
 	wl_signal_emit_mutable(&surface->events.destroy, surface);
-	wlr_addon_set_finish(&surface->addons);
+	wyo_addon_set_finish(&surface->addons);
 
 	assert(wl_list_empty(&surface->events.client_commit.listener_list));
 	assert(wl_list_empty(&surface->events.commit.listener_list));
@@ -2875,7 +2875,7 @@ static struct wyo_surface *surface_create(struct wl_client *client,
 	pixman_region32_init(&surface->buffer_damage);
 	pixman_region32_init(&surface->opaque_region);
 	pixman_region32_init(&surface->input_region);
-	wlr_addon_set_init(&surface->addons);
+	wyo_addon_set_init(&surface->addons);
 	wl_list_init(&surface->synced);
 
 	wl_list_init(&surface->role_resource_destroy.link);
@@ -3292,10 +3292,10 @@ void wyo_surface_get_effective_damage(struct wyo_surface *surface,
 	pixman_region32_clear(damage);
 
 	// Transform and copy the buffer damage in terms of surface coordinates.
-	wlr_region_transform(damage, &surface->buffer_damage,
+	wyo_region_transform(damage, &surface->buffer_damage,
 		surface->current.transform, surface->current.buffer_width,
 		surface->current.buffer_height);
-	wlr_region_scale(damage, damage, 1.0 / (float)surface->current.scale);
+	wyo_region_scale(damage, damage, 1.0 / (float)surface->current.scale);
 
 	if (surface->current.viewport.has_src) {
 		struct wlr_box src_box = {
@@ -3312,7 +3312,7 @@ void wyo_surface_get_effective_damage(struct wyo_surface *surface,
 			&src_width, &src_height);
 		float scale_x = (float)surface->current.viewport.dst_width / src_width;
 		float scale_y = (float)surface->current.viewport.dst_height / src_height;
-		wlr_region_scale_xy(damage, damage, scale_x, scale_y);
+		wyo_region_scale_xy(damage, damage, scale_x, scale_y);
 	}
 }
 
@@ -3330,7 +3330,7 @@ void wyo_surface_get_buffer_source_box(struct wyo_surface *surface,
 
 		int width, height;
 		surface_state_transformed_buffer_size(&surface->current, &width, &height);
-		wlr_fbox_transform(box, box,
+		wyo_fbox_transform(box, box,
 			wyo_output_transform_invert(surface->current.transform),
 			width, height);
 	}
@@ -5378,7 +5378,7 @@ static const struct wlr_addon_interface surface_addon_impl;
 
 struct wyo_xwayland_surface *wyo_xwayland_surface_try_from_surface(
 		struct wyo_surface *surface) {
-	struct wlr_addon *addon = wlr_addon_find(&surface->addons, NULL, &surface_addon_impl);
+	struct wlr_addon *addon = wyo_addon_find(&surface->addons, NULL, &surface_addon_impl);
 	if (addon == NULL) {
 		return NULL;
 	}
@@ -5816,7 +5816,7 @@ static void xwayland_surface_dissociate(struct wyo_xwayland_surface *xsurface) {
 		wl_list_remove(&xsurface->surface_commit.link);
 		wl_list_remove(&xsurface->surface_map.link);
 		wl_list_remove(&xsurface->surface_unmap.link);
-		wlr_addon_finish(&xsurface->surface_addon);
+		wyo_addon_finish(&xsurface->surface_addon);
 		xsurface->surface = NULL;
 	}
 
@@ -6452,7 +6452,7 @@ static void xwayland_surface_associate(struct wyo_xwm *xwm,
 	xsurface->surface_id = 0;
 
 	xsurface->surface = surface;
-	wlr_addon_init(&xsurface->surface_addon, &surface->addons, NULL, &surface_addon_impl);
+	wyo_addon_init(&xsurface->surface_addon, &surface->addons, NULL, &surface_addon_impl);
 
 	xsurface->surface_commit.notify = xwayland_surface_handle_commit;
 	wl_signal_add(&surface->events.commit, &xsurface->surface_commit);
@@ -10740,7 +10740,7 @@ static void surface_destroy(struct wyo_linux_dmabuf_v1_surface *surface) {
 
 	compiled_feedback_destroy(surface->feedback);
 
-	wlr_addon_finish(&surface->addon);
+	wyo_addon_finish(&surface->addon);
 	wl_list_remove(&surface->link);
 	free(surface);
 }
@@ -10760,7 +10760,7 @@ static struct wyo_linux_dmabuf_v1_surface *surface_get_or_create(
 		struct wyo_linux_dmabuf_v1 *linux_dmabuf,
 		struct wyo_surface *wyo_surface) {
 	struct wlr_addon *addon =
-		wlr_addon_find(&wyo_surface->addons, linux_dmabuf, &ldm_addon_impl);
+		wyo_addon_find(&wyo_surface->addons, linux_dmabuf, &ldm_addon_impl);
 	if (addon != NULL) {
 		struct wyo_linux_dmabuf_v1_surface *surface =
 			wl_container_of(addon, surface, addon);
@@ -10775,7 +10775,7 @@ static struct wyo_linux_dmabuf_v1_surface *surface_get_or_create(
 	surface->surface = wyo_surface;
 	surface->linux_dmabuf = linux_dmabuf;
 	wl_list_init(&surface->feedback_resources);
-	wlr_addon_init(&surface->addon, &wyo_surface->addons, linux_dmabuf,
+	wyo_addon_init(&surface->addon, &wyo_surface->addons, linux_dmabuf,
 		&ldm_addon_impl);
 	wl_list_insert(&linux_dmabuf->surfaces, &surface->link);
 

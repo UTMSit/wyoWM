@@ -3931,7 +3931,7 @@ static void pointer_constraint_handle_set_region(struct wl_client *client,
 
 	pixman_region32_clear(&constraint->pending.region);
 	if (region_resource) {
-		const pixman_region32_t *region = wlr_region_from_resource(region_resource);
+		const pixman_region32_t *region = wyo_region_from_resource(region_resource);
 		pixman_region32_copy(&constraint->pending.region, region);
 	}
 
@@ -4117,7 +4117,7 @@ static void pointer_constraint_create(struct wl_client *client,
 
 	if (region_resource) {
 		pixman_region32_copy(&constraint->current.region,
-			wlr_region_from_resource(region_resource));
+			wyo_region_from_resource(region_resource));
 		update_region(constraint);
 	}
 

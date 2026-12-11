@@ -2359,7 +2359,7 @@ static void vp_destroy(WyoViewport *viewport) {
 	pending->viewport.has_dst = false;
 	pending->committed |= WYO_SURFACE_STATE_VIEWPORT;
 
-	wlr_addon_finish(&viewport->addon);
+	wyo_addon_finish(&viewport->addon);
 
 	wl_resource_set_user_data(viewport->resource, NULL);
 	wl_list_remove(&viewport->surface_client_commit.link);
@@ -2426,7 +2426,7 @@ static void vp_viewporter_handle_get_viewport(struct wl_client *client,
 		struct wl_resource *surface_resource) {
 	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
 
-	if (wlr_addon_find(&surface->addons, NULL, &vp_surface_addon_impl) != NULL) {
+	if (wyo_addon_find(&surface->addons, NULL, &vp_surface_addon_impl) != NULL) {
 		wl_resource_post_error(resource, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS,
 			"wp_viewport for this surface already exists");
 		return;
@@ -2451,7 +2451,7 @@ static void vp_viewporter_handle_get_viewport(struct wl_client *client,
 
 	viewport->surface = surface;
 
-	wlr_addon_init(&viewport->addon, &surface->addons, NULL, &vp_surface_addon_impl);
+	wyo_addon_init(&viewport->addon, &surface->addons, NULL, &vp_surface_addon_impl);
 
 	viewport->surface_client_commit.notify = vp_handle_surface_client_commit;
 	wl_signal_add(&surface->events.client_commit, &viewport->surface_client_commit);
@@ -2544,7 +2544,7 @@ static void tc_destroy_hint(WyoTearingControl *hint) {
 	wl_list_remove(&hint->link);
 	wl_resource_set_user_data(hint->resource, NULL);
 
-	wlr_addon_finish(&hint->addon);
+	wyo_addon_finish(&hint->addon);
 	wyo_surface_synced_finish(&hint->synced);
 	wl_list_remove(&hint->surface_commit.link);
 
@@ -2604,7 +2604,7 @@ static void tc_manager_handle_get_control(
 	WyoTearingControlManager *manager = tc_manager_from_resource(resource);
 	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
 
-	if (wlr_addon_find(&surface->addons, manager, &tc_surface_addon_impl) != NULL) {
+	if (wyo_addon_find(&surface->addons, manager, &tc_surface_addon_impl) != NULL) {
 		wl_resource_post_error(resource,
 			WP_TEARING_CONTROL_MANAGER_V1_ERROR_TEARING_CONTROL_EXISTS,
 			"Tearing control object already exists!");
@@ -2640,7 +2640,7 @@ static void tc_manager_handle_get_control(
 	hint->client = client;
 	hint->resource = created_resource;
 	hint->surface = surface;
-	wlr_addon_init(&hint->addon, &hint->surface->addons, manager, &tc_surface_addon_impl);
+	wyo_addon_init(&hint->addon, &hint->surface->addons, manager, &tc_surface_addon_impl);
 
 	wl_signal_init(&hint->events.set_hint);
 	wl_signal_init(&hint->events.destroy);
@@ -3176,13 +3176,13 @@ static const struct xdg_surface_interface xdg_surface_implementation = {
 // the surface, in which case it's updated on map, so that subsurfaces are
 // mapped and surface extents are computed correctly.
 static void update_geometry(struct wyo_xdg_surface *surface) {
-	if (!wlr_box_empty(&surface->current.geometry)) {
+	if (!wyo_box_empty(&surface->current.geometry)) {
 		if ((surface->current.committed & WYO_XDG_SURFACE_STATE_WINDOW_GEOMETRY) != 0) {
 			struct wlr_box *geom = &surface->geometry;
 			wyo_surface_get_extents(surface->surface, geom);
 
-			wlr_box_intersection(geom, geom, &surface->current.geometry);
-			if (wlr_box_empty(geom)) {
+			wyo_box_intersection(geom, geom, &surface->current.geometry);
+			if (wyo_box_empty(geom)) {
 				fprintf(stderr,
 					"A client has committed an invalid effective window geometry (%d,%d %dx%d); "
 					"this will result in client disconnection in the future",
@@ -5251,7 +5251,7 @@ static bool xdg_positioner_rules_unconstrain_by_resize(
 		resized_box.height -= offsets->top + offsets->bottom;
 	}
 
-	if (wlr_box_empty(&resized_box)) {
+	if (wyo_box_empty(&resized_box)) {
 		return false;
 	}
 
@@ -6345,7 +6345,7 @@ static void fractional_scale_destroy(struct wyo_fractional_scale_v1 *info) {
 	if (info->resource != NULL) {
 		wl_resource_set_user_data(info->resource, NULL);
 	}
-	wlr_addon_finish(&info->addon);
+	wyo_addon_finish(&info->addon);
 	free(info);
 }
 
@@ -6378,7 +6378,7 @@ static uint32_t double_to_v120(double d) {
 }
 
 void wyo_fractional_scale_v1_notify_scale(struct wyo_surface *surface, double scale) {
-	struct wlr_addon *addon = wlr_addon_find(&surface->addons,
+	struct wlr_addon *addon = wyo_addon_find(&surface->addons,
 		NULL, &fractional_scale_addon_impl);
 
 	if (addon == NULL) {
@@ -6388,7 +6388,7 @@ void wyo_fractional_scale_v1_notify_scale(struct wyo_surface *surface, double sc
 			return;
 		}
 
-		wlr_addon_init(&info->addon, &surface->addons, NULL, &fractional_scale_addon_impl);
+		wyo_addon_init(&info->addon, &surface->addons, NULL, &fractional_scale_addon_impl);
 		info->scale = scale;
 		return;
 	}
@@ -6417,7 +6417,7 @@ static void handle_get_fractional_scale(struct wl_client *client,
 	// If no fractional_scale object had been created but scale had been set, then
 	// there will be a dummy object for us to fill out with a resource. Check if
 	// that's the case.
-	struct wlr_addon *addon = wlr_addon_find(&surface->addons, NULL, &fractional_scale_addon_impl);
+	struct wlr_addon *addon = wyo_addon_find(&surface->addons, NULL, &fractional_scale_addon_impl);
 
 	if (addon != NULL) {
 		info = wl_container_of(addon, info, addon);
@@ -6436,7 +6436,7 @@ static void handle_get_fractional_scale(struct wl_client *client,
 			return;
 		}
 
-		wlr_addon_init(&info->addon, &surface->addons, NULL, &fractional_scale_addon_impl);
+		wyo_addon_init(&info->addon, &surface->addons, NULL, &fractional_scale_addon_impl);
 	}
 
 	uint32_t version = wl_resource_get_version(mgr_resource);

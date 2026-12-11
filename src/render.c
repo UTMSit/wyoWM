@@ -1566,7 +1566,7 @@ static void scene_node_init(struct wyo_scene_node *node,
 		wl_list_insert(parent->children.prev, &node->link);
 	}
 
-	wlr_addon_set_init(&node->addons);
+	wyo_addon_set_init(&node->addons);
 }
 
 struct highlight_region {
@@ -1589,7 +1589,7 @@ void wyo_scene_node_destroy(struct wyo_scene_node *node) {
 	// in case the destroy signal would like to remove children before they
 	// are recursively destroyed.
 	wl_signal_emit_mutable(&node->events.destroy, NULL);
-	wlr_addon_set_finish(&node->addons);
+	wyo_addon_set_finish(&node->addons);
 
 	wyo_scene_node_set_enabled(node, false);
 
@@ -1718,7 +1718,7 @@ static bool _scene_nodes_in_box(struct wyo_scene_node *node, struct wlr_box *box
 		struct wlr_box node_box = { .x = lx, .y = ly };
 		scene_node_get_size(node, &node_box.width, &node_box.height);
 
-		if (wlr_box_intersection(&node_box, &node_box, box) &&
+		if (wyo_box_intersection(&node_box, &node_box, box) &&
 				iterator(node, lx, ly, user_data)) {
 			return true;
 		}
@@ -1795,10 +1795,10 @@ static uint32_t region_area(const pixman_region32_t *region) {
 }
 
 static void scale_region(pixman_region32_t *region, float scale, bool round_up) {
-	wlr_region_scale(region, region, scale);
+	wyo_region_scale(region, region, scale);
 
 	if (round_up && floor(scale) != scale) {
-		wlr_region_expand(region, region, 1);
+		wyo_region_expand(region, region, 1);
 	}
 }
 
@@ -1818,14 +1818,14 @@ static void logical_to_buffer_coords(pixman_region32_t *region, const struct ren
 		bool round_up) {
 	enum wl_output_transform transform = wyo_output_transform_invert(data->transform);
 	scale_region(region, data->scale, round_up);
-	wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
+	wyo_region_transform(region, region, transform, data->trans_width, data->trans_height);
 }
 
 static void output_to_buffer_coords(pixman_region32_t *damage, struct wyo_output *output) {
 	int width, height;
 	wyo_output_transformed_resolution(output, &width, &height);
 
-	wlr_region_transform(damage, damage,
+	wyo_region_transform(damage, damage,
 		wyo_output_transform_invert(output->transform), width, height);
 }
 
@@ -1843,7 +1843,7 @@ static void scale_box(struct wlr_box *box, float scale) {
 static void transform_output_box(struct wlr_box *box, const struct render_data *data) {
 	enum wl_output_transform transform = wyo_output_transform_invert(data->transform);
 	scale_box(box, data->scale);
-	wlr_box_transform(box, box, transform, data->trans_width, data->trans_height);
+	wyo_box_transform(box, box, transform, data->trans_width, data->trans_height);
 }
 
 static void scene_output_damage(struct wyo_scene_output *scene_output,
@@ -1856,7 +1856,7 @@ static void scene_output_damage(struct wyo_scene_output *scene_output,
 
 	if (!pixman_region32_empty(&clipped)) {
 		wyo_output_schedule_frame(scene_output->output);
-		wlr_damage_ring_add(&scene_output->damage_ring, &clipped);
+		wyo_damage_ring_add(&scene_output->damage_ring, &clipped);
 
 		pixman_region32_union(&scene_output->pending_commit_damage,
 			&scene_output->pending_commit_damage, &clipped);
@@ -2047,7 +2047,7 @@ static void restack_xwayland_surface(struct wyo_scene_node *node,
 
 	// ensure this node is entirely inside the update region. If not, we can't
 	// restack this node since we're not considering the whole thing.
-	if (wlr_box_contains_box(&data->update_box, box)) {
+	if (wyo_box_contains_box(&data->update_box, box)) {
 		if (data->restack_above) {
 			wyo_xwayland_surface_restack(xwayland_surface, data->restack_above, XCB_STACK_MODE_BELOW);
 		} else {
@@ -2449,14 +2449,14 @@ void wyo_scene_buffer_set_buffer_with_options(struct wyo_scene_buffer *scene_buf
 	}
 
 	struct wlr_fbox box = scene_buffer->src_box;
-	if (wlr_fbox_empty(&box)) {
+	if (wyo_fbox_empty(&box)) {
 		box.x = 0;
 		box.y = 0;
 		box.width = buffer->width;
 		box.height = buffer->height;
 	}
 
-	wlr_fbox_transform(&box, &box, scene_buffer->transform,
+	wyo_fbox_transform(&box, &box, scene_buffer->transform,
 		buffer->width, buffer->height);
 
 	float scale_x, scale_y;
@@ -2470,7 +2470,7 @@ void wyo_scene_buffer_set_buffer_with_options(struct wyo_scene_buffer *scene_buf
 
 	pixman_region32_t trans_damage;
 	pixman_region32_init(&trans_damage);
-	wlr_region_transform(&trans_damage, damage,
+	wyo_region_transform(&trans_damage, damage,
 		scene_buffer->transform, buffer->width, buffer->height);
 	pixman_region32_intersect_rect(&trans_damage, &trans_damage,
 		box.x, box.y, box.width, box.height);
@@ -2484,7 +2484,7 @@ void wyo_scene_buffer_set_buffer_with_options(struct wyo_scene_buffer *scene_buf
 		float output_scale_y = output_scale * scale_y;
 		pixman_region32_t output_damage;
 		pixman_region32_init(&output_damage);
-		wlr_region_scale_xy(&output_damage, &trans_damage,
+		wyo_region_scale_xy(&output_damage, &trans_damage,
 			output_scale_x, output_scale_y);
 
 		// One output pixel will match (buffer_scale_x)x(buffer_scale_y) buffer pixels.
@@ -2503,7 +2503,7 @@ void wyo_scene_buffer_set_buffer_with_options(struct wyo_scene_buffer *scene_buf
 		int dist_y = floor(buffer_scale_y) != buffer_scale_y ?
 			(int)ceilf(output_scale_y / 2.0f) : 0;
 		// TODO: expand with per-axis distances
-		wlr_region_expand(&output_damage, &output_damage,
+		wyo_region_expand(&output_damage, &output_damage,
 			dist_x >= dist_y ? dist_x : dist_y);
 
 		pixman_region32_t cull_region;
@@ -2561,7 +2561,7 @@ void wyo_scene_buffer_set_opaque_region(struct wyo_scene_buffer *scene_buffer,
 
 void wyo_scene_buffer_set_source_box(struct wyo_scene_buffer *scene_buffer,
 		const struct wlr_fbox *box) {
-	if (wlr_fbox_equal(&scene_buffer->src_box, box)) {
+	if (wyo_fbox_equal(&scene_buffer->src_box, box)) {
 		return;
 	}
 
@@ -3136,7 +3136,7 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
 	pixman_region32_t damage;
 	pixman_region32_init(&damage);
 	pixman_region32_copy(&damage, event->damage);
-	wlr_region_transform(&damage, &damage,
+	wyo_region_transform(&damage, &damage,
 		wyo_output_transform_invert(output->transform), width, height);
 	scene_output_damage(scene_output, &damage);
 	pixman_region32_fini(&damage);
@@ -3157,9 +3157,9 @@ struct wyo_scene_output *wyo_scene_output_create(struct wyo_scene *scene,
 
 	scene_output->output = output;
 	scene_output->scene = scene;
-	wlr_addon_init(&scene_output->addon, &output->addons, scene, &output_addon_impl);
+	wyo_addon_init(&scene_output->addon, &output->addons, scene, &output_addon_impl);
 
-	wlr_damage_ring_init(&scene_output->damage_ring);
+	wyo_damage_ring_init(&scene_output->damage_ring);
 	pixman_region32_init(&scene_output->pending_commit_damage);
 	wl_list_init(&scene_output->damage_highlight_regions);
 
@@ -3231,8 +3231,8 @@ void wyo_scene_output_destroy(struct wyo_scene_output *scene_output) {
 		highlight_region_destroy(damage);
 	}
 
-	wlr_addon_finish(&scene_output->addon);
-	wlr_damage_ring_finish(&scene_output->damage_ring);
+	wyo_addon_finish(&scene_output->addon);
+	wyo_damage_ring_finish(&scene_output->damage_ring);
 	pixman_region32_fini(&scene_output->pending_commit_damage);
 	wl_list_remove(&scene_output->link);
 	wl_list_remove(&scene_output->output_commit.link);
@@ -3253,7 +3253,7 @@ void wyo_scene_output_destroy(struct wyo_scene_output *scene_output) {
 struct wyo_scene_output *wyo_scene_get_scene_output(struct wyo_scene *scene,
 		struct wyo_output *output) {
 	struct wlr_addon *addon =
-		wlr_addon_find(&output->addons, scene, &output_addon_impl);
+		wyo_addon_find(&output->addons, scene, &output_addon_impl);
 	if (addon == NULL) {
 		return NULL;
 	}
@@ -3514,8 +3514,8 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 		return SCANOUT_CANDIDATE;
 	}
 
-	if (!wlr_fbox_empty(&buffer->src_box) &&
-			!wlr_fbox_equal(&buffer->src_box, &default_box)) {
+	if (!wyo_fbox_empty(&buffer->src_box) &&
+			!wyo_fbox_equal(&buffer->src_box, &default_box)) {
 		pending.buffer_src_box = buffer->src_box;
 	}
 
@@ -3784,7 +3784,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 	render_data.render_pass = render_pass;
 
 	pixman_region32_init(&render_data.damage);
-	wlr_damage_ring_rotate_buffer(&scene_output->damage_ring, buffer,
+	wyo_damage_ring_rotate_buffer(&scene_output->damage_ring, buffer,
 		&render_data.damage);
 
 	pixman_region32_t background;
@@ -3815,7 +3815,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 		}
 
 		if (floor(render_data.scale) != render_data.scale) {
-			wlr_region_expand(&background, &background, 1);
+			wyo_region_expand(&background, &background, 1);
 
 			// reintersect with the damage because we never want to render
 			// outside of the damage region
@@ -3876,7 +3876,7 @@ bool wyo_scene_output_build_state(struct wyo_scene_output *scene_output,
 
 		// if we failed to render the buffer, it will have undefined contents
 		// Trash the damage ring
-		wlr_damage_ring_add_whole(&scene_output->damage_ring);
+		wyo_damage_ring_add_whole(&scene_output->damage_ring);
 		return false;
 	}
 
@@ -3953,7 +3953,7 @@ static void scene_output_for_each_scene_buffer(const struct wlr_box *output_box,
 		scene_node_get_size(node, &node_box.width, &node_box.height);
 
 		struct wlr_box intersection;
-		if (wlr_box_intersection(&intersection, output_box, &node_box)) {
+		if (wyo_box_intersection(&intersection, output_box, &node_box)) {
 			struct wyo_scene_buffer *scene_buffer =
 				wyo_scene_buffer_from_node(node);
 			user_iterator(scene_buffer, lx, ly, user_data);
@@ -4130,7 +4130,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 	int width = state->width;
 	int height = state->height;
 
-	if (!wlr_box_empty(&scene_surface->clip)) {
+	if (!wyo_box_empty(&scene_surface->clip)) {
 		struct wlr_box *clip = &scene_surface->clip;
 
 		int buffer_width = state->buffer_width;
@@ -4138,7 +4138,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 		width = min(clip->width, width - clip->x);
 		height = min(clip->height, height - clip->y);
 
-		wlr_fbox_transform(&src_box, &src_box, state->transform,
+		wyo_fbox_transform(&src_box, &src_box, state->transform,
 			buffer_width, buffer_height);
 		wyo_output_transform_coords(state->transform, &buffer_width, &buffer_height);
 
@@ -4147,7 +4147,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 		src_box.width *= (double)width / state->width;
 		src_box.height *= (double)height / state->height;
 
-		wlr_fbox_transform(&src_box, &src_box, wyo_output_transform_invert(state->transform),
+		wyo_fbox_transform(&src_box, &src_box, wyo_output_transform_invert(state->transform),
 			buffer_width, buffer_height);
 
 		pixman_region32_translate(&opaque, -clip->x, -clip->y);
@@ -4260,7 +4260,7 @@ static bool scene_buffer_point_accepts_input(struct wyo_scene_buffer *scene_buff
 static void surface_addon_destroy(struct wlr_addon *addon) {
 	struct wyo_scene_surface *surface = wl_container_of(addon, surface, addon);
 
-	wlr_addon_finish(&surface->addon);
+	wyo_addon_finish(&surface->addon);
 
 	wl_list_remove(&surface->outputs_update.link);
 	wl_list_remove(&surface->output_sample.link);
@@ -4278,7 +4278,7 @@ static const struct wlr_addon_interface surface_addon_impl = {
 
 struct wyo_scene_surface *wyo_scene_surface_try_from_buffer(
 		struct wyo_scene_buffer *scene_buffer) {
-	struct wlr_addon *addon = wlr_addon_find(&scene_buffer->node.addons,
+	struct wlr_addon *addon = wyo_addon_find(&scene_buffer->node.addons,
 		scene_buffer, &surface_addon_impl);
 	if (!addon) {
 		return NULL;
@@ -4320,7 +4320,7 @@ struct wyo_scene_surface *wyo_scene_surface_create(struct wyo_scene_tree *parent
 	surface->surface_commit.notify = handle_scene_surface_surface_commit;
 	wl_signal_add(&wyo_surface->events.commit, &surface->surface_commit);
 
-	wlr_addon_init(&surface->addon, &scene_buffer->node.addons,
+	wyo_addon_init(&surface->addon, &scene_buffer->node.addons,
 		scene_buffer, &surface_addon_impl);
 
 	surface_reconfigure(surface);
@@ -4329,7 +4329,7 @@ struct wyo_scene_surface *wyo_scene_surface_create(struct wyo_scene_tree *parent
 }
 
 void scene_surface_set_clip(struct wyo_scene_surface *surface, struct wlr_box *clip) {
-	if (wlr_box_equal(clip, &surface->clip)) {
+	if (wyo_box_equal(clip, &surface->clip)) {
 		return;
 	}
 
@@ -4371,10 +4371,10 @@ static void subsurface_tree_addon_destroy(struct wlr_addon *addon) {
 		wl_container_of(addon, subsurface_tree, scene_addon);
 	// tree and scene_surface will be cleaned up by scene_node_finish
 	if (subsurface_tree->parent) {
-		wlr_addon_finish(&subsurface_tree->surface_addon);
+		wyo_addon_finish(&subsurface_tree->surface_addon);
 		wl_list_remove(&subsurface_tree->subsurface_destroy.link);
 	}
-	wlr_addon_finish(&subsurface_tree->scene_addon);
+	wyo_addon_finish(&subsurface_tree->scene_addon);
 	wl_list_remove(&subsurface_tree->surface_destroy.link);
 	wl_list_remove(&subsurface_tree->surface_commit.link);
 	wl_list_remove(&subsurface_tree->surface_map.link);
@@ -4388,7 +4388,7 @@ static const struct wlr_addon_interface subsurface_tree_surface_addon_impl;
 static struct wyo_scene_subsurface_tree *subsurface_tree_from_subsurface(
 		struct wyo_scene_subsurface_tree *parent,
 		struct wyo_subsurface *subsurface) {
-	struct wlr_addon *addon = wlr_addon_find(&subsurface->surface->addons,
+	struct wlr_addon *addon = wyo_addon_find(&subsurface->surface->addons,
 		parent, &subsurface_tree_surface_addon_impl);
 	assert(addon != NULL);
 	struct wyo_scene_subsurface_tree *subsurface_tree =
@@ -4407,7 +4407,7 @@ static bool subsurface_tree_reconfigure_clip(
 		};
 	}
 
-	if (wlr_box_empty(&subsurface_tree->clip)) {
+	if (wyo_box_empty(&subsurface_tree->clip)) {
 		scene_surface_set_clip(subsurface_tree->scene_surface, NULL);
 		wyo_scene_node_set_enabled(&subsurface_tree->scene_surface->buffer->node, true);
 		wyo_scene_node_set_position(&subsurface_tree->scene_surface->buffer->node, 0, 0);
@@ -4420,7 +4420,7 @@ static bool subsurface_tree_reconfigure_clip(
 			.height = subsurface_tree->surface->current.height,
 		};
 
-		bool intersects = wlr_box_intersection(&clip, &clip, &surface_box);
+		bool intersects = wyo_box_intersection(&clip, &clip, &surface_box);
 		wyo_scene_node_set_enabled(&subsurface_tree->scene_surface->buffer->node, intersects);
 
 		if (intersects) {
@@ -4542,7 +4542,7 @@ static bool subsurface_tree_create_subsurface(
 
 	child->parent = parent;
 
-	wlr_addon_init(&child->surface_addon, &subsurface->surface->addons,
+	wyo_addon_init(&child->surface_addon, &subsurface->surface->addons,
 		parent, &subsurface_tree_surface_addon_impl);
 
 	child->subsurface_destroy.notify = subsurface_tree_handle_subsurface_destroy;
@@ -4603,7 +4603,7 @@ static struct wyo_scene_subsurface_tree *scene_surface_tree_create(
 
 	subsurface_tree_reconfigure(subsurface_tree);
 
-	wlr_addon_init(&subsurface_tree->scene_addon, &subsurface_tree->tree->node.addons,
+	wyo_addon_init(&subsurface_tree->scene_addon, &subsurface_tree->tree->node.addons,
 		NULL, &subsurface_tree_addon_impl);
 
 	subsurface_tree->surface_destroy.notify = subsurface_tree_handle_surface_destroy;
@@ -4646,7 +4646,7 @@ struct wyo_scene_tree *wyo_scene_subsurface_tree_create(
 
 static struct wyo_scene_subsurface_tree *get_subsurface_tree_from_node(
 		struct wyo_scene_node *node) {
-	struct wlr_addon *addon = wlr_addon_find(&node->addons, NULL, &subsurface_tree_addon_impl);
+	struct wlr_addon *addon = wyo_addon_find(&node->addons, NULL, &subsurface_tree_addon_impl);
 	if (!addon) {
 		return NULL;
 	}
@@ -4666,7 +4666,7 @@ static bool subsurface_tree_set_clip(struct wyo_scene_node *node,
 	struct wyo_scene_subsurface_tree *tree = get_subsurface_tree_from_node(node);
 	if (tree) {
 		if (tree->parent == NULL) {
-			if (wlr_box_equal(&tree->clip, clip)) {
+			if (wyo_box_equal(&tree->clip, clip)) {
 				return true;
 			}
 
@@ -5140,7 +5140,7 @@ static void presentation_surface_addon_destroy(struct wlr_addon *addon) {
 	struct wyo_presentation_surface *p_surface =
 		wl_container_of(addon, p_surface, addon);
 
-	wlr_addon_finish(addon);
+	wyo_addon_finish(addon);
 	wyo_surface_synced_finish(&p_surface->synced);
 
 	free(p_surface);
@@ -5175,7 +5175,7 @@ static void presentation_handle_feedback(struct wl_client *client,
 	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
 
 	struct wlr_addon *addon =
-		wlr_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
+		wyo_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
 	struct wyo_presentation_surface *p_surface = NULL;
 	if (addon != NULL) {
 		p_surface = wl_container_of(addon, p_surface, addon);
@@ -5185,7 +5185,7 @@ static void presentation_handle_feedback(struct wl_client *client,
 			wl_client_post_no_memory(client);
 			return;
 		}
-		wlr_addon_init(&p_surface->addon, &surface->addons,
+		wyo_addon_init(&p_surface->addon, &surface->addons,
 			NULL, &presentation_surface_addon_impl);
 		if (!wyo_surface_synced_init(&p_surface->synced, surface,
 				&surface_synced_impl, &p_surface->pending, &p_surface->current)) {
@@ -5291,7 +5291,7 @@ void wyo_presentation_feedback_send_presented(
 struct wyo_presentation_feedback *wyo_presentation_surface_sampled(
 		struct wyo_surface *surface) {
 	struct wlr_addon *addon =
-		wlr_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
+		wyo_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
 	if (addon != NULL) {
 		struct wyo_presentation_surface *p_surface =
 			wl_container_of(addon, p_surface, addon);
@@ -5417,6 +5417,675 @@ void wyo_presentation_surface_textured_on_output(struct wyo_surface *surface,
 void wyo_presentation_surface_scanned_out_on_output(struct wyo_surface *surface,
 		struct wyo_output *output) {
 	return presentation_surface_queued_on_output(surface, output, true);
+}
+
+#pragma GCC diagnostic pop
+
+/* Box/region/addon/damage-ring utilities, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+static int wyo_box_max(int a, int b) {
+	return a > b ? a : b;
+}
+
+static int wyo_box_min(int a, int b) {
+	return a < b ? a : b;
+}
+
+void wyo_box_closest_point(const struct wlr_box *box, double x, double y,
+		double *dest_x, double *dest_y) {
+	// if box is empty, then it contains no points, so no closest point either
+	if (wyo_box_empty(box)) {
+		*dest_x = NAN;
+		*dest_y = NAN;
+		return;
+	}
+
+	// Note: the width and height of the box are exclusive; that is,
+	// for a 100x100 box at (0,0), the point (99.9,99.9) is inside it
+	// while the point (100,100) is outside it.
+	//
+	// In order to be consistent with e.g. wyo_box_contains_point(),
+	// this function returns a point inside the bottom and right edges
+	// of the box by at least 1/256 of a unit (pixel). 1/256 is
+	// small enough to avoid a "dead zone" with high-resolution mice
+	// but large enough to avoid rounding to zero in wl_fixed_from_double().
+
+	// find the closest x point
+	if (x < box->x) {
+		*dest_x = box->x;
+	} else if (x > box->x + box->width - 1/256.0) {
+		*dest_x = box->x + box->width - 1/256.0;
+	} else {
+		*dest_x = x;
+	}
+
+	// find closest y point
+	if (y < box->y) {
+		*dest_y = box->y;
+	} else if (y > box->y + box->height - 1/256.0) {
+		*dest_y = box->y + box->height - 1/256.0;
+	} else {
+		*dest_y = y;
+	}
+}
+
+bool wyo_box_empty(const struct wlr_box *box) {
+	return box == NULL || box->width <= 0 || box->height <= 0;
+}
+
+bool wyo_box_intersection(struct wlr_box *dest, const struct wlr_box *box_a,
+		const struct wlr_box *box_b) {
+	bool a_empty = wyo_box_empty(box_a);
+	bool b_empty = wyo_box_empty(box_b);
+
+	if (a_empty || b_empty) {
+		*dest = (struct wlr_box){0};
+		return false;
+	}
+
+	int x1 = wyo_box_max(box_a->x, box_b->x);
+	int y1 = wyo_box_max(box_a->y, box_b->y);
+	int x2 = wyo_box_min(box_a->x + box_a->width, box_b->x + box_b->width);
+	int y2 = wyo_box_min(box_a->y + box_a->height, box_b->y + box_b->height);
+
+	dest->x = x1;
+	dest->y = y1;
+	dest->width = x2 - x1;
+	dest->height = y2 - y1;
+
+	if (wyo_box_empty(dest)) {
+		*dest = (struct wlr_box){0};
+		return false;
+	}
+
+	return true;
+}
+
+bool wyo_box_contains_point(const struct wlr_box *box, double x, double y) {
+	if (wyo_box_empty(box)) {
+		return false;
+	} else {
+		return x >= box->x && x < box->x + box->width &&
+			y >= box->y && y < box->y + box->height;
+	}
+}
+
+bool wyo_box_contains_box(const struct wlr_box *bigger, const struct wlr_box *smaller) {
+	if (wyo_box_empty(bigger) || wyo_box_empty(smaller)) {
+		return false;
+	}
+
+	return smaller->x >= bigger->x &&
+		smaller->x + smaller->width <= bigger->x + bigger->width &&
+		smaller->y >= bigger->y &&
+		smaller->y + smaller->height <= bigger->y + bigger->height;
+}
+
+void wyo_box_transform(struct wlr_box *dest, const struct wlr_box *box,
+		enum wl_output_transform transform, int width, int height) {
+	struct wlr_box src = {0};
+	if (box != NULL) {
+		src = *box;
+	}
+
+	if (transform % 2 == 0) {
+		dest->width = src.width;
+		dest->height = src.height;
+	} else {
+		dest->width = src.height;
+		dest->height = src.width;
+	}
+
+	switch (transform) {
+	case WL_OUTPUT_TRANSFORM_NORMAL:
+		dest->x = src.x;
+		dest->y = src.y;
+		break;
+	case WL_OUTPUT_TRANSFORM_90:
+		dest->x = height - src.y - src.height;
+		dest->y = src.x;
+		break;
+	case WL_OUTPUT_TRANSFORM_180:
+		dest->x = width - src.x - src.width;
+		dest->y = height - src.y - src.height;
+		break;
+	case WL_OUTPUT_TRANSFORM_270:
+		dest->x = src.y;
+		dest->y = width - src.x - src.width;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED:
+		dest->x = width - src.x - src.width;
+		dest->y = src.y;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+		dest->x = src.y;
+		dest->y = src.x;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+		dest->x = src.x;
+		dest->y = height - src.y - src.height;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+		dest->x = height - src.y - src.height;
+		dest->y = width - src.x - src.width;
+		break;
+	}
+}
+
+bool wyo_fbox_empty(const struct wlr_fbox *box) {
+	return box == NULL || box->width <= 0 || box->height <= 0;
+}
+
+void wyo_fbox_transform(struct wlr_fbox *dest, const struct wlr_fbox *box,
+		enum wl_output_transform transform, double width, double height) {
+	struct wlr_fbox src = {0};
+	if (box != NULL) {
+		src = *box;
+	}
+
+	if (transform % 2 == 0) {
+		dest->width = src.width;
+		dest->height = src.height;
+	} else {
+		dest->width = src.height;
+		dest->height = src.width;
+	}
+
+	switch (transform) {
+	case WL_OUTPUT_TRANSFORM_NORMAL:
+		dest->x = src.x;
+		dest->y = src.y;
+		break;
+	case WL_OUTPUT_TRANSFORM_90:
+		dest->x = height - src.y - src.height;
+		dest->y = src.x;
+		break;
+	case WL_OUTPUT_TRANSFORM_180:
+		dest->x = width - src.x - src.width;
+		dest->y = height - src.y - src.height;
+		break;
+	case WL_OUTPUT_TRANSFORM_270:
+		dest->x = src.y;
+		dest->y = width - src.x - src.width;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED:
+		dest->x = width - src.x - src.width;
+		dest->y = src.y;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+		dest->x = src.y;
+		dest->y = src.x;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+		dest->x = src.x;
+		dest->y = height - src.y - src.height;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+		dest->x = height - src.y - src.height;
+		dest->y = width - src.x - src.width;
+		break;
+	}
+}
+
+#ifdef WLR_USE_UNSTABLE
+
+bool wyo_box_equal(const struct wlr_box *a, const struct wlr_box *b) {
+	if (wyo_box_empty(a)) {
+		a = NULL;
+	}
+	if (wyo_box_empty(b)) {
+		b = NULL;
+	}
+
+	if (a == NULL || b == NULL) {
+		return a == b;
+	}
+
+	return a->x == b->x && a->y == b->y &&
+		a->width == b->width && a->height == b->height;
+}
+
+bool wyo_fbox_equal(const struct wlr_fbox *a, const struct wlr_fbox *b) {
+	if (wyo_fbox_empty(a)) {
+		a = NULL;
+	}
+	if (wyo_fbox_empty(b)) {
+		b = NULL;
+	}
+
+	if (a == NULL || b == NULL) {
+		return a == b;
+	}
+
+	return a->x == b->x && a->y == b->y &&
+		a->width == b->width && a->height == b->height;
+}
+
+#endif
+
+void wyo_region_scale(pixman_region32_t *dst, const pixman_region32_t *src,
+		float scale) {
+	wyo_region_scale_xy(dst, src, scale, scale);
+}
+
+void wyo_region_scale_xy(pixman_region32_t *dst, const pixman_region32_t *src,
+		float scale_x, float scale_y) {
+	if (scale_x == 1.0 && scale_y == 1.0) {
+		pixman_region32_copy(dst, src);
+		return;
+	}
+
+	int nrects;
+	const pixman_box32_t *src_rects = pixman_region32_rectangles(src, &nrects);
+
+	pixman_box32_t *dst_rects = malloc(nrects * sizeof(pixman_box32_t));
+	if (dst_rects == NULL) {
+		return;
+	}
+
+	for (int i = 0; i < nrects; ++i) {
+		dst_rects[i].x1 = floor(src_rects[i].x1 * scale_x);
+		dst_rects[i].x2 = ceil(src_rects[i].x2 * scale_x);
+		dst_rects[i].y1 = floor(src_rects[i].y1 * scale_y);
+		dst_rects[i].y2 = ceil(src_rects[i].y2 * scale_y);
+	}
+
+	pixman_region32_fini(dst);
+	pixman_region32_init_rects(dst, dst_rects, nrects);
+	free(dst_rects);
+}
+
+void wyo_region_transform(pixman_region32_t *dst, const pixman_region32_t *src,
+		enum wl_output_transform transform, int width, int height) {
+	if (transform == WL_OUTPUT_TRANSFORM_NORMAL) {
+		pixman_region32_copy(dst, src);
+		return;
+	}
+
+	int nrects;
+	const pixman_box32_t *src_rects = pixman_region32_rectangles(src, &nrects);
+
+	pixman_box32_t *dst_rects = malloc(nrects * sizeof(pixman_box32_t));
+	if (dst_rects == NULL) {
+		return;
+	}
+
+	for (int i = 0; i < nrects; ++i) {
+		switch (transform) {
+		case WL_OUTPUT_TRANSFORM_NORMAL:
+			dst_rects[i].x1 = src_rects[i].x1;
+			dst_rects[i].y1 = src_rects[i].y1;
+			dst_rects[i].x2 = src_rects[i].x2;
+			dst_rects[i].y2 = src_rects[i].y2;
+			break;
+		case WL_OUTPUT_TRANSFORM_90:
+			dst_rects[i].x1 = height - src_rects[i].y2;
+			dst_rects[i].y1 = src_rects[i].x1;
+			dst_rects[i].x2 = height - src_rects[i].y1;
+			dst_rects[i].y2 = src_rects[i].x2;
+			break;
+		case WL_OUTPUT_TRANSFORM_180:
+			dst_rects[i].x1 = width - src_rects[i].x2;
+			dst_rects[i].y1 = height - src_rects[i].y2;
+			dst_rects[i].x2 = width - src_rects[i].x1;
+			dst_rects[i].y2 = height - src_rects[i].y1;
+			break;
+		case WL_OUTPUT_TRANSFORM_270:
+			dst_rects[i].x1 = src_rects[i].y1;
+			dst_rects[i].y1 = width - src_rects[i].x2;
+			dst_rects[i].x2 = src_rects[i].y2;
+			dst_rects[i].y2 = width - src_rects[i].x1;
+			break;
+		case WL_OUTPUT_TRANSFORM_FLIPPED:
+			dst_rects[i].x1 = width - src_rects[i].x2;
+			dst_rects[i].y1 = src_rects[i].y1;
+			dst_rects[i].x2 = width - src_rects[i].x1;
+			dst_rects[i].y2 = src_rects[i].y2;
+			break;
+		case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+			dst_rects[i].x1 = src_rects[i].y1;
+			dst_rects[i].y1 = src_rects[i].x1;
+			dst_rects[i].x2 = src_rects[i].y2;
+			dst_rects[i].y2 = src_rects[i].x2;
+			break;
+		case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+			dst_rects[i].x1 = src_rects[i].x1;
+			dst_rects[i].y1 = height - src_rects[i].y2;
+			dst_rects[i].x2 = src_rects[i].x2;
+			dst_rects[i].y2 = height - src_rects[i].y1;
+			break;
+		case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+			dst_rects[i].x1 = height - src_rects[i].y2;
+			dst_rects[i].y1 = width - src_rects[i].x2;
+			dst_rects[i].x2 = height - src_rects[i].y1;
+			dst_rects[i].y2 = width - src_rects[i].x1;
+			break;
+		}
+	}
+
+	pixman_region32_fini(dst);
+	pixman_region32_init_rects(dst, dst_rects, nrects);
+	free(dst_rects);
+}
+
+void wyo_region_expand(pixman_region32_t *dst, const pixman_region32_t *src,
+		int distance) {
+	assert(distance >= 0);
+
+	if (distance == 0) {
+		pixman_region32_copy(dst, src);
+		return;
+	}
+
+	int nrects;
+	const pixman_box32_t *src_rects = pixman_region32_rectangles(src, &nrects);
+
+	pixman_box32_t *dst_rects = malloc(nrects * sizeof(pixman_box32_t));
+	if (dst_rects == NULL) {
+		return;
+	}
+
+	for (int i = 0; i < nrects; ++i) {
+		dst_rects[i].x1 = src_rects[i].x1 - distance;
+		dst_rects[i].x2 = src_rects[i].x2 + distance;
+		dst_rects[i].y1 = src_rects[i].y1 - distance;
+		dst_rects[i].y2 = src_rects[i].y2 + distance;
+	}
+
+	pixman_region32_fini(dst);
+	pixman_region32_init_rects(dst, dst_rects, nrects);
+	free(dst_rects);
+}
+
+void wyo_region_rotated_bounds(pixman_region32_t *dst, const pixman_region32_t *src,
+		float rotation, int ox, int oy) {
+	if (rotation == 0) {
+		pixman_region32_copy(dst, src);
+		return;
+	}
+
+	int nrects;
+	const pixman_box32_t *src_rects = pixman_region32_rectangles(src, &nrects);
+
+	pixman_box32_t *dst_rects = malloc(nrects * sizeof(pixman_box32_t));
+	if (dst_rects == NULL) {
+		return;
+	}
+
+	for (int i = 0; i < nrects; ++i) {
+		double x1 = src_rects[i].x1 - ox;
+		double y1 = src_rects[i].y1 - oy;
+		double x2 = src_rects[i].x2 - ox;
+		double y2 = src_rects[i].y2 - oy;
+
+		double rx1 = x1 * cos(rotation) - y1 * sin(rotation);
+		double ry1 = x1 * sin(rotation) + y1 * cos(rotation);
+
+		double rx2 = x2 * cos(rotation) - y1 * sin(rotation);
+		double ry2 = x2 * sin(rotation) + y1 * cos(rotation);
+
+		double rx3 = x2 * cos(rotation) - y2 * sin(rotation);
+		double ry3 = x2 * sin(rotation) + y2 * cos(rotation);
+
+		double rx4 = x1 * cos(rotation) - y2 * sin(rotation);
+		double ry4 = x1 * sin(rotation) + y2 * cos(rotation);
+
+		x1 = fmin(fmin(rx1, rx2), fmin(rx3, rx4));
+		y1 = fmin(fmin(ry1, ry2), fmin(ry3, ry4));
+		x2 = fmax(fmax(rx1, rx2), fmax(rx3, rx4));
+		y2 = fmax(fmax(ry1, ry2), fmax(ry3, ry4));
+
+		dst_rects[i].x1 = floor(ox + x1);
+		dst_rects[i].x2 = ceil(ox + x2);
+		dst_rects[i].y1 = floor(oy + y1);
+		dst_rects[i].y2 = ceil(oy + y2);
+	}
+
+	pixman_region32_fini(dst);
+	pixman_region32_init_rects(dst, dst_rects, nrects);
+	free(dst_rects);
+}
+
+static void region_confine(const pixman_region32_t *region, double x1, double y1, double x2,
+		double y2, double *x2_out, double *y2_out, pixman_box32_t box) {
+	double x_clamped = fmax(fmin(x2, box.x2 - 1), box.x1);
+	double y_clamped = fmax(fmin(y2, box.y2 - 1), box.y1);
+
+	// If the target coordinates are above box.{x,y}2 - 1, but less than
+	// box.{x,y}2, then they are still within the box.
+	if (floor(x_clamped) == floor(x2) && floor(y_clamped) == floor(y2)) {
+		*x2_out = x2;
+		*y2_out = y2;
+		return;
+	}
+
+	double dx = x2 - x1;
+	double dy = y2 - y1;
+
+	// We use fabs to avoid negative zeroes and thus avoid a bug
+	// with negative infinity.
+	double delta = fmin(fabs(x_clamped - x1) / fabs(dx), fabs(y_clamped - y1) / fabs(dy));
+
+	// We clamp it again due to precision errors.
+	double x = fmax(fmin(delta * dx + x1, box.x2 - 1), box.x1);
+	double y = fmax(fmin(delta * dy + y1, box.y2 - 1), box.y1);
+
+	// Go one unit past the boundary to find an adjacent box.
+	int x_ext = floor(x) + (dx == 0 ? 0 : dx > 0 ? 1 : -1);
+	int y_ext = floor(y) + (dy == 0 ? 0 : dy > 0 ? 1 : -1);
+
+	if (pixman_region32_contains_point(region, x_ext, y_ext, &box)) {
+		return region_confine(region, x, y, x2, y2, x2_out, y2_out, box);
+	} else if (dx == 0 || dy == 0) {
+		*x2_out = x;
+		*y2_out = y;
+	} else {
+		bool bordering_x = x == box.x1 || x == box.x2 - 1;
+		bool bordering_y = y == box.y1 || y == box.y2 - 1;
+
+		if (bordering_x == bordering_y) {
+			double x2_potential, y2_potential;
+			double tmp1, tmp2;
+			region_confine(region, x, y, x, y2, &tmp1, &y2_potential, box);
+			region_confine(region, x, y, x2, y, &x2_potential, &tmp2, box);
+			if (fabs(x2_potential - x) > fabs(y2_potential - y)) {
+				*x2_out = x2_potential;
+				*y2_out = y;
+			} else {
+				*x2_out = x;
+				*y2_out = y2_potential;
+			}
+		} else if (bordering_x) {
+			return region_confine(region, x, y, x, y2, x2_out, y2_out, box);
+		} else if (bordering_y) {
+			return region_confine(region, x, y, x2, y, x2_out, y2_out, box);
+		}
+	}
+}
+
+bool wyo_region_confine(const pixman_region32_t *region, double x1, double y1, double x2,
+		double y2, double *x2_out, double *y2_out) {
+	pixman_box32_t box;
+	if (pixman_region32_contains_point(region, floor(x1), floor(y1), &box)) {
+		region_confine(region, x1, y1, x2, y2, x2_out, y2_out, box);
+		return true;
+	} else {
+		return false;
+	}
+}
+
+void wyo_addon_set_init(struct wlr_addon_set *set) {
+	*set = (struct wlr_addon_set){0};
+	wl_list_init(&set->addons);
+}
+
+void wyo_addon_set_finish(struct wlr_addon_set *set) {
+	while (!wl_list_empty(&set->addons)) {
+		struct wl_list *link = set->addons.next;
+		struct wlr_addon *addon = wl_container_of(link, addon, link);
+		const struct wlr_addon_interface *impl = addon->impl;
+		addon->impl->destroy(addon);
+		if (set->addons.next == link) {
+			fprintf(stderr, "Dangling addon: %s", impl->name);
+			abort();
+		}
+	}
+}
+
+void wyo_addon_init(struct wlr_addon *addon, struct wlr_addon_set *set,
+		const void *owner, const struct wlr_addon_interface *impl) {
+	assert(impl);
+	*addon = (struct wlr_addon){
+		.impl = impl,
+		.owner = owner,
+	};
+	struct wlr_addon *iter;
+	wl_list_for_each(iter, &set->addons, link) {
+		if (iter->owner == addon->owner && iter->impl == addon->impl) {
+			assert(0 && "Can't have two addons of the same type with the same owner");
+		}
+	}
+	wl_list_insert(&set->addons, &addon->link);
+}
+
+void wyo_addon_finish(struct wlr_addon *addon) {
+	wl_list_remove(&addon->link);
+}
+
+struct wlr_addon *wyo_addon_find(struct wlr_addon_set *set, const void *owner,
+		const struct wlr_addon_interface *impl) {
+	struct wlr_addon *addon;
+	wl_list_for_each(addon, &set->addons, link) {
+		if (addon->owner == owner && addon->impl == impl) {
+			return addon;
+		}
+	}
+	return NULL;
+}
+
+#define WLR_DAMAGE_RING_MAX_RECTS 20
+
+void wyo_damage_ring_init(struct wlr_damage_ring *ring) {
+	*ring = (struct wlr_damage_ring){ 0 };
+	pixman_region32_init(&ring->current);
+	wl_list_init(&ring->buffers);
+}
+
+static void buffer_destroy(struct wlr_damage_ring_buffer *entry) {
+	wl_list_remove(&entry->destroy.link);
+	wl_list_remove(&entry->link);
+	pixman_region32_fini(&entry->damage);
+	free(entry);
+}
+
+void wyo_damage_ring_finish(struct wlr_damage_ring *ring) {
+	pixman_region32_fini(&ring->current);
+	struct wlr_damage_ring_buffer *entry, *tmp_entry;
+	wl_list_for_each_safe(entry, tmp_entry, &ring->buffers, link) {
+		buffer_destroy(entry);
+	}
+}
+
+void wyo_damage_ring_add(struct wlr_damage_ring *ring,
+		const pixman_region32_t *damage) {
+	pixman_region32_union(&ring->current, &ring->current, damage);
+}
+
+void wyo_damage_ring_add_box(struct wlr_damage_ring *ring,
+		const struct wlr_box *box) {
+	pixman_region32_union_rect(&ring->current,
+		&ring->current, box->x, box->y,
+		box->width, box->height);
+}
+
+void wyo_damage_ring_add_whole(struct wlr_damage_ring *ring) {
+	int width = 0;
+	int height = 0;
+
+	struct wlr_damage_ring_buffer *entry;
+	wl_list_for_each(entry, &ring->buffers, link) {
+		width = width < entry->buffer->width ? entry->buffer->width : width;
+		height = height < entry->buffer->height ? entry->buffer->height : height;
+	}
+
+	pixman_region32_union_rect(&ring->current,
+		&ring->current, 0, 0, width, height);
+}
+
+static void entry_squash_damage(struct wlr_damage_ring_buffer *entry) {
+	pixman_region32_t *prev;
+	if (entry->link.prev == &entry->ring->buffers) {
+		// this entry is the first in the list
+		prev = &entry->ring->current;
+	} else {
+		struct wlr_damage_ring_buffer *last =
+			wl_container_of(entry->link.prev, last, link);
+		prev = &last->damage;
+	}
+
+	pixman_region32_union(prev, prev, &entry->damage);
+}
+
+static void buffer_handle_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_damage_ring_buffer *entry = wl_container_of(listener, entry, destroy);
+	entry_squash_damage(entry);
+	buffer_destroy(entry);
+}
+
+void wyo_damage_ring_rotate_buffer(struct wlr_damage_ring *ring,
+		struct wlr_buffer *buffer, pixman_region32_t *damage) {
+	pixman_region32_copy(damage, &ring->current);
+
+	struct wlr_damage_ring_buffer *entry;
+	wl_list_for_each(entry, &ring->buffers, link) {
+		if (entry->buffer != buffer) {
+			pixman_region32_union(damage, damage, &entry->damage);
+			continue;
+		}
+
+		pixman_region32_intersect_rect(damage, damage, 0, 0, buffer->width, buffer->height);
+
+		// Check the number of rectangles
+		int n_rects = pixman_region32_n_rects(damage);
+		if (n_rects > WLR_DAMAGE_RING_MAX_RECTS) {
+			pixman_box32_t *extents = pixman_region32_extents(damage);
+			pixman_region32_union_rect(damage, damage,
+				extents->x1, extents->y1,
+				extents->x2 - extents->x1,
+				extents->y2 - extents->y1);
+		}
+
+		// rotate
+		entry_squash_damage(entry);
+		pixman_region32_copy(&entry->damage, &ring->current);
+		pixman_region32_clear(&ring->current);
+
+		wl_list_remove(&entry->link);
+		wl_list_insert(&ring->buffers, &entry->link);
+		return;
+	}
+
+	pixman_region32_clear(damage);
+	pixman_region32_union_rect(damage, damage,
+		0, 0, buffer->width, buffer->height);
+
+	entry = calloc(1, sizeof(*entry));
+	if (!entry) {
+		return;
+	}
+
+	pixman_region32_init(&entry->damage);
+	pixman_region32_copy(&entry->damage, &ring->current);
+	pixman_region32_clear(&ring->current);
+
+	wl_list_insert(&ring->buffers, &entry->link);
+	entry->buffer = buffer;
+	entry->ring = ring;
+
+	entry->destroy.notify = buffer_handle_destroy;
+	wl_signal_add(&buffer->events.destroy, &entry->destroy);
 }
 
 #pragma GCC diagnostic pop

@@ -524,4 +524,33 @@ void wyo_presentation_surface_textured_on_output(struct wyo_surface *surface,
 void wyo_presentation_surface_scanned_out_on_output(struct wyo_surface *surface,
 	struct wyo_output *output);
 
+/* Box/region/addon/damage-ring, ported in-tree from wlroots 0.20.2 (MIT). */
+void wyo_box_closest_point(const struct wlr_box *box, double x, double y, double *dest_x, double *dest_y);
+bool wyo_box_intersection(struct wlr_box *dest, const struct wlr_box *box_a, const struct wlr_box *box_b);
+bool wyo_box_contains_point(const struct wlr_box *box, double x, double y);
+bool wyo_box_contains_box(const struct wlr_box *bigger, const struct wlr_box *smaller);
+bool wyo_box_empty(const struct wlr_box *box);
+void wyo_box_transform(struct wlr_box *dest, const struct wlr_box *box, enum wl_output_transform transform, int width, int height);
+bool wyo_box_equal(const struct wlr_box *a, const struct wlr_box *b);
+bool wyo_fbox_empty(const struct wlr_fbox *box);
+void wyo_fbox_transform(struct wlr_fbox *dest, const struct wlr_fbox *box, enum wl_output_transform transform, double width, double height);
+bool wyo_fbox_equal(const struct wlr_fbox *a, const struct wlr_fbox *b);
+void wyo_region_scale(pixman_region32_t *dst, const pixman_region32_t *src, float scale);
+void wyo_region_scale_xy(pixman_region32_t *dst, const pixman_region32_t *src, float scale_x, float scale_y);
+void wyo_region_transform(pixman_region32_t *dst, const pixman_region32_t *src, enum wl_output_transform transform, int width, int height);
+void wyo_region_expand(pixman_region32_t *dst, const pixman_region32_t *src, int distance);
+void wyo_region_rotated_bounds(pixman_region32_t *dst, const pixman_region32_t *src, float rotation, int ox, int oy);
+bool wyo_region_confine(const pixman_region32_t *region, double x1, double y1, double x2, double y2, double *x2_out, double *y2_out);
+void wyo_addon_set_init(struct wlr_addon_set *set);
+void wyo_addon_set_finish(struct wlr_addon_set *set);
+void wyo_addon_init(struct wlr_addon *addon, struct wlr_addon_set *set, const void *owner, const struct wlr_addon_interface *impl);
+void wyo_addon_finish(struct wlr_addon *addon);
+struct wlr_addon *wyo_addon_find(struct wlr_addon_set *set, const void *owner, const struct wlr_addon_interface *impl);
+void wyo_damage_ring_init(struct wlr_damage_ring *ring);
+void wyo_damage_ring_finish(struct wlr_damage_ring *ring);
+void wyo_damage_ring_add(struct wlr_damage_ring *ring, const pixman_region32_t *damage);
+void wyo_damage_ring_add_box(struct wlr_damage_ring *ring, const struct wlr_box *box);
+void wyo_damage_ring_add_whole(struct wlr_damage_ring *ring);
+void wyo_damage_ring_rotate_buffer(struct wlr_damage_ring *ring, struct wlr_buffer *buffer, pixman_region32_t *damage);
+const pixman_region32_t *wyo_region_from_resource(struct wl_resource *resource);
 #endif
