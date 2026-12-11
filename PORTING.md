@@ -594,3 +594,21 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   wyowm 857,112 B; wlr_* 41 -> 49 (backend/session bridges added).
 - Next: session (direct/systemd/elogind), libinput backend,
   DRM backend + monitor, multi backend, wayland/x11 backends.
+
+## Update 42b - session, libinput and multi backends ported
+
+- backend/session/session.c (libseat + udev), backend/libinput/*.c
+  and backend/multi/backend.c ported into src/server.c/.h
+  (wyo_session_*/wyo_libinput_*/wyo_multi_backend_*; per-file
+  static suffixes; libinput handler functions suffixed _libin to
+  avoid collisions with the cursor statics in output.c).
+- libseat + libudev added to UMK PKG_MODULES;
+  HAVE_LIBINPUT_SWITCH_KEYPAD_SLIDE defined (system libinput is
+  newer than the wlroots 0.20.2 build config).
+- Input-device type helpers (wlr_keyboard/pointer/switch/touch/
+  tablet *_from_input_device, *_finish, wlr_input_device_init)
+  still from libwlroots until types/wlr_input_device.c etc are
+  ported.
+- Strict build green, harness 5/5. wyowm 918,376 B; wlr_* 61.
+- Next: DRM backend (+ monitor, replacing the stub), wayland and
+  x11 backends, input-device types, then protocol stragglers.

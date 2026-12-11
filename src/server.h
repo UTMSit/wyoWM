@@ -17,6 +17,23 @@
 #include <wlr/backend/multi.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/backend/headless.h>
+#include <libseat.h>
+#include <xf86drm.h>
+#include <xf86drmMode.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_switch.h>
+#include <wlr/types/wlr_touch.h>
+#include <wlr/types/wlr_tablet_pad.h>
+#include <wlr/types/wlr_tablet_v2.h>
+#include <wlr/interfaces/wlr_keyboard.h>
+#include <wlr/interfaces/wlr_pointer.h>
+#include <wlr/interfaces/wlr_switch.h>
+#include <wlr/interfaces/wlr_touch.h>
+#include <wlr/interfaces/wlr_tablet_pad.h>
+#include <wlr/interfaces/wlr_tablet_tool.h>
+#include <libudev.h>
+#include <libinput.h>
 #include <wlr/backend/session.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
@@ -1831,4 +1848,147 @@ struct wyo_output *wyo_headless_add_output(struct wlr_backend *backend, unsigned
 struct wyo_headless_backend *headless_backend_from_backend(struct wlr_backend *backend);
 bool wlr_backend_is_headless(struct wlr_backend *backend);
 bool wyo_output_is_headless(struct wyo_output *output);
+
+/* Libinput backend types, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wyo_libinput_backend {
+	struct wlr_backend backend;
+
+	struct wlr_session *session;
+
+	struct libinput *libinput_context;
+	struct wl_event_source *input_event;
+
+	struct wl_listener session_destroy;
+	struct wl_listener session_signal;
+
+	struct wl_list devices; // wyo_libinput_device.link
+};
+
+struct wyo_libinput_input_device {
+	struct libinput_device *handle;
+
+	struct wlr_keyboard keyboard;
+	struct wlr_pointer pointer;
+	struct wlr_switch switch_device;
+	struct wlr_touch touch;
+	struct wlr_tablet tablet;
+	struct wl_list tablet_tools; // see backend/libinput/tablet_tool.c
+	struct wlr_tablet_pad tablet_pad;
+
+	struct wl_list link;
+};
+
+uint32_t usec_to_msec(uint64_t usec);
+
+void handle_libinput_event_libin(struct wyo_libinput_backend *state,
+		struct libinput_event *event);
+
+void destroy_libinput_input_device(struct wyo_libinput_input_device *dev);
+const char *get_libinput_device_name(struct libinput_device *device);
+
+extern const struct wlr_keyboard_impl libinput_keyboard_impl;
+extern const struct wlr_pointer_impl libinput_pointer_impl;
+extern const struct wlr_switch_impl libinput_switch_impl;
+extern const struct wlr_tablet_impl libinput_tablet_impl;
+extern const struct wlr_tablet_pad_impl libinput_tablet_pad_impl;
+extern const struct wlr_touch_impl libinput_touch_impl;
+
+void init_device_keyboard(struct wyo_libinput_input_device *dev);
+struct wyo_libinput_input_device *device_from_keyboard_libin(struct wlr_keyboard *kb);
+void handle_keyboard_key_libin(struct libinput_event *event, struct wlr_keyboard *kb);
+
+void init_device_pointer(struct wyo_libinput_input_device *dev);
+struct wyo_libinput_input_device *device_from_pointer_libin(struct wlr_pointer *kb);
+void handle_pointer_motion_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_motion_abs_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_button_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_axis_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_axis_value120_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer, enum wl_pointer_axis_source source);
+void handle_pointer_swipe_begin_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_swipe_update_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_swipe_end_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_pinch_begin_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_pinch_update_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_pinch_end_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_hold_begin_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+void handle_pointer_hold_end_libin(struct libinput_event *event,
+	struct wlr_pointer *pointer);
+
+void init_device_switch(struct wyo_libinput_input_device *dev);
+struct wyo_libinput_input_device *device_from_switch_libin(
+	struct wlr_switch *switch_device);
+void handle_switch_toggle_libin(struct libinput_event *event,
+	struct wlr_switch *switch_device);
+
+void init_device_touch(struct wyo_libinput_input_device *dev);
+struct wyo_libinput_input_device *device_from_touch_libin(
+	struct wlr_touch *touch);
+void handle_touch_down_libin(struct libinput_event *event,
+	struct wlr_touch *touch);
+void handle_touch_up_libin(struct libinput_event *event,
+	struct wlr_touch *touch);
+void handle_touch_motion_libin(struct libinput_event *event,
+	struct wlr_touch *touch);
+void handle_touch_cancel_libin(struct libinput_event *event,
+	struct wlr_touch *touch);
+void handle_touch_frame_libin(struct libinput_event *event,
+	struct wlr_touch *touch);
+
+void init_device_tablet_libin(struct wyo_libinput_input_device *dev);
+void finish_device_tablet_libin(struct wyo_libinput_input_device *dev);
+struct wyo_libinput_input_device *device_from_tablet_libin(
+	struct wlr_tablet *tablet);
+void handle_tablet_tool_axis_libin(struct libinput_event *event,
+	struct wlr_tablet *tablet);
+void handle_tablet_tool_proximity_libin(struct libinput_event *event,
+	struct wlr_tablet *tablet);
+void handle_tablet_tool_tip_libin(struct libinput_event *event,
+	struct wlr_tablet *tablet);
+void handle_tablet_tool_button_libin(struct libinput_event *event,
+	struct wlr_tablet *tablet);
+
+void init_device_tablet_pad_libin(struct wyo_libinput_input_device *dev);
+void finish_device_tablet_pad_libin(struct wyo_libinput_input_device *dev);
+struct wyo_libinput_input_device *device_from_tablet_pad_libin(
+	struct wlr_tablet_pad *tablet_pad);
+void handle_tablet_pad_button_libin(struct libinput_event *event,
+	struct wlr_tablet_pad *tablet_pad);
+void handle_tablet_pad_ring_libin(struct libinput_event *event,
+	struct wlr_tablet_pad *tablet_pad);
+void handle_tablet_pad_strip_libin(struct libinput_event *event,
+	struct wlr_tablet_pad *tablet_pad);
+
+bool button_state_from_libinput(enum libinput_button_state state, enum wlr_button_state *out);
+struct wlr_session *wyo_session_create(struct wl_event_loop *event_loop);
+void wyo_session_destroy(struct wlr_session *session);
+ssize_t wyo_session_find_gpus(struct wlr_session *session, size_t num_fds, struct wlr_device **fds);
+struct wlr_backend *wyo_multi_backend_create(struct wl_event_loop *loop);
+bool wyo_multi_backend_add(struct wlr_backend *backend, struct wlr_backend *subbackend);
+struct wlr_backend *wyo_libinput_backend_create(struct wlr_session *session);
+void wyo_session_close_file(struct wlr_session *session, struct wlr_device *device);
+
+/* Multi backend, ported in-tree from wlroots 0.20.2 (MIT). */
+struct wlr_multi_backend {
+	struct wlr_backend backend;
+	struct wl_list backends;
+	struct wl_listener event_loop_destroy;
+	struct {
+		struct wl_signal backend_add;
+		struct wl_signal backend_remove;
+	} events;
+};
+bool wyo_session_change_vt(struct wlr_session *session, unsigned vt);
+#define HAVE_LIBINPUT_SWITCH_KEYPAD_SLIDE 1
 #endif

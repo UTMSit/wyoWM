@@ -356,7 +356,7 @@ static bool handle_keybind_action(Server *server, const ConfigKeybind *bind) {
             netbsd_switch_screen((unsigned)bind->arg);
     #else
             if (server->session) {
-                wlr_session_change_vt(server->session, (unsigned)bind->arg);
+                wyo_session_change_vt(server->session, (unsigned)bind->arg);
             }
     #endif
             return true;
@@ -1389,7 +1389,7 @@ static void handle_key(struct wl_listener *listener, void *data) {
                     }
 #else
                     if (server->session) {
-                        wlr_session_change_vt(server->session, (unsigned)vt);
+                        wyo_session_change_vt(server->session, (unsigned)vt);
                         handled = true;
                     }
 #endif

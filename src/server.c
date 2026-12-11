@@ -11227,7 +11227,7 @@ void wlr_backend_destroy(struct wlr_backend *backend) {
 
 static struct wlr_session *session_create_and_wait(struct wl_event_loop *loop) {
 #if WLR_HAS_SESSION
-	struct wlr_session *session = wlr_session_create(loop);
+	struct wlr_session *session = wyo_session_create(loop);
 
 	if (!session) {
 		fprintf(stderr, "Failed to start a session");
@@ -11389,7 +11389,7 @@ static struct wlr_backend *attempt_headless_backend(struct wl_event_loop *loop) 
 static struct wlr_backend *attempt_drm_backend(struct wlr_backend *backend, struct wlr_session *session) {
 #if WLR_HAS_DRM_BACKEND
 	struct wlr_device *gpus[8];
-	ssize_t num_gpus = wlr_session_find_gpus(session, 8, gpus);
+	ssize_t num_gpus = wyo_session_find_gpus(session, 8, gpus);
 	if (num_gpus < 0) {
 		fprintf(stderr, "Failed to find GPUs");
 		return NULL;
@@ -11414,7 +11414,7 @@ static struct wlr_backend *attempt_drm_backend(struct wlr_backend *backend, stru
 			primary_drm = drm;
 		}
 
-		wlr_multi_backend_add(backend, drm);
+		wyo_multi_backend_add(backend, drm);
 	}
 	if (!primary_drm) {
 		fprintf(stderr, "Could not successfully create backend on any GPU");
@@ -11434,7 +11434,7 @@ static struct wlr_backend *attempt_drm_backend(struct wlr_backend *backend, stru
 
 static struct wlr_backend *attempt_libinput_backend(struct wlr_session *session) {
 #if WLR_HAS_LIBINPUT_BACKEND
-	return wlr_libinput_backend_create(session);
+	return wyo_libinput_backend_create(session);
 #else
 	fprintf(stderr, "Cannot create libinput backend: disabled at compile-time");
 	return NULL;
@@ -11475,7 +11475,7 @@ static bool attempt_backend_by_name(struct wl_event_loop *loop,
 		return false;
 	}
 
-	return wlr_multi_backend_add(multi, backend);
+	return wyo_multi_backend_add(multi, backend);
 }
 
 struct wlr_backend *wyo_backend_autocreate(struct wl_event_loop *loop,
@@ -11485,7 +11485,7 @@ struct wlr_backend *wyo_backend_autocreate(struct wl_event_loop *loop,
 	}
 
 	struct wlr_session *session = NULL;
-	struct wlr_backend *multi = wlr_multi_backend_create(loop);
+	struct wlr_backend *multi = wyo_multi_backend_create(loop);
 	if (!multi) {
 		fprintf(stderr, "could not allocate multibackend");
 		return NULL;
@@ -11523,7 +11523,7 @@ struct wlr_backend *wyo_backend_autocreate(struct wl_event_loop *loop,
 		if (!wl_backend) {
 			goto error;
 		}
-		wlr_multi_backend_add(multi, wl_backend);
+		wyo_multi_backend_add(multi, wl_backend);
 
 		if (!auto_backend_monitor_create(multi, wl_backend)) {
 			goto error;
@@ -11538,7 +11538,7 @@ struct wlr_backend *wyo_backend_autocreate(struct wl_event_loop *loop,
 		if (!x11_backend) {
 			goto error;
 		}
-		wlr_multi_backend_add(multi, x11_backend);
+		wyo_multi_backend_add(multi, x11_backend);
 
 		if (!auto_backend_monitor_create(multi, x11_backend)) {
 			goto error;
@@ -11556,7 +11556,7 @@ struct wlr_backend *wyo_backend_autocreate(struct wl_event_loop *loop,
 
 	struct wlr_backend *libinput = attempt_libinput_backend(session);
 	if (libinput) {
-		wlr_multi_backend_add(multi, libinput);
+		wyo_multi_backend_add(multi, libinput);
 		if (!auto_backend_monitor_create(multi, libinput)) {
 			goto error;
 		}
@@ -11588,7 +11588,7 @@ success:
 error:
 	wlr_backend_destroy(multi);
 #if WLR_HAS_SESSION
-	wlr_session_destroy(session);
+	wyo_session_destroy(session);
 #endif
 	return NULL;
 }
@@ -11878,6 +11878,2346 @@ struct wyo_output *wyo_headless_add_output(struct wlr_backend *wlr_backend,
 	}
 
 	return wlr_output;
+}
+
+#pragma GCC diagnostic pop
+
+/* Session (libseat), libinput and multi backends, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+#define WAIT_GPU_TIMEOUT 10000 // ms
+
+static void handle_enable_seat_sess(struct libseat *seat, void *data) {
+	struct wlr_session *session = data;
+	session->active = true;
+	wl_signal_emit_mutable(&session->events.active, NULL);
+}
+
+static void handle_disable_seat_sess(struct libseat *seat, void *data) {
+	struct wlr_session *session = data;
+	session->active = false;
+	wl_signal_emit_mutable(&session->events.active, NULL);
+	libseat_disable_seat(session->seat_handle);
+}
+
+static int libseat_event_sess(int fd, uint32_t mask, void *data) {
+	struct wlr_session *session = data;
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+		if (mask & WL_EVENT_ERROR) {
+			fprintf(stderr, "Failed to wait for libseat event");
+		} else {
+			fprintf(stderr, "Failed to wait for libseat event");
+		}
+		wyo_session_destroy(session);
+		return 0;
+	}
+	if (libseat_dispatch(session->seat_handle, 0) == -1) {
+		fprintf(stderr, "Failed to dispatch libseat");
+		wyo_session_destroy(session);
+	}
+	return 1;
+}
+
+static struct libseat_seat_listener seat_listener_sess = {
+	.enable_seat = handle_enable_seat_sess,
+	.disable_seat = handle_disable_seat_sess,
+};
+
+static enum wlr_log_importance libseat_log_level_to_wlr_sess(
+		enum libseat_log_level level) {
+	switch (level) {
+	case LIBSEAT_LOG_LEVEL_ERROR:
+		return WLR_ERROR;
+	case LIBSEAT_LOG_LEVEL_INFO:
+		return WLR_INFO;
+	default:
+		return WLR_DEBUG;
+	}
+}
+
+static void log_libseat_sess(enum libseat_log_level level,
+		const char *fmt, va_list args) {
+	enum wlr_log_importance importance = libseat_log_level_to_wlr_sess(level);
+
+	static char wlr_fmt[1024];
+	snprintf(wlr_fmt, sizeof(wlr_fmt), "[libseat] %s", fmt);
+
+	_wlr_vlog(importance, wlr_fmt, args);
+}
+
+static int libseat_session_init_sess(struct wlr_session *session,
+		struct wl_event_loop *event_loop) {
+	libseat_set_log_handler(log_libseat_sess);
+	libseat_set_log_level(LIBSEAT_LOG_LEVEL_INFO);
+
+	// libseat will take care of updating the logind state if necessary
+	setenv("XDG_SESSION_TYPE", "wayland", 1);
+
+	session->seat_handle = libseat_open_seat(&seat_listener_sess, session);
+	if (session->seat_handle == NULL) {
+		fprintf(stderr, "Unable to create seat");
+		return -1;
+	}
+
+	const char *seat_name = libseat_seat_name(session->seat_handle);
+	if (seat_name == NULL) {
+		fprintf(stderr, "Unable to get seat info");
+		goto error;
+	}
+	snprintf(session->seat, sizeof(session->seat), "%s", seat_name);
+
+	session->libseat_event = wl_event_loop_add_fd(event_loop, libseat_get_fd(session->seat_handle),
+		WL_EVENT_READABLE, libseat_event_sess, session);
+	if (session->libseat_event == NULL) {
+		fprintf(stderr, "Failed to create libseat event source");
+		goto error;
+	}
+
+	// We may have received enable_seat immediately after the open_seat result,
+	// so, dispatch once without timeout to speed up activation.
+	if (libseat_dispatch(session->seat_handle, 0) == -1) {
+		fprintf(stderr, "libseat dispatch failed");
+		goto error_dispatch;
+	}
+
+	fprintf(stderr, "Successfully loaded libseat session");
+	return 0;
+
+error_dispatch:
+	wl_event_source_remove(session->libseat_event);
+	session->libseat_event = NULL;
+error:
+	libseat_close_seat(session->seat_handle);
+	session->seat_handle = NULL;
+	return -1;
+}
+
+static void libseat_session_finish_sess(struct wlr_session *session) {
+	libseat_close_seat(session->seat_handle);
+	wl_event_source_remove(session->libseat_event);
+	session->seat_handle = NULL;
+	session->libseat_event = NULL;
+}
+
+static bool is_drm_card_sess(const char *sysname) {
+	const char prefix[] = DRM_PRIMARY_MINOR_NAME;
+	if (strncmp(sysname, prefix, strlen(prefix)) != 0) {
+		return false;
+	}
+	for (size_t i = strlen(prefix); sysname[i] != '\0'; i++) {
+		if (sysname[i] < '0' || sysname[i] > '9') {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void read_udev_change_event_sess(struct wlr_device_change_event *event,
+		struct udev_device *udev_dev) {
+	const char *hotplug = udev_device_get_property_value(udev_dev, "HOTPLUG");
+	if (hotplug != NULL && strcmp(hotplug, "1") == 0) {
+		event->type = WLR_DEVICE_HOTPLUG;
+		struct wlr_device_hotplug_event *hotplug = &event->hotplug;
+
+		const char *connector =
+			udev_device_get_property_value(udev_dev, "CONNECTOR");
+		if (connector != NULL) {
+			hotplug->connector_id = strtoul(connector, NULL, 10);
+		}
+
+		const char *prop =
+			udev_device_get_property_value(udev_dev, "PROPERTY");
+		if (prop != NULL) {
+			hotplug->prop_id = strtoul(prop, NULL, 10);
+		}
+
+		return;
+	}
+
+	const char *lease = udev_device_get_property_value(udev_dev, "LEASE");
+	if (lease != NULL && strcmp(lease, "1") == 0) {
+		event->type = WLR_DEVICE_LEASE;
+		return;
+	}
+}
+
+static int handle_udev_event_sess(int fd, uint32_t mask, void *data) {
+	struct wlr_session *session = data;
+
+	struct udev_device *udev_dev = udev_monitor_receive_device(session->mon);
+	if (!udev_dev) {
+		return 1;
+	}
+
+	const char *sysname = udev_device_get_sysname(udev_dev);
+	const char *devnode = udev_device_get_devnode(udev_dev);
+	const char *action = udev_device_get_action(udev_dev);
+	fprintf(stderr, "udev event for %s (%s)", sysname, action);
+
+	if (!is_drm_card_sess(sysname) || !action || !devnode) {
+		goto out;
+	}
+
+	const char *seat = udev_device_get_property_value(udev_dev, "ID_SEAT");
+	if (!seat) {
+		seat = "seat0";
+	}
+	if (session->seat[0] != '\0' && strcmp(session->seat, seat) != 0) {
+		goto out;
+	}
+
+	dev_t devnum = udev_device_get_devnum(udev_dev);
+	if (strcmp(action, "add") == 0) {
+		struct wlr_device *dev;
+		wl_list_for_each(dev, &session->devices, link) {
+			if (dev->dev == devnum) {
+				fprintf(stderr, "Skipping duplicate device %s", sysname);
+				goto out;
+			}
+		}
+
+		fprintf(stderr, "DRM device %s added", sysname);
+		struct wlr_session_add_event event = {
+			.path = devnode,
+		};
+		wl_signal_emit_mutable(&session->events.add_drm_card, &event);
+	} else if (strcmp(action, "change") == 0) {
+		struct wlr_device *dev;
+		wl_list_for_each(dev, &session->devices, link) {
+			if (dev->dev == devnum) {
+				fprintf(stderr, "DRM device %s changed", sysname);
+				struct wlr_device_change_event event = {0};
+				read_udev_change_event_sess(&event, udev_dev);
+				wl_signal_emit_mutable(&dev->events.change, &event);
+				break;
+			}
+		}
+	} else if (strcmp(action, "remove") == 0) {
+		struct wlr_device *dev;
+		wl_list_for_each(dev, &session->devices, link) {
+			if (dev->dev == devnum) {
+				fprintf(stderr, "DRM device %s removed", sysname);
+				wl_signal_emit_mutable(&dev->events.remove, NULL);
+				break;
+			}
+		}
+	}
+
+out:
+	udev_device_unref(udev_dev);
+	return 1;
+}
+
+static void handle_event_loop_destroy_sess(struct wl_listener *listener, void *data) {
+	struct wlr_session *session =
+		wl_container_of(listener, session, event_loop_destroy);
+	wyo_session_destroy(session);
+}
+
+struct wlr_session *wyo_session_create(struct wl_event_loop *event_loop) {
+	struct wlr_session *session = calloc(1, sizeof(*session));
+	if (!session) {
+		fprintf(stderr, "Allocation failed");
+		return NULL;
+	}
+
+	session->event_loop = event_loop;
+	wl_signal_init(&session->events.active);
+	wl_signal_init(&session->events.add_drm_card);
+	wl_signal_init(&session->events.destroy);
+	wl_list_init(&session->devices);
+
+	if (libseat_session_init_sess(session, event_loop) == -1) {
+		fprintf(stderr, "Failed to load session backend");
+		goto error_open;
+	}
+
+	session->udev = udev_new();
+	if (!session->udev) {
+		fprintf(stderr, "Failed to create udev context");
+		goto error_session;
+	}
+
+	session->mon = udev_monitor_new_from_netlink(session->udev, "udev");
+	if (!session->mon) {
+		fprintf(stderr, "Failed to create udev monitor");
+		goto error_udev;
+	}
+
+	udev_monitor_filter_add_match_subsystem_devtype(session->mon, "drm", NULL);
+	udev_monitor_enable_receiving(session->mon);
+
+	int fd = udev_monitor_get_fd(session->mon);
+
+	session->udev_event = wl_event_loop_add_fd(event_loop, fd,
+		WL_EVENT_READABLE, handle_udev_event_sess, session);
+	if (!session->udev_event) {
+		fprintf(stderr, "Failed to create udev event source");
+		goto error_mon;
+	}
+
+	session->event_loop_destroy.notify = handle_event_loop_destroy_sess;
+	wl_event_loop_add_destroy_listener(event_loop, &session->event_loop_destroy);
+
+	return session;
+
+error_mon:
+	udev_monitor_unref(session->mon);
+error_udev:
+	udev_unref(session->udev);
+error_session:
+	libseat_session_finish_sess(session);
+error_open:
+	free(session);
+	return NULL;
+}
+
+void wyo_session_destroy(struct wlr_session *session) {
+	if (!session) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&session->events.destroy, session);
+
+	assert(wl_list_empty(&session->events.active.listener_list));
+	assert(wl_list_empty(&session->events.add_drm_card.listener_list));
+	assert(wl_list_empty(&session->events.destroy.listener_list));
+
+	wl_list_remove(&session->event_loop_destroy.link);
+
+	wl_event_source_remove(session->udev_event);
+	udev_monitor_unref(session->mon);
+	udev_unref(session->udev);
+
+	struct wlr_device *dev, *tmp_dev;
+	wl_list_for_each_safe(dev, tmp_dev, &session->devices, link) {
+		wyo_session_close_file(session, dev);
+	}
+
+	libseat_session_finish_sess(session);
+	free(session);
+}
+
+struct wlr_device *wyo_session_open_file(struct wlr_session *session,
+		const char *path) {
+	int fd;
+	int device_id = libseat_open_device(session->seat_handle, path, &fd);
+	if (device_id == -1) {
+		fprintf(stderr, "Failed to open device: '%s'", path);
+		return NULL;
+	}
+
+	struct wlr_device *dev = malloc(sizeof(*dev));
+	if (!dev) {
+		fprintf(stderr, "Allocation failed");
+		goto error;
+	}
+
+	struct stat st;
+	if (fstat(fd, &st) < 0) {
+		fprintf(stderr, "Stat failed");
+		goto error;
+	}
+
+	dev->fd = fd;
+	dev->dev = st.st_rdev;
+	dev->device_id = device_id;
+	wl_signal_init(&dev->events.change);
+	wl_signal_init(&dev->events.remove);
+	wl_list_insert(&session->devices, &dev->link);
+
+	return dev;
+
+error:
+	libseat_close_device(session->seat_handle, device_id);
+	free(dev);
+	close(fd);
+	return NULL;
+}
+
+void wyo_session_close_file(struct wlr_session *session,
+		struct wlr_device *dev) {
+	if (libseat_close_device(session->seat_handle, dev->device_id) == -1) {
+		fprintf(stderr, "Failed to close device %d", dev->device_id);
+	}
+
+	assert(wl_list_empty(&dev->events.change.listener_list));
+	// TODO: assert that the "remove" listener list is empty as well. Listeners
+	// will typically call wyo_session_close_file() in response, and
+	// wl_signal_emit_mutable() installs two phantom listeners, so we'd count
+	// these two.
+
+	close(dev->fd);
+	wl_list_remove(&dev->link);
+	free(dev);
+}
+
+bool wyo_session_change_vt(struct wlr_session *session, unsigned vt) {
+	if (!session) {
+		return false;
+	}
+	return libseat_switch_session(session->seat_handle, vt) == 0;
+}
+
+/* Tests if 'path' is KMS compatible by trying to open it. Returns the opened
+ * device on success. */
+struct wlr_device *session_open_if_kms(struct wlr_session *restrict session,
+		const char *restrict path) {
+	if (!path) {
+		return NULL;
+	}
+
+	struct wlr_device *dev = wyo_session_open_file(session, path);
+	if (!dev) {
+		return NULL;
+	}
+
+	if (!drmIsKMS(dev->fd)) {
+		fprintf(stderr, "Ignoring '%s': not a KMS device", path);
+		wyo_session_close_file(session, dev);
+		return NULL;
+	}
+
+	return dev;
+}
+
+static ssize_t explicit_find_gpus_sess(struct wlr_session *session,
+		size_t ret_len, struct wlr_device *ret[static ret_len], const char *str) {
+	char *gpus = strdup(str);
+	if (!gpus) {
+		fprintf(stderr, "Allocation failed");
+		return -1;
+	}
+
+	size_t i = 0;
+	char *save;
+	char *ptr = strtok_r(gpus, ":", &save);
+	do {
+		if (i >= ret_len) {
+			break;
+		}
+
+		ret[i] = session_open_if_kms(session, ptr);
+		if (!ret[i]) {
+			fprintf(stderr, "Unable to open %s as KMS device", ptr);
+		} else {
+			++i;
+		}
+	} while ((ptr = strtok_r(NULL, ":", &save)));
+
+	free(gpus);
+	return i;
+}
+
+static struct udev_enumerate *enumerate_drm_cards_sess(struct udev *udev) {
+	struct udev_enumerate *en = udev_enumerate_new(udev);
+	if (!en) {
+		fprintf(stderr, "udev_enumerate_new failed");
+		return NULL;
+	}
+
+	udev_enumerate_add_match_subsystem(en, "drm");
+	udev_enumerate_add_match_sysname(en, DRM_PRIMARY_MINOR_NAME "[0-9]*");
+
+	if (udev_enumerate_scan_devices(en) != 0) {
+		fprintf(stderr, "udev_enumerate_scan_devices failed");
+		udev_enumerate_unref(en);
+		return NULL;
+	}
+
+	return en;
+}
+
+struct find_gpus_add_handler {
+	bool added;
+	struct wl_listener listener;
+};
+
+static void find_gpus_handle_add_sess(struct wl_listener *listener, void *data) {
+	struct find_gpus_add_handler *handler =
+		wl_container_of(listener, handler, listener);
+	handler->added = true;
+}
+
+ssize_t wyo_session_find_gpus(struct wlr_session *session,
+		size_t ret_len, struct wlr_device **ret) {
+	const char *explicit = getenv("WLR_DRM_DEVICES");
+	if (explicit) {
+		fprintf(stderr, "Opening fixed list of KMS devices from WLR_DRM_DEVICES: %s", explicit);
+		return explicit_find_gpus_sess(session, ret_len, ret, explicit);
+	}
+
+	struct udev_enumerate *en = enumerate_drm_cards_sess(session->udev);
+	if (!en) {
+		return -1;
+	}
+
+	if (udev_enumerate_get_list_entry(en) == NULL) {
+		udev_enumerate_unref(en);
+		en = NULL;
+		fprintf(stderr, "Waiting for a KMS device");
+
+		struct find_gpus_add_handler handler = {0};
+		handler.listener.notify = find_gpus_handle_add_sess;
+		wl_signal_add(&session->events.add_drm_card, &handler.listener);
+
+		int64_t started_at = get_current_time_msec();
+		int64_t timeout = WAIT_GPU_TIMEOUT;
+		while (!handler.added) {
+			int ret = wl_event_loop_dispatch(session->event_loop, (int)timeout);
+			if (ret < 0) {
+				fprintf(stderr, "Failed to wait for KMS device: "
+					"wl_event_loop_dispatch failed");
+				return -1;
+			}
+
+			int64_t now = get_current_time_msec();
+			if (now >= started_at + WAIT_GPU_TIMEOUT) {
+				break;
+			}
+			timeout = started_at + WAIT_GPU_TIMEOUT - now;
+		}
+
+		wl_list_remove(&handler.listener.link);
+
+		en = enumerate_drm_cards_sess(session->udev);
+		if (!en) {
+			return -1;
+		}
+	}
+
+	struct udev_list_entry *entry;
+	size_t i = 0;
+
+	udev_list_entry_foreach(entry, udev_enumerate_get_list_entry(en)) {
+		if (i == ret_len) {
+			break;
+		}
+
+		const char *path = udev_list_entry_get_name(entry);
+		struct udev_device *dev = udev_device_new_from_syspath(session->udev, path);
+		if (!dev) {
+			continue;
+		}
+
+		const char *seat = udev_device_get_property_value(dev, "ID_SEAT");
+		if (!seat) {
+			seat = "seat0";
+		}
+		if (session->seat[0] && strcmp(session->seat, seat) != 0) {
+			udev_device_unref(dev);
+			continue;
+		}
+
+		bool is_primary = false;
+		const char *boot_display = udev_device_get_sysattr_value(dev, "boot_display");
+		if (boot_display && strcmp(boot_display, "1") == 0) {
+		    is_primary = true;
+		} else {
+			// This is owned by 'dev', so we don't need to free it
+			struct udev_device *pci =
+				udev_device_get_parent_with_subsystem_devtype(dev, "pci", NULL);
+
+			if (pci) {
+				const char *id = udev_device_get_sysattr_value(pci, "boot_vga");
+				if (id && strcmp(id, "1") == 0) {
+					is_primary = true;
+				}
+			}
+		}
+
+		struct wlr_device *wlr_dev =
+			session_open_if_kms(session, udev_device_get_devnode(dev));
+		udev_device_unref(dev);
+		if (!wlr_dev) {
+			continue;
+		}
+
+		ret[i] = wlr_dev;
+		if (is_primary) {
+			struct wlr_device *tmp = ret[0];
+			ret[0] = ret[i];
+			ret[i] = tmp;
+		}
+
+		++i;
+	}
+
+	udev_enumerate_unref(en);
+
+	return i;
+}
+
+struct subbackend_state {
+	struct wlr_backend *backend;
+	struct wlr_backend *container;
+	struct wl_listener new_input;
+	struct wl_listener new_output;
+	struct wl_listener destroy;
+	struct wl_list link;
+};
+
+static struct wlr_multi_backend *multi_backend_from_backend_multi(
+		struct wlr_backend *wlr_backend) {
+	assert(wlr_backend_is_multi(wlr_backend));
+	struct wlr_multi_backend *backend = wl_container_of(wlr_backend, backend, backend);
+	return backend;
+}
+
+static bool multi_backend_start_multi(struct wlr_backend *wlr_backend) {
+	struct wlr_multi_backend *backend = multi_backend_from_backend_multi(wlr_backend);
+	struct subbackend_state *sub;
+	wl_list_for_each(sub, &backend->backends, link) {
+		if (!wyo_backend_start(sub->backend)) {
+			fprintf(stderr, "Failed to initialize backend.");
+			return false;
+		}
+	}
+	return true;
+}
+
+static void subbackend_state_destroy_multi(struct subbackend_state *sub) {
+	wl_list_remove(&sub->new_input.link);
+	wl_list_remove(&sub->new_output.link);
+	wl_list_remove(&sub->destroy.link);
+	wl_list_remove(&sub->link);
+	free(sub);
+}
+
+static void multi_backend_destroy_multi(struct wlr_backend *wlr_backend) {
+	struct wlr_multi_backend *backend = multi_backend_from_backend_multi(wlr_backend);
+
+	wl_list_remove(&backend->event_loop_destroy.link);
+
+	wyo_backend_finish(wlr_backend);
+
+	assert(wl_list_empty(&backend->events.backend_add.listener_list));
+	assert(wl_list_empty(&backend->events.backend_remove.listener_list));
+
+	// Some backends may depend on other backends, ie. destroying a backend may
+	// also destroy other backends
+	while (!wl_list_empty(&backend->backends)) {
+		struct subbackend_state *sub =
+			wl_container_of(backend->backends.next, sub, link);
+		wlr_backend_destroy(sub->backend);
+	}
+
+	free(backend);
+}
+
+static int multi_backend_get_drm_fd_multi(struct wlr_backend *backend) {
+	struct wlr_multi_backend *multi = multi_backend_from_backend_multi(backend);
+
+	struct subbackend_state *sub;
+	wl_list_for_each(sub, &multi->backends, link) {
+		if (sub->backend->impl->get_drm_fd) {
+			return wlr_backend_get_drm_fd(sub->backend);
+		}
+	}
+
+	return -1;
+}
+
+static int compare_output_state_backend_multi(const void *data_a, const void *data_b) {
+	const struct wlr_backend_output_state *a = data_a;
+	const struct wlr_backend_output_state *b = data_b;
+
+	uintptr_t ptr_a = (uintptr_t)a->output->backend;
+	uintptr_t ptr_b = (uintptr_t)b->output->backend;
+
+	if (ptr_a == ptr_b) {
+		return 0;
+	} else if (ptr_a < ptr_b) {
+		return -1;
+	} else {
+		return 1;
+	}
+}
+
+static bool commit_multi(struct wlr_backend *backend,
+		const struct wlr_backend_output_state *states, size_t states_len,
+		bool test_only) {
+	// Group states by backend, then perform one commit_multi per backend
+	struct wlr_backend_output_state *by_backend = malloc(states_len * sizeof(by_backend[0]));
+	if (by_backend == NULL) {
+		return false;
+	}
+	memcpy(by_backend, states, states_len * sizeof(by_backend[0]));
+	qsort(by_backend, states_len, sizeof(by_backend[0]), compare_output_state_backend_multi);
+
+	bool ok = true;
+	for (size_t i = 0; i < states_len;) {
+		struct wlr_backend *sub = by_backend[i].output->backend;
+
+		size_t len = 1;
+		while (i + len < states_len &&
+				by_backend[i + len].output->backend == sub) {
+			len++;
+		}
+
+		if (test_only) {
+			ok = wlr_backend_test(sub, &by_backend[i], len);
+		} else {
+			ok = wlr_backend_commit(sub, &by_backend[i], len);
+		}
+		if (!ok) {
+			break;
+		}
+		i += len;
+	}
+
+	free(by_backend);
+	return ok;
+}
+
+static bool multi_backend_test_multi(struct wlr_backend *backend,
+		const struct wlr_backend_output_state *states, size_t states_len) {
+	return commit_multi(backend, states, states_len, true);
+}
+
+static bool multi_backend_commit_multi(struct wlr_backend *backend,
+		const struct wlr_backend_output_state *states, size_t states_len) {
+	return commit_multi(backend, states, states_len, false);
+}
+
+static const struct wlr_backend_impl backend_impl_multi = {
+	.start = multi_backend_start_multi,
+	.destroy = multi_backend_destroy_multi,
+	.get_drm_fd = multi_backend_get_drm_fd_multi,
+	.test = multi_backend_test_multi,
+	.commit = multi_backend_commit_multi,
+};
+
+static void handle_event_loop_destroy_multi(struct wl_listener *listener, void *data) {
+	struct wlr_multi_backend *backend =
+		wl_container_of(listener, backend, event_loop_destroy);
+	multi_backend_destroy_multi((struct wlr_backend*)backend);
+}
+
+struct wlr_backend *wyo_multi_backend_create(struct wl_event_loop *loop) {
+	struct wlr_multi_backend *backend = calloc(1, sizeof(*backend));
+	if (!backend) {
+		fprintf(stderr, "Backend allocation failed");
+		return NULL;
+	}
+
+	wl_list_init(&backend->backends);
+	wyo_backend_init(&backend->backend, &backend_impl_multi);
+
+	wl_signal_init(&backend->events.backend_add);
+	wl_signal_init(&backend->events.backend_remove);
+
+	backend->event_loop_destroy.notify = handle_event_loop_destroy_multi;
+	wl_event_loop_add_destroy_listener(loop, &backend->event_loop_destroy);
+
+	return &backend->backend;
+}
+
+bool wlr_backend_is_multi(struct wlr_backend *b) {
+	return b->impl == &backend_impl_multi;
+}
+
+static void new_input_reemit_multi(struct wl_listener *listener, void *data) {
+	struct subbackend_state *state = wl_container_of(listener,
+			state, new_input);
+	wl_signal_emit_mutable(&state->container->events.new_input, data);
+}
+
+static void new_output_reemit_multi(struct wl_listener *listener, void *data) {
+	struct subbackend_state *state = wl_container_of(listener,
+			state, new_output);
+	wl_signal_emit_mutable(&state->container->events.new_output, data);
+}
+
+static void handle_subbackend_destroy_multi(struct wl_listener *listener,
+		void *data) {
+	struct subbackend_state *state = wl_container_of(listener, state, destroy);
+	subbackend_state_destroy_multi(state);
+}
+
+static struct subbackend_state *multi_backend_get_subbackend_multi(struct wlr_multi_backend *multi,
+		struct wlr_backend *backend) {
+	struct subbackend_state *sub = NULL;
+	wl_list_for_each(sub, &multi->backends, link) {
+		if (sub->backend == backend) {
+			return sub;
+		}
+	}
+	return NULL;
+}
+
+static void multi_backend_refresh_features_multi(struct wlr_multi_backend *multi) {
+	multi->backend.buffer_caps = 0;
+	multi->backend.features.timeline = true;
+
+	bool has_buffer_cap = false;
+	uint32_t buffer_caps_intersection =
+		WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
+	struct subbackend_state *sub = NULL;
+	wl_list_for_each(sub, &multi->backends, link) {
+		// Only take into account backends capable of presenting a buffer
+		if (sub->backend->buffer_caps != 0) {
+			has_buffer_cap = true;
+			buffer_caps_intersection &= sub->backend->buffer_caps;
+		}
+
+		// timeline is only applicable to backends that support DMABUFs
+		if (sub->backend->buffer_caps & WLR_BUFFER_CAP_DMABUF) {
+			multi->backend.features.timeline = multi->backend.features.timeline &&
+				sub->backend->features.timeline;
+		}
+	}
+
+	if (has_buffer_cap) {
+		multi->backend.buffer_caps = buffer_caps_intersection;
+	}
+}
+
+bool wyo_multi_backend_add(struct wlr_backend *_multi,
+		struct wlr_backend *backend) {
+	assert(_multi && backend);
+	assert(_multi != backend);
+
+	struct wlr_multi_backend *multi = multi_backend_from_backend_multi(_multi);
+
+	if (multi_backend_get_subbackend_multi(multi, backend)) {
+		// already added
+		return true;
+	}
+
+	struct subbackend_state *sub = calloc(1, sizeof(*sub));
+	if (sub == NULL) {
+		fprintf(stderr, "Could not add backend: allocation failed");
+		return false;
+	}
+	wl_list_insert(multi->backends.prev, &sub->link);
+
+	sub->backend = backend;
+	sub->container = &multi->backend;
+
+	wl_signal_add(&backend->events.destroy, &sub->destroy);
+	sub->destroy.notify = handle_subbackend_destroy_multi;
+
+	wl_signal_add(&backend->events.new_input, &sub->new_input);
+	sub->new_input.notify = new_input_reemit_multi;
+
+	wl_signal_add(&backend->events.new_output, &sub->new_output);
+	sub->new_output.notify = new_output_reemit_multi;
+
+	multi_backend_refresh_features_multi(multi);
+	wl_signal_emit_mutable(&multi->events.backend_add, backend);
+	return true;
+}
+
+void wyo_multi_backend_remove(struct wlr_backend *_multi,
+		struct wlr_backend *backend) {
+	struct wlr_multi_backend *multi = multi_backend_from_backend_multi(_multi);
+
+	struct subbackend_state *sub =
+		multi_backend_get_subbackend_multi(multi, backend);
+
+	if (sub) {
+		wl_signal_emit_mutable(&multi->events.backend_remove, backend);
+		subbackend_state_destroy_multi(sub);
+		multi_backend_refresh_features_multi(multi);
+	}
+}
+
+bool wlr_multi_is_empty(struct wlr_backend *_backend) {
+	assert(wlr_backend_is_multi(_backend));
+	struct wlr_multi_backend *backend = (struct wlr_multi_backend *)_backend;
+	return wl_list_length(&backend->backends) < 1;
+}
+
+void wlr_multi_for_each_backend(struct wlr_backend *_backend,
+		void (*callback)(struct wlr_backend *backend, void *data), void *data) {
+	assert(wlr_backend_is_multi(_backend));
+	struct wlr_multi_backend *backend = (struct wlr_multi_backend *)_backend;
+	struct subbackend_state *sub;
+	wl_list_for_each(sub, &backend->backends, link) {
+		callback(sub->backend, data);
+	}
+}
+
+static struct wyo_libinput_backend *get_libinput_backend_from_backend_libin_be(
+		struct wlr_backend *wlr_backend) {
+	assert(wlr_backend_is_libinput(wlr_backend));
+	struct wyo_libinput_backend *backend = wl_container_of(wlr_backend, backend, backend);
+	return backend;
+}
+
+static int libinput_open_restricted_libin_be(const char *path,
+		int flags, void *_backend) {
+	struct wyo_libinput_backend *backend = _backend;
+	struct wlr_device *dev = wyo_session_open_file(backend->session, path);
+	if (dev == NULL) {
+		return -1;
+	}
+	return dev->fd;
+}
+
+static void libinput_close_restricted_libin_be(int fd, void *_backend) {
+	struct wyo_libinput_backend *backend = _backend;
+
+	struct wlr_device *dev;
+	bool found = false;
+	wl_list_for_each(dev, &backend->session->devices, link) {
+		if (dev->fd == fd) {
+			found = true;
+			break;
+		}
+	}
+	if (found) {
+		wyo_session_close_file(backend->session, dev);
+	}
+}
+
+static const struct libinput_interface libinput_impl_libin_be = {
+	.open_restricted = libinput_open_restricted_libin_be,
+	.close_restricted = libinput_close_restricted_libin_be
+};
+
+static int handle_libinput_readable_libin_be(int fd, uint32_t mask, void *_backend) {
+	struct wyo_libinput_backend *backend = _backend;
+	int ret = libinput_dispatch(backend->libinput_context);
+	if (ret != 0) {
+		fprintf(stderr, "Failed to dispatch libinput: %s", strerror(-ret));
+		wlr_backend_destroy(&backend->backend);
+		return 0;
+	}
+	struct libinput_event *event;
+	while ((event = libinput_get_event(backend->libinput_context))) {
+		handle_libinput_event_libin(backend, event);
+		libinput_event_destroy(event);
+	}
+	return 0;
+}
+
+static enum wlr_log_importance libinput_log_priority_to_wlr_libin_be(
+		enum libinput_log_priority priority) {
+	switch (priority) {
+	case LIBINPUT_LOG_PRIORITY_ERROR:
+		return WLR_ERROR;
+	case LIBINPUT_LOG_PRIORITY_INFO:
+		return WLR_INFO;
+	default:
+		return WLR_DEBUG;
+	}
+}
+
+static void log_libinput_libin_be(struct libinput *libinput_context,
+		enum libinput_log_priority priority, const char *fmt, va_list args) {
+	enum wlr_log_importance importance = libinput_log_priority_to_wlr_libin_be(priority);
+	static char wlr_fmt[1024];
+	snprintf(wlr_fmt, sizeof(wlr_fmt), "[libinput] %s", fmt);
+	_wlr_vlog(importance, wlr_fmt, args);
+}
+
+static bool backend_start_libin_be(struct wlr_backend *wlr_backend) {
+	struct wyo_libinput_backend *backend =
+		get_libinput_backend_from_backend_libin_be(wlr_backend);
+	fprintf(stderr, "Starting libinput backend");
+
+	backend->libinput_context = libinput_udev_create_context(&libinput_impl_libin_be,
+		backend, backend->session->udev);
+	if (!backend->libinput_context) {
+		fprintf(stderr, "Failed to create libinput context");
+		return false;
+	}
+
+	if (libinput_udev_assign_seat(backend->libinput_context,
+			backend->session->seat) != 0) {
+		fprintf(stderr, "Failed to assign libinput seat");
+		return false;
+	}
+
+	// TODO: More sophisticated logging
+	libinput_log_set_handler(backend->libinput_context, log_libinput_libin_be);
+	libinput_log_set_priority(backend->libinput_context, LIBINPUT_LOG_PRIORITY_ERROR);
+
+	int libinput_fd = libinput_get_fd(backend->libinput_context);
+
+	handle_libinput_readable_libin_be(libinput_fd, WL_EVENT_READABLE, backend);
+	if (!wyo_env_parse_bool_common("WLR_LIBINPUT_NO_DEVICES") && wl_list_empty(&backend->devices)) {
+		fprintf(stderr, "libinput initialization failed, no input devices");
+		fprintf(stderr, "Set WLR_LIBINPUT_NO_DEVICES=1 to suppress this check");
+		return false;
+	}
+
+	if (backend->input_event) {
+		wl_event_source_remove(backend->input_event);
+	}
+	backend->input_event = wl_event_loop_add_fd(backend->session->event_loop, libinput_fd,
+			WL_EVENT_READABLE, handle_libinput_readable_libin_be, backend);
+	if (!backend->input_event) {
+		fprintf(stderr, "Failed to create input event on event loop");
+		return false;
+	}
+	fprintf(stderr, "libinput successfully initialized");
+	return true;
+}
+
+static void backend_destroy_libin_be(struct wlr_backend *wlr_backend) {
+	if (!wlr_backend) {
+		return;
+	}
+	struct wyo_libinput_backend *backend =
+		get_libinput_backend_from_backend_libin_be(wlr_backend);
+
+	struct wyo_libinput_input_device *dev, *tmp;
+	wl_list_for_each_safe(dev, tmp, &backend->devices, link) {
+		destroy_libinput_input_device(dev);
+	}
+
+	wyo_backend_finish(wlr_backend);
+
+	wl_list_remove(&backend->session_destroy.link);
+	wl_list_remove(&backend->session_signal.link);
+
+	if (backend->input_event) {
+		wl_event_source_remove(backend->input_event);
+	}
+	libinput_unref(backend->libinput_context);
+	free(backend);
+}
+
+static const struct wlr_backend_impl backend_impl_libin_be = {
+	.start = backend_start_libin_be,
+	.destroy = backend_destroy_libin_be,
+};
+
+bool wlr_backend_is_libinput(struct wlr_backend *b) {
+	return b->impl == &backend_impl_libin_be;
+}
+
+static void session_signal_libin_be(struct wl_listener *listener, void *data) {
+	struct wyo_libinput_backend *backend =
+		wl_container_of(listener, backend, session_signal);
+	struct wlr_session *session = backend->session;
+
+	if (!backend->libinput_context) {
+		return;
+	}
+
+	if (session->active) {
+		libinput_resume(backend->libinput_context);
+	} else {
+		libinput_suspend(backend->libinput_context);
+	}
+}
+
+static void handle_session_destroy_libin_be(struct wl_listener *listener, void *data) {
+	struct wyo_libinput_backend *backend =
+		wl_container_of(listener, backend, session_destroy);
+	backend_destroy_libin_be(&backend->backend);
+}
+
+struct wlr_backend *wyo_libinput_backend_create(struct wlr_session *session) {
+	struct wyo_libinput_backend *backend = calloc(1, sizeof(*backend));
+	if (!backend) {
+		fprintf(stderr, "Allocation failed: %s", strerror(errno));
+		return NULL;
+	}
+	wyo_backend_init(&backend->backend, &backend_impl_libin_be);
+
+	wl_list_init(&backend->devices);
+
+	backend->session = session;
+
+	backend->session_signal.notify = session_signal_libin_be;
+	wl_signal_add(&session->events.active, &backend->session_signal);
+
+	backend->session_destroy.notify = handle_session_destroy_libin_be;
+	wl_signal_add(&session->events.destroy, &backend->session_destroy);
+
+	return &backend->backend;
+}
+
+struct libinput_device *wyo_libinput_get_device_handle(
+		struct wlr_input_device *wlr_dev) {
+	struct wyo_libinput_input_device *dev = NULL;
+	switch (wlr_dev->type) {
+	case WLR_INPUT_DEVICE_KEYBOARD:
+		dev = device_from_keyboard_libin(wlr_keyboard_from_input_device(wlr_dev));
+		break;
+	case WLR_INPUT_DEVICE_POINTER:
+		dev = device_from_pointer_libin(wlr_pointer_from_input_device(wlr_dev));
+		break;
+	case WLR_INPUT_DEVICE_SWITCH:
+		dev = device_from_switch_libin(wlr_switch_from_input_device(wlr_dev));
+		break;
+	case WLR_INPUT_DEVICE_TOUCH:
+		dev = device_from_touch_libin(wlr_touch_from_input_device(wlr_dev));
+		break;
+	case WLR_INPUT_DEVICE_TABLET:
+		dev = device_from_tablet_libin(wlr_tablet_from_input_device(wlr_dev));
+		break;
+	case WLR_INPUT_DEVICE_TABLET_PAD:
+		dev = device_from_tablet_pad_libin(wlr_tablet_pad_from_input_device(wlr_dev));
+		break;
+	}
+
+	assert(dev);
+	return dev->handle;
+}
+
+uint32_t usec_to_msec(uint64_t usec) {
+	return (uint32_t)(usec / 1000);
+}
+
+const char *get_libinput_device_name(struct libinput_device *device) {
+	// libinput guarantees that the name is non-NULL, and an empty string if
+	// unset. However wlroots uses NULL to indicate that the name is unset.
+	const char *name = libinput_device_get_name(device);
+	if (name[0] == '\0') {
+		return NULL;
+	}
+	return name;
+}
+
+void destroy_libinput_input_device(struct wyo_libinput_input_device *dev) {
+	if (dev->keyboard.impl) {
+		wlr_keyboard_finish(&dev->keyboard);
+	}
+	if (dev->pointer.impl) {
+		wlr_pointer_finish(&dev->pointer);
+	}
+	if (dev->switch_device.impl) {
+		wlr_switch_finish(&dev->switch_device);
+	}
+	if (dev->touch.impl) {
+		wlr_touch_finish(&dev->touch);
+	}
+	if (dev->tablet.impl) {
+		finish_device_tablet_libin(dev);
+	}
+	if (dev->tablet_pad.impl) {
+		finish_device_tablet_pad_libin(dev);
+	}
+
+	libinput_device_unref(dev->handle);
+	wl_list_remove(&dev->link);
+	free(dev);
+}
+
+bool wlr_input_device_is_libinput(struct wlr_input_device *wlr_dev) {
+	switch (wlr_dev->type) {
+	case WLR_INPUT_DEVICE_KEYBOARD:
+		return wlr_keyboard_from_input_device(wlr_dev)->impl ==
+			&libinput_keyboard_impl;
+	case WLR_INPUT_DEVICE_POINTER:
+		return wlr_pointer_from_input_device(wlr_dev)->impl ==
+			&libinput_pointer_impl;
+	case WLR_INPUT_DEVICE_TOUCH:
+		return wlr_touch_from_input_device(wlr_dev)->impl ==
+			&libinput_touch_impl;
+	case WLR_INPUT_DEVICE_TABLET:
+		return wlr_tablet_from_input_device(wlr_dev)->impl ==
+			&libinput_tablet_impl;
+	case WLR_INPUT_DEVICE_TABLET_PAD:
+		return wlr_tablet_pad_from_input_device(wlr_dev)->impl ==
+			&libinput_tablet_pad_impl;
+	case WLR_INPUT_DEVICE_SWITCH:
+		return wlr_switch_from_input_device(wlr_dev)->impl ==
+			&libinput_switch_impl;
+	default:
+		return false;
+	}
+}
+
+static void handle_device_added_libin_ev(struct wyo_libinput_backend *backend,
+		struct libinput_device *libinput_dev) {
+	int vendor = libinput_device_get_id_vendor(libinput_dev);
+	int product = libinput_device_get_id_product(libinput_dev);
+	const char *name = libinput_device_get_name(libinput_dev);
+	fprintf(stderr, "Adding %s [%d:%d]", name, vendor, product);
+
+	struct wyo_libinput_input_device *dev = calloc(1, sizeof(*dev));
+	if (dev == NULL) {
+		fprintf(stderr, "failed to allocate wyo_libinput_input_device");
+		return;
+	}
+
+	dev->handle = libinput_dev;
+	libinput_device_ref(libinput_dev);
+	libinput_device_set_user_data(libinput_dev, dev);
+
+	wl_list_insert(&backend->devices, &dev->link);
+
+	if (libinput_device_has_capability(
+			libinput_dev, LIBINPUT_DEVICE_CAP_KEYBOARD)) {
+		init_device_keyboard(dev);
+
+		wl_signal_emit_mutable(&backend->backend.events.new_input,
+			&dev->keyboard.base);
+	}
+
+	if (libinput_device_has_capability(
+			libinput_dev, LIBINPUT_DEVICE_CAP_POINTER)) {
+		init_device_pointer(dev);
+
+		wl_signal_emit_mutable(&backend->backend.events.new_input,
+			&dev->pointer.base);
+	}
+
+	if (libinput_device_has_capability(
+			libinput_dev, LIBINPUT_DEVICE_CAP_SWITCH)) {
+		init_device_switch(dev);
+		wl_signal_emit_mutable(&backend->backend.events.new_input,
+			&dev->switch_device.base);
+	}
+
+	if (libinput_device_has_capability(
+			libinput_dev, LIBINPUT_DEVICE_CAP_TOUCH)) {
+		init_device_touch(dev);
+		wl_signal_emit_mutable(&backend->backend.events.new_input,
+			&dev->touch.base);
+	}
+
+	if (libinput_device_has_capability(libinput_dev,
+			LIBINPUT_DEVICE_CAP_TABLET_TOOL)) {
+		init_device_tablet_libin(dev);
+		wl_signal_emit_mutable(&backend->backend.events.new_input,
+			&dev->tablet.base);
+	}
+
+	if (libinput_device_has_capability(
+			libinput_dev, LIBINPUT_DEVICE_CAP_TABLET_PAD)) {
+		init_device_tablet_pad_libin(dev);
+		wl_signal_emit_mutable(&backend->backend.events.new_input,
+			&dev->tablet_pad.base);
+	}
+}
+
+static void handle_device_removed_libin_ev(struct wyo_libinput_backend *backend,
+		struct wyo_libinput_input_device *dev) {
+	int vendor = libinput_device_get_id_vendor(dev->handle);
+	int product = libinput_device_get_id_product(dev->handle);
+	const char *name = libinput_device_get_name(dev->handle);
+	fprintf(stderr, "Removing %s [%d:%d]", name, vendor, product);
+
+	destroy_libinput_input_device(dev);
+}
+
+void handle_libinput_event_libin(struct wyo_libinput_backend *backend,
+		struct libinput_event *event) {
+	struct libinput_device *libinput_dev = libinput_event_get_device(event);
+	struct wyo_libinput_input_device *dev =
+		libinput_device_get_user_data(libinput_dev);
+	enum libinput_event_type event_type = libinput_event_get_type(event);
+
+	if (dev == NULL && event_type != LIBINPUT_EVENT_DEVICE_ADDED) {
+		fprintf(stderr, "libinput_device has no wyo_libinput_input_device");
+		return;
+	}
+
+	switch (event_type) {
+	case LIBINPUT_EVENT_DEVICE_ADDED:
+		handle_device_added_libin_ev(backend, libinput_dev);
+		break;
+	case LIBINPUT_EVENT_DEVICE_REMOVED:
+		handle_device_removed_libin_ev(backend, dev);
+		break;
+	case LIBINPUT_EVENT_KEYBOARD_KEY:
+		handle_keyboard_key_libin(event, &dev->keyboard);
+		break;
+	case LIBINPUT_EVENT_POINTER_MOTION:
+		handle_pointer_motion_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE:
+		handle_pointer_motion_abs_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_POINTER_BUTTON:
+		handle_pointer_button_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_POINTER_AXIS:
+		/* This event must be ignored in favour of the SCROLL_* events */
+		break;
+	case LIBINPUT_EVENT_POINTER_SCROLL_WHEEL:
+		handle_pointer_axis_value120_libin(event, &dev->pointer,
+			WL_POINTER_AXIS_SOURCE_WHEEL);
+		break;
+	case LIBINPUT_EVENT_POINTER_SCROLL_FINGER:
+		handle_pointer_axis_value120_libin(event, &dev->pointer,
+			WL_POINTER_AXIS_SOURCE_FINGER);
+		break;
+	case LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS:
+		handle_pointer_axis_value120_libin(event, &dev->pointer,
+			WL_POINTER_AXIS_SOURCE_CONTINUOUS);
+		break;
+	case LIBINPUT_EVENT_TOUCH_DOWN:
+		handle_touch_down_libin(event, &dev->touch);
+		break;
+	case LIBINPUT_EVENT_TOUCH_UP:
+		handle_touch_up_libin(event, &dev->touch);
+		break;
+	case LIBINPUT_EVENT_TOUCH_MOTION:
+		handle_touch_motion_libin(event, &dev->touch);
+		break;
+	case LIBINPUT_EVENT_TOUCH_CANCEL:
+		handle_touch_cancel_libin(event, &dev->touch);
+		break;
+	case LIBINPUT_EVENT_TOUCH_FRAME:
+		handle_touch_frame_libin(event, &dev->touch);
+		break;
+	case LIBINPUT_EVENT_TABLET_TOOL_AXIS:
+		handle_tablet_tool_axis_libin(event, &dev->tablet);
+		break;
+	case LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY:
+		handle_tablet_tool_proximity_libin(event, &dev->tablet);
+		break;
+	case LIBINPUT_EVENT_TABLET_TOOL_TIP:
+		handle_tablet_tool_tip_libin(event, &dev->tablet);
+		break;
+	case LIBINPUT_EVENT_TABLET_TOOL_BUTTON:
+		handle_tablet_tool_button_libin(event, &dev->tablet);
+		break;
+	case LIBINPUT_EVENT_TABLET_PAD_BUTTON:
+		handle_tablet_pad_button_libin(event, &dev->tablet_pad);
+		break;
+	case LIBINPUT_EVENT_TABLET_PAD_RING:
+		handle_tablet_pad_ring_libin(event, &dev->tablet_pad);
+		break;
+	case LIBINPUT_EVENT_TABLET_PAD_STRIP:
+		handle_tablet_pad_strip_libin(event, &dev->tablet_pad);
+		break;
+	case LIBINPUT_EVENT_SWITCH_TOGGLE:
+		handle_switch_toggle_libin(event, &dev->switch_device);
+		break;
+	case LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN:
+		handle_pointer_swipe_begin_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE:
+		handle_pointer_swipe_update_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_GESTURE_SWIPE_END:
+		handle_pointer_swipe_end_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_GESTURE_PINCH_BEGIN:
+		handle_pointer_pinch_begin_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_GESTURE_PINCH_UPDATE:
+		handle_pointer_pinch_update_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_GESTURE_PINCH_END:
+		handle_pointer_pinch_end_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_GESTURE_HOLD_BEGIN:
+		handle_pointer_hold_begin_libin(event, &dev->pointer);
+		break;
+	case LIBINPUT_EVENT_GESTURE_HOLD_END:
+		handle_pointer_hold_end_libin(event, &dev->pointer);
+		break;
+	default:
+		fprintf(stderr, "Unknown libinput event %d", event_type);
+		break;
+	}
+}
+
+bool button_state_from_libinput(enum libinput_button_state state, enum wlr_button_state *out) {
+	switch (state) {
+	case LIBINPUT_BUTTON_STATE_RELEASED:
+		*out = WLR_BUTTON_RELEASED;
+		return true;
+	case LIBINPUT_BUTTON_STATE_PRESSED:
+		*out = WLR_BUTTON_PRESSED;
+		return true;
+	}
+	return false;
+}
+
+struct wyo_libinput_input_device *device_from_keyboard_libin(
+		struct wlr_keyboard *kb) {
+	assert(kb->impl == &libinput_keyboard_impl);
+
+	struct wyo_libinput_input_device *dev = wl_container_of(kb, dev, keyboard);
+	return dev;
+}
+
+static void keyboard_set_leds_libin_kb(struct wlr_keyboard *wlr_kb, uint32_t leds) {
+	struct wyo_libinput_input_device *dev = device_from_keyboard_libin(wlr_kb);
+	libinput_device_led_update(dev->handle, leds);
+}
+
+const struct wlr_keyboard_impl libinput_keyboard_impl = {
+	.name = "libinput-keyboard",
+	.led_update = keyboard_set_leds_libin_kb
+};
+
+void init_device_keyboard(struct wyo_libinput_input_device *dev) {
+	const char *name = get_libinput_device_name(dev->handle);
+	struct wlr_keyboard *wlr_kb = &dev->keyboard;
+	wlr_keyboard_init(wlr_kb, &libinput_keyboard_impl, name);
+
+	libinput_device_led_update(dev->handle, 0);
+}
+
+static bool key_state_from_libinput_libin_kb(enum libinput_key_state state, enum wl_keyboard_key_state *out) {
+	switch (state) {
+	case LIBINPUT_KEY_STATE_RELEASED:
+		*out = WL_KEYBOARD_KEY_STATE_RELEASED;
+		return true;
+	case LIBINPUT_KEY_STATE_PRESSED:
+		*out = WL_KEYBOARD_KEY_STATE_PRESSED;
+		return true;
+	}
+	return false;
+}
+
+void handle_keyboard_key_libin(struct libinput_event *event,
+		struct wlr_keyboard *kb) {
+	struct libinput_event_keyboard *kbevent =
+		libinput_event_get_keyboard_event(event);
+	struct wlr_keyboard_key_event wlr_event = {
+		.time_msec = usec_to_msec(libinput_event_keyboard_get_time_usec(kbevent)),
+		.keycode = libinput_event_keyboard_get_key(kbevent),
+		.update_state = true,
+	};
+	if (!key_state_from_libinput_libin_kb(libinput_event_keyboard_get_key_state(kbevent), &wlr_event.state)) {
+		fprintf(stderr, "Unhandled libinput key state");
+		return;
+	}
+	wlr_keyboard_notify_key(kb, &wlr_event);
+}
+
+const struct wlr_pointer_impl libinput_pointer_impl = {
+	.name = "libinput-pointer",
+};
+
+void init_device_pointer(struct wyo_libinput_input_device *dev) {
+	const char *name = get_libinput_device_name(dev->handle);
+	struct wlr_pointer *wlr_pointer = &dev->pointer;
+	wlr_pointer_init(wlr_pointer, &libinput_pointer_impl, name);
+}
+
+struct wyo_libinput_input_device *device_from_pointer_libin(
+		struct wlr_pointer *wlr_pointer) {
+	assert(wlr_pointer->impl == &libinput_pointer_impl);
+
+	struct wyo_libinput_input_device *dev =
+		wl_container_of(wlr_pointer, dev, pointer);
+	return dev;
+}
+
+void handle_pointer_motion_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_pointer *pevent =
+		libinput_event_get_pointer_event(event);
+	struct wlr_pointer_motion_event wlr_event = {
+		.pointer = pointer,
+		.time_msec = usec_to_msec(libinput_event_pointer_get_time_usec(pevent)),
+		.delta_x = libinput_event_pointer_get_dx(pevent),
+		.delta_y = libinput_event_pointer_get_dy(pevent),
+		.unaccel_dx = libinput_event_pointer_get_dx_unaccelerated(pevent),
+		.unaccel_dy = libinput_event_pointer_get_dy_unaccelerated(pevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.motion, &wlr_event);
+	wl_signal_emit_mutable(&pointer->events.frame, pointer);
+}
+
+void handle_pointer_motion_abs_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_pointer *pevent =
+		libinput_event_get_pointer_event(event);
+	struct wlr_pointer_motion_absolute_event wlr_event = {
+		.pointer = pointer,
+		.time_msec = usec_to_msec(libinput_event_pointer_get_time_usec(pevent)),
+		.x = libinput_event_pointer_get_absolute_x_transformed(pevent, 1),
+		.y = libinput_event_pointer_get_absolute_y_transformed(pevent, 1),
+	};
+	wl_signal_emit_mutable(&pointer->events.motion_absolute, &wlr_event);
+	wl_signal_emit_mutable(&pointer->events.frame, pointer);
+}
+
+static bool pointer_button_state_from_libinput_libin_ptr(enum libinput_button_state state,
+		enum wl_pointer_button_state *out) {
+	switch (state) {
+	case LIBINPUT_BUTTON_STATE_PRESSED:
+		*out = WL_POINTER_BUTTON_STATE_PRESSED;
+		return true;
+	case LIBINPUT_BUTTON_STATE_RELEASED:
+		*out = WL_POINTER_BUTTON_STATE_RELEASED;
+		return true;
+	}
+	return false;
+}
+
+static bool axis_source_from_libinput_libin_ptr(enum libinput_pointer_axis_source source,
+		enum wl_pointer_axis_source *out) {
+	switch (source) {
+	case LIBINPUT_POINTER_AXIS_SOURCE_WHEEL:
+		*out = WL_POINTER_AXIS_SOURCE_WHEEL;
+		return true;
+	case LIBINPUT_POINTER_AXIS_SOURCE_FINGER:
+		*out = WL_POINTER_AXIS_SOURCE_FINGER;
+		return true;
+	case LIBINPUT_POINTER_AXIS_SOURCE_CONTINUOUS:
+		*out = WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+		return true;
+	case LIBINPUT_POINTER_AXIS_SOURCE_WHEEL_TILT:
+		*out = WL_POINTER_AXIS_SOURCE_WHEEL_TILT;
+		return true;
+	}
+	return false;
+}
+
+void handle_pointer_button_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_pointer *pevent =
+		libinput_event_get_pointer_event(event);
+	struct wlr_pointer_button_event wlr_event = {
+		.pointer = pointer,
+		.time_msec = usec_to_msec(libinput_event_pointer_get_time_usec(pevent)),
+		.button = libinput_event_pointer_get_button(pevent),
+	};
+	if (!pointer_button_state_from_libinput_libin_ptr(libinput_event_pointer_get_button_state(pevent),
+			&wlr_event.state)) {
+		fprintf(stderr, "Unhandled libinput button state");
+		return;
+	}
+	wlr_pointer_notify_button(pointer, &wlr_event);
+	wl_signal_emit_mutable(&pointer->events.frame, pointer);
+}
+
+void handle_pointer_axis_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_pointer *pevent =
+		libinput_event_get_pointer_event(event);
+	struct wlr_pointer_axis_event wlr_event = {
+		.pointer = pointer,
+		.time_msec = usec_to_msec(libinput_event_pointer_get_time_usec(pevent)),
+	};
+	if (!axis_source_from_libinput_libin_ptr(libinput_event_pointer_get_axis_source(pevent), &wlr_event.source)) {
+		fprintf(stderr, "Unhandled libinput pointer axis source");
+		return;
+	}
+	const enum libinput_pointer_axis axes[] = {
+		LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL,
+		LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL,
+	};
+	for (size_t i = 0; i < sizeof(axes) / sizeof(axes[0]); ++i) {
+		if (!libinput_event_pointer_has_axis(pevent, axes[i])) {
+			continue;
+		}
+
+		switch (axes[i]) {
+		case LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL:
+			wlr_event.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL;
+			break;
+		case LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL:
+			wlr_event.orientation = WL_POINTER_AXIS_HORIZONTAL_SCROLL;
+			break;
+		}
+		wlr_event.delta =
+			libinput_event_pointer_get_axis_value(pevent, axes[i]);
+		wlr_event.delta_discrete =
+			libinput_event_pointer_get_axis_value_discrete(pevent, axes[i]);
+		wlr_event.delta_discrete *= WLR_POINTER_AXIS_DISCRETE_STEP;
+		wlr_event.relative_direction = WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL;
+		if (libinput_device_config_scroll_get_natural_scroll_enabled(libinput_event_get_device(event))) {
+			wlr_event.relative_direction = WL_POINTER_AXIS_RELATIVE_DIRECTION_INVERTED;
+		}
+		wl_signal_emit_mutable(&pointer->events.axis, &wlr_event);
+	}
+	wl_signal_emit_mutable(&pointer->events.frame, pointer);
+}
+
+void handle_pointer_axis_value120_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer, enum wl_pointer_axis_source source) {
+	struct libinput_event_pointer *pevent =
+		libinput_event_get_pointer_event(event);
+	struct wlr_pointer_axis_event wlr_event = {
+		.pointer = pointer,
+		.time_msec = usec_to_msec(libinput_event_pointer_get_time_usec(pevent)),
+		.source = source,
+	};
+
+	const enum libinput_pointer_axis axes[] = {
+		LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL,
+		LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL,
+	};
+	for (size_t i = 0; i < sizeof(axes) / sizeof(axes[0]); ++i) {
+		if (!libinput_event_pointer_has_axis(pevent, axes[i])) {
+			continue;
+		}
+		switch (axes[i]) {
+		case LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL:
+			wlr_event.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL;
+			break;
+		case LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL:
+			wlr_event.orientation = WL_POINTER_AXIS_HORIZONTAL_SCROLL;
+			break;
+		}
+		wlr_event.delta =
+			libinput_event_pointer_get_scroll_value(pevent, axes[i]);
+		if (source == WL_POINTER_AXIS_SOURCE_WHEEL) {
+			wlr_event.delta_discrete =
+				libinput_event_pointer_get_scroll_value_v120(pevent, axes[i]);
+		}
+		wl_signal_emit_mutable(&pointer->events.axis, &wlr_event);
+	}
+	wl_signal_emit_mutable(&pointer->events.frame, pointer);
+}
+
+void handle_pointer_swipe_begin_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_gesture *gevent =
+		libinput_event_get_gesture_event(event);
+	struct wlr_pointer_swipe_begin_event wlr_event = {
+		.pointer = pointer,
+		.time_msec =
+			usec_to_msec(libinput_event_gesture_get_time_usec(gevent)),
+		.fingers = libinput_event_gesture_get_finger_count(gevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.swipe_begin, &wlr_event);
+}
+
+void handle_pointer_swipe_update_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_gesture *gevent =
+		libinput_event_get_gesture_event(event);
+	struct wlr_pointer_swipe_update_event wlr_event = {
+		.pointer = pointer,
+		.time_msec =
+			usec_to_msec(libinput_event_gesture_get_time_usec(gevent)),
+		.fingers = libinput_event_gesture_get_finger_count(gevent),
+		.dx = libinput_event_gesture_get_dx(gevent),
+		.dy = libinput_event_gesture_get_dy(gevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.swipe_update, &wlr_event);
+}
+
+void handle_pointer_swipe_end_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_gesture *gevent =
+		libinput_event_get_gesture_event(event);
+	struct wlr_pointer_swipe_end_event wlr_event = {
+		.pointer = pointer,
+		.time_msec =
+			usec_to_msec(libinput_event_gesture_get_time_usec(gevent)),
+		.cancelled = libinput_event_gesture_get_cancelled(gevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.swipe_end, &wlr_event);
+}
+
+void handle_pointer_pinch_begin_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_gesture *gevent =
+		libinput_event_get_gesture_event(event);
+	struct wlr_pointer_pinch_begin_event wlr_event = {
+		.pointer = pointer,
+		.time_msec =
+			usec_to_msec(libinput_event_gesture_get_time_usec(gevent)),
+		.fingers = libinput_event_gesture_get_finger_count(gevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.pinch_begin, &wlr_event);
+}
+
+void handle_pointer_pinch_update_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_gesture *gevent =
+		libinput_event_get_gesture_event(event);
+	struct wlr_pointer_pinch_update_event wlr_event = {
+		.pointer = pointer,
+		.time_msec =
+			usec_to_msec(libinput_event_gesture_get_time_usec(gevent)),
+		.fingers = libinput_event_gesture_get_finger_count(gevent),
+		.dx = libinput_event_gesture_get_dx(gevent),
+		.dy = libinput_event_gesture_get_dy(gevent),
+		.scale = libinput_event_gesture_get_scale(gevent),
+		.rotation = libinput_event_gesture_get_angle_delta(gevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.pinch_update, &wlr_event);
+}
+
+void handle_pointer_pinch_end_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_gesture *gevent =
+		libinput_event_get_gesture_event(event);
+	struct wlr_pointer_pinch_end_event wlr_event = {
+		.pointer = pointer,
+		.time_msec =
+			usec_to_msec(libinput_event_gesture_get_time_usec(gevent)),
+		.cancelled = libinput_event_gesture_get_cancelled(gevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.pinch_end, &wlr_event);
+}
+
+void handle_pointer_hold_begin_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_gesture *gevent =
+		libinput_event_get_gesture_event(event);
+	struct wlr_pointer_hold_begin_event wlr_event = {
+		.pointer = pointer,
+		.time_msec =
+			usec_to_msec(libinput_event_gesture_get_time_usec(gevent)),
+		.fingers = libinput_event_gesture_get_finger_count(gevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.hold_begin, &wlr_event);
+}
+
+void handle_pointer_hold_end_libin(struct libinput_event *event,
+		struct wlr_pointer *pointer) {
+	struct libinput_event_gesture *gevent =
+		libinput_event_get_gesture_event(event);
+	struct wlr_pointer_hold_end_event wlr_event = {
+		.pointer = pointer,
+		.time_msec =
+			usec_to_msec(libinput_event_gesture_get_time_usec(gevent)),
+		.cancelled = libinput_event_gesture_get_cancelled(gevent),
+	};
+	wl_signal_emit_mutable(&pointer->events.hold_end, &wlr_event);
+}
+
+const struct wlr_switch_impl libinput_switch_impl = {
+	.name = "libinput-switch",
+};
+
+void init_device_switch(struct wyo_libinput_input_device *dev) {
+	const char *name = get_libinput_device_name(dev->handle);
+	struct wlr_switch *wlr_switch = &dev->switch_device;
+	wlr_switch_init(wlr_switch, &libinput_switch_impl, name);
+}
+
+struct wyo_libinput_input_device *device_from_switch_libin(
+		struct wlr_switch *wlr_switch) {
+	assert(wlr_switch->impl == &libinput_switch_impl);
+
+	struct wyo_libinput_input_device *dev =
+		wl_container_of(wlr_switch, dev, switch_device);
+	return dev;
+}
+
+static bool switch_type_from_libinput_libin_sw(enum libinput_switch type, enum wlr_switch_type *out) {
+	switch (type) {
+	case LIBINPUT_SWITCH_LID:
+		*out = WLR_SWITCH_TYPE_LID;
+		return true;
+	case LIBINPUT_SWITCH_TABLET_MODE:
+		*out = WLR_SWITCH_TYPE_TABLET_MODE;
+		return true;
+#if HAVE_LIBINPUT_SWITCH_KEYPAD_SLIDE
+	case LIBINPUT_SWITCH_KEYPAD_SLIDE:
+		*out = WLR_SWITCH_TYPE_KEYPAD_SLIDE;
+		return true;
+#endif
+	}
+	return false;
+}
+
+static bool switch_state_from_libinput_libin_sw(enum libinput_switch_state state, enum wlr_switch_state *out) {
+	switch (state) {
+	case LIBINPUT_SWITCH_STATE_OFF:
+		*out = WLR_SWITCH_STATE_OFF;
+		return true;
+	case LIBINPUT_SWITCH_STATE_ON:
+		*out = WLR_SWITCH_STATE_ON;
+		return true;
+	}
+	return false;
+}
+
+void handle_switch_toggle_libin(struct libinput_event *event,
+		struct wlr_switch *wlr_switch) {
+	struct libinput_event_switch *sevent =
+		libinput_event_get_switch_event(event);
+	struct wlr_switch_toggle_event wlr_event = {
+		.time_msec = usec_to_msec(libinput_event_switch_get_time_usec(sevent)),
+	};
+	if (!switch_type_from_libinput_libin_sw(libinput_event_switch_get_switch(sevent), &wlr_event.switch_type)) {
+		fprintf(stderr, "Unhandled libinput switch type");
+		return;
+	}
+	if (!switch_state_from_libinput_libin_sw(libinput_event_switch_get_switch_state(sevent), &wlr_event.switch_state)) {
+		fprintf(stderr, "Unhandled libinput switch state");
+		return;
+	}
+	wl_signal_emit_mutable(&wlr_switch->events.toggle, &wlr_event);
+}
+
+const struct wlr_tablet_pad_impl libinput_tablet_pad_impl = {
+	.name = "libinput-tablet-pad",
+};
+
+static void group_destroy_libin_tp(struct wlr_tablet_pad_group *group) {
+	free(group->buttons);
+	free(group->strips);
+	free(group->rings);
+	free(group);
+}
+
+static void add_pad_group_from_libinput_libin_tp(struct wlr_tablet_pad *pad,
+		struct libinput_device *device, unsigned int index) {
+	struct libinput_tablet_pad_mode_group *li_group =
+		libinput_device_tablet_pad_get_mode_group(device, index);
+	struct wlr_tablet_pad_group *group = calloc(1, sizeof(*group));
+	if (!group) {
+		fprintf(stderr, "failed to allocate wlr_tablet_pad_group");
+		return;
+	}
+
+	for (size_t i = 0; i < pad->ring_count; ++i) {
+		if (libinput_tablet_pad_mode_group_has_ring(li_group, i)) {
+			++group->ring_count;
+		}
+	}
+	group->rings = calloc(group->ring_count, sizeof(unsigned int));
+	if (group->rings == NULL) {
+		goto group_fail;
+	}
+
+	size_t ring = 0;
+	for (size_t i = 0; i < pad->ring_count; ++i) {
+		if (libinput_tablet_pad_mode_group_has_ring(li_group, i)) {
+			group->rings[ring++] = i;
+		}
+	}
+
+	for (size_t i = 0; i < pad->strip_count; ++i) {
+		if (libinput_tablet_pad_mode_group_has_strip(li_group, i)) {
+			++group->strip_count;
+		}
+	}
+	group->strips = calloc(group->strip_count, sizeof(unsigned int));
+	if (group->strips == NULL) {
+		goto group_fail;
+	}
+	size_t strip = 0;
+	for (size_t i = 0; i < pad->strip_count; ++i) {
+		if (libinput_tablet_pad_mode_group_has_strip(li_group, i)) {
+			group->strips[strip++] = i;
+		}
+	}
+
+	for (size_t i = 0; i < pad->button_count; ++i) {
+		if (libinput_tablet_pad_mode_group_has_button(li_group, i)) {
+			++group->button_count;
+		}
+	}
+	group->buttons = calloc(group->button_count, sizeof(unsigned int));
+	if (group->buttons == NULL) {
+		goto group_fail;
+	}
+	size_t button = 0;
+	for (size_t i = 0; i < pad->button_count; ++i) {
+		if (libinput_tablet_pad_mode_group_has_button(li_group, i)) {
+			group->buttons[button++] = i;
+		}
+	}
+
+	group->mode_count = libinput_tablet_pad_mode_group_get_num_modes(li_group);
+
+	libinput_tablet_pad_mode_group_ref(li_group);
+
+	wl_list_insert(&pad->groups, &group->link);
+	return;
+
+group_fail:
+	fprintf(stderr, "failed to configure wlr_tablet_pad_group");
+	group_destroy_libin_tp(group);
+}
+
+void init_device_tablet_pad_libin(struct wyo_libinput_input_device *dev) {
+	struct libinput_device *handle = dev->handle;
+	const char *name = get_libinput_device_name(handle);
+	struct wlr_tablet_pad *wlr_tablet_pad = &dev->tablet_pad;
+	wlr_tablet_pad_init(wlr_tablet_pad, &libinput_tablet_pad_impl, name);
+
+	wlr_tablet_pad->button_count =
+		libinput_device_tablet_pad_get_num_buttons(handle);
+	wlr_tablet_pad->ring_count =
+		libinput_device_tablet_pad_get_num_rings(handle);
+	wlr_tablet_pad->strip_count =
+		libinput_device_tablet_pad_get_num_strips(handle);
+
+	struct udev_device *udev = libinput_device_get_udev_device(handle);
+	char **dst = wl_array_add(&wlr_tablet_pad->paths, sizeof(char *));
+	*dst = strdup(udev_device_get_syspath(udev));
+	udev_device_unref(udev);
+
+	int groups = libinput_device_tablet_pad_get_num_mode_groups(handle);
+	for (int i = 0; i < groups; ++i) {
+		add_pad_group_from_libinput_libin_tp(wlr_tablet_pad, handle, i);
+	}
+}
+
+void finish_device_tablet_pad_libin(struct wyo_libinput_input_device *dev) {
+	struct wlr_tablet_pad_group *group, *tmp;
+	wl_list_for_each_safe(group, tmp, &dev->tablet_pad.groups, link) {
+		group_destroy_libin_tp(group);
+	}
+
+	wlr_tablet_pad_finish(&dev->tablet_pad);
+
+	int groups = libinput_device_tablet_pad_get_num_mode_groups(dev->handle);
+	for (int i = 0; i < groups; ++i) {
+		struct libinput_tablet_pad_mode_group *li_group =
+			libinput_device_tablet_pad_get_mode_group(dev->handle, i);
+		libinput_tablet_pad_mode_group_unref(li_group);
+	}
+}
+
+struct wyo_libinput_input_device *device_from_tablet_pad_libin(
+		struct wlr_tablet_pad *wlr_tablet_pad) {
+	assert(wlr_tablet_pad->impl == &libinput_tablet_pad_impl);
+
+	struct wyo_libinput_input_device *dev =
+		wl_container_of(wlr_tablet_pad, dev, tablet_pad);
+	return dev;
+}
+
+void handle_tablet_pad_button_libin(struct libinput_event *event,
+		struct wlr_tablet_pad *tablet_pad) {
+	struct libinput_event_tablet_pad *pevent =
+		libinput_event_get_tablet_pad_event(event);
+	struct wlr_tablet_pad_button_event wlr_event = {
+		.time_msec = usec_to_msec(libinput_event_tablet_pad_get_time_usec(pevent)),
+		.button = libinput_event_tablet_pad_get_button_number(pevent),
+		.mode = libinput_event_tablet_pad_get_mode(pevent),
+		.group = libinput_tablet_pad_mode_group_get_index(
+			libinput_event_tablet_pad_get_mode_group(pevent)),
+	};
+	if (!button_state_from_libinput(libinput_event_tablet_pad_get_button_state(pevent), &wlr_event.state)) {
+		fprintf(stderr, "Unhandled libinput button state");
+		return;
+	}
+	wl_signal_emit_mutable(&tablet_pad->events.button, &wlr_event);
+}
+
+void handle_tablet_pad_ring_libin(struct libinput_event *event,
+		struct wlr_tablet_pad *tablet_pad) {
+	struct libinput_event_tablet_pad *pevent =
+		libinput_event_get_tablet_pad_event(event);
+	struct wlr_tablet_pad_ring_event wlr_event = {
+		.time_msec = usec_to_msec(libinput_event_tablet_pad_get_time_usec(pevent)),
+		.ring = libinput_event_tablet_pad_get_ring_number(pevent),
+		.position = libinput_event_tablet_pad_get_ring_position(pevent),
+		.mode = libinput_event_tablet_pad_get_mode(pevent),
+		.source = WLR_TABLET_PAD_RING_SOURCE_UNKNOWN,
+	};
+	switch (libinput_event_tablet_pad_get_ring_source(pevent)) {
+	case LIBINPUT_TABLET_PAD_RING_SOURCE_UNKNOWN:
+		wlr_event.source = WLR_TABLET_PAD_RING_SOURCE_UNKNOWN;
+		break;
+	case LIBINPUT_TABLET_PAD_RING_SOURCE_FINGER:
+		wlr_event.source = WLR_TABLET_PAD_RING_SOURCE_FINGER;
+		break;
+	}
+	wl_signal_emit_mutable(&tablet_pad->events.ring, &wlr_event);
+}
+
+void handle_tablet_pad_strip_libin(struct libinput_event *event,
+		struct wlr_tablet_pad *tablet_pad) {
+	struct libinput_event_tablet_pad *pevent =
+		libinput_event_get_tablet_pad_event(event);
+	struct wlr_tablet_pad_strip_event wlr_event = {
+		.time_msec = usec_to_msec(libinput_event_tablet_pad_get_time_usec(pevent)),
+		.strip = libinput_event_tablet_pad_get_strip_number(pevent),
+		.position = libinput_event_tablet_pad_get_strip_position(pevent),
+		.mode = libinput_event_tablet_pad_get_mode(pevent),
+		.source = WLR_TABLET_PAD_STRIP_SOURCE_UNKNOWN,
+	};
+	switch (libinput_event_tablet_pad_get_strip_source(pevent)) {
+	case LIBINPUT_TABLET_PAD_STRIP_SOURCE_UNKNOWN:
+		wlr_event.source = WLR_TABLET_PAD_STRIP_SOURCE_UNKNOWN;
+		break;
+	case LIBINPUT_TABLET_PAD_STRIP_SOURCE_FINGER:
+		wlr_event.source = WLR_TABLET_PAD_STRIP_SOURCE_FINGER;
+		break;
+	}
+	wl_signal_emit_mutable(&tablet_pad->events.strip, &wlr_event);
+}
+
+struct tablet_tool {
+	struct wlr_tablet_tool wlr_tool;
+	struct libinput_tablet_tool *handle;
+	struct wl_list link; // wyo_libinput_input_device.tablet_tools
+};
+
+const struct wlr_tablet_impl libinput_tablet_impl = {
+	.name = "libinput-tablet-tool",
+};
+
+struct libinput_tablet_tool *wyo_libinput_get_tablet_tool_handle(
+		struct wlr_tablet_tool *wlr_tablet_tool) {
+
+	struct tablet_tool *tool =
+		wl_container_of(wlr_tablet_tool, tool, wlr_tool);
+
+	assert(tool);
+	return tool->handle;
+}
+
+void init_device_tablet_libin(struct wyo_libinput_input_device *dev) {
+	const char *name = get_libinput_device_name(dev->handle);
+	struct wlr_tablet *wlr_tablet = &dev->tablet;
+	wlr_tablet_init(wlr_tablet, &libinput_tablet_impl, name);
+
+#if HAVE_LIBINPUT_BUSTYPE
+	if (libinput_device_get_id_bustype(dev->handle) == BUS_USB)
+#endif
+	{
+		wlr_tablet->usb_vendor_id = libinput_device_get_id_vendor(dev->handle);
+		wlr_tablet->usb_product_id = libinput_device_get_id_product(dev->handle);
+	}
+
+	libinput_device_get_size(dev->handle, &wlr_tablet->width_mm,
+		&wlr_tablet->height_mm);
+
+	struct udev_device *udev = libinput_device_get_udev_device(dev->handle);
+	char **dst = wl_array_add(&wlr_tablet->paths, sizeof(char *));
+	*dst = strdup(udev_device_get_syspath(udev));
+	udev_device_unref(udev);
+
+	wl_list_init(&dev->tablet_tools);
+}
+
+static void tool_destroy_libin_tt(struct tablet_tool *tool) {
+	wl_signal_emit_mutable(&tool->wlr_tool.events.destroy, &tool->wlr_tool);
+	libinput_tablet_tool_unref(tool->handle);
+	libinput_tablet_tool_set_user_data(tool->handle, NULL);
+	wl_list_remove(&tool->link);
+	free(tool);
+}
+
+void finish_device_tablet_libin(struct wyo_libinput_input_device *dev) {
+	struct tablet_tool *tool, *tmp;
+	wl_list_for_each_safe(tool, tmp, &dev->tablet_tools, link) {
+		tool_destroy_libin_tt(tool);
+	}
+
+	wlr_tablet_finish(&dev->tablet);
+}
+
+struct wyo_libinput_input_device *device_from_tablet_libin(
+		struct wlr_tablet *wlr_tablet) {
+	assert(wlr_tablet->impl == &libinput_tablet_impl);
+
+	struct wyo_libinput_input_device *dev =
+		wl_container_of(wlr_tablet, dev, tablet);
+	return dev;
+}
+
+static bool type_from_libinput_libin_tt(enum libinput_tablet_tool_type type,
+		enum wlr_tablet_tool_type *out) {
+	switch (type) {
+	case LIBINPUT_TABLET_TOOL_TYPE_PEN:
+		*out = WLR_TABLET_TOOL_TYPE_PEN;
+		return true;
+	case LIBINPUT_TABLET_TOOL_TYPE_ERASER:
+		*out = WLR_TABLET_TOOL_TYPE_ERASER;
+		return true;
+	case LIBINPUT_TABLET_TOOL_TYPE_BRUSH:
+		*out = WLR_TABLET_TOOL_TYPE_BRUSH;
+		return true;
+	case LIBINPUT_TABLET_TOOL_TYPE_PENCIL:
+		*out = WLR_TABLET_TOOL_TYPE_PENCIL;
+		return true;
+	case LIBINPUT_TABLET_TOOL_TYPE_AIRBRUSH:
+		*out = WLR_TABLET_TOOL_TYPE_AIRBRUSH;
+		return true;
+	case LIBINPUT_TABLET_TOOL_TYPE_MOUSE:
+		*out = WLR_TABLET_TOOL_TYPE_MOUSE;
+		return true;
+	case LIBINPUT_TABLET_TOOL_TYPE_LENS:
+		*out = WLR_TABLET_TOOL_TYPE_LENS;
+		return true;
+	case LIBINPUT_TABLET_TOOL_TYPE_TOTEM:
+		*out = WLR_TABLET_TOOL_TYPE_TOTEM;
+		return true;
+	}
+	return false;
+}
+
+static bool proximity_state_from_libinput_libin_tt(enum libinput_tablet_tool_proximity_state state,
+		enum wlr_tablet_tool_proximity_state *out) {
+	switch (state) {
+	case LIBINPUT_TABLET_TOOL_PROXIMITY_STATE_OUT:
+		*out = WLR_TABLET_TOOL_PROXIMITY_OUT;
+		return true;
+	case LIBINPUT_TABLET_TOOL_PROXIMITY_STATE_IN:
+		*out = WLR_TABLET_TOOL_PROXIMITY_IN;
+		return true;
+	}
+	return false;
+}
+
+static bool tip_state_from_libinput_libin_tt(enum libinput_tablet_tool_tip_state state,
+		enum wlr_tablet_tool_tip_state *out) {
+	switch (state) {
+	case LIBINPUT_TABLET_TOOL_TIP_UP:
+		*out = WLR_TABLET_TOOL_TIP_UP;
+		return true;
+	case LIBINPUT_TABLET_TOOL_TIP_DOWN:
+		*out = WLR_TABLET_TOOL_TIP_DOWN;
+		return true;
+	}
+	return false;
+}
+
+static struct tablet_tool *get_tablet_tool_libin_tt(
+		struct wyo_libinput_input_device *dev,
+		struct libinput_tablet_tool *libinput_tool) {
+	struct tablet_tool *tool =
+		libinput_tablet_tool_get_user_data(libinput_tool);
+	if (tool) {
+		return tool;
+	}
+
+	enum wlr_tablet_tool_type type;
+	if (!type_from_libinput_libin_tt(libinput_tablet_tool_get_type(libinput_tool), &type)) {
+		fprintf(stderr, "Unhandled libinput tablet tool type");
+		return NULL;
+	}
+
+	tool = calloc(1, sizeof(*tool));
+	if (tool == NULL) {
+		fprintf(stderr, "failed to allocate wyo_libinput_tablet_tool");
+		return NULL;
+	}
+
+	tool->wlr_tool.type = type;
+	tool->wlr_tool.hardware_serial =
+		libinput_tablet_tool_get_serial(libinput_tool);
+	tool->wlr_tool.hardware_wacom =
+		libinput_tablet_tool_get_tool_id(libinput_tool);
+
+	tool->wlr_tool.pressure = libinput_tablet_tool_has_pressure(libinput_tool);
+	tool->wlr_tool.distance = libinput_tablet_tool_has_distance(libinput_tool);
+	tool->wlr_tool.tilt = libinput_tablet_tool_has_tilt(libinput_tool);
+	tool->wlr_tool.rotation = libinput_tablet_tool_has_rotation(libinput_tool);
+	tool->wlr_tool.slider = libinput_tablet_tool_has_slider(libinput_tool);
+	tool->wlr_tool.wheel = libinput_tablet_tool_has_wheel(libinput_tool);
+
+	wl_signal_init(&tool->wlr_tool.events.destroy);
+
+	tool->handle = libinput_tablet_tool_ref(libinput_tool);
+	libinput_tablet_tool_set_user_data(libinput_tool, tool);
+
+	wl_list_insert(&dev->tablet_tools, &tool->link);
+	return tool;
+}
+
+void handle_tablet_tool_axis_libin(struct libinput_event *event,
+		struct wlr_tablet *wlr_tablet) {
+	struct libinput_event_tablet_tool *tevent =
+		libinput_event_get_tablet_tool_event(event);
+	struct wyo_libinput_input_device *dev = device_from_tablet_libin(wlr_tablet);
+	struct tablet_tool *tool =
+		get_tablet_tool_libin_tt(dev, libinput_event_tablet_tool_get_tool(tevent));
+
+	struct wlr_tablet_tool_axis_event wlr_event = {
+		.tablet = wlr_tablet,
+		.tool = &tool->wlr_tool,
+		.time_msec = usec_to_msec(libinput_event_tablet_tool_get_time_usec(tevent)),
+	};
+	if (libinput_event_tablet_tool_x_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_X;
+		wlr_event.x = libinput_event_tablet_tool_get_x_transformed(tevent, 1);
+		wlr_event.dx = libinput_event_tablet_tool_get_dx(tevent);
+	}
+	if (libinput_event_tablet_tool_y_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_Y;
+		wlr_event.y = libinput_event_tablet_tool_get_y_transformed(tevent, 1);
+		wlr_event.dy = libinput_event_tablet_tool_get_dy(tevent);
+	}
+	if (libinput_event_tablet_tool_pressure_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_PRESSURE;
+		wlr_event.pressure = libinput_event_tablet_tool_get_pressure(tevent);
+	}
+	if (libinput_event_tablet_tool_distance_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_DISTANCE;
+		wlr_event.distance = libinput_event_tablet_tool_get_distance(tevent);
+	}
+	if (libinput_event_tablet_tool_tilt_x_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_TILT_X;
+		wlr_event.tilt_x = libinput_event_tablet_tool_get_tilt_x(tevent);
+	}
+	if (libinput_event_tablet_tool_tilt_y_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_TILT_Y;
+		wlr_event.tilt_y = libinput_event_tablet_tool_get_tilt_y(tevent);
+	}
+	if (libinput_event_tablet_tool_rotation_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_ROTATION;
+		wlr_event.rotation = libinput_event_tablet_tool_get_rotation(tevent);
+	}
+	if (libinput_event_tablet_tool_slider_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_SLIDER;
+		wlr_event.slider = libinput_event_tablet_tool_get_slider_position(tevent);
+	}
+	if (libinput_event_tablet_tool_wheel_has_changed(tevent)) {
+		wlr_event.updated_axes |= WLR_TABLET_TOOL_AXIS_WHEEL;
+		wlr_event.wheel_delta = libinput_event_tablet_tool_get_wheel_delta(tevent);
+	}
+	wl_signal_emit_mutable(&wlr_tablet->events.axis, &wlr_event);
+}
+
+void handle_tablet_tool_proximity_libin(struct libinput_event *event,
+		struct wlr_tablet *wlr_tablet) {
+	struct libinput_event_tablet_tool *tevent =
+		libinput_event_get_tablet_tool_event(event);
+	struct wyo_libinput_input_device *dev = device_from_tablet_libin(wlr_tablet);
+	struct tablet_tool *tool =
+		get_tablet_tool_libin_tt(dev, libinput_event_tablet_tool_get_tool(tevent));
+
+	struct wlr_tablet_tool_proximity_event wlr_event = {
+		.tablet = wlr_tablet,
+		.tool = &tool->wlr_tool,
+		.time_msec = usec_to_msec(libinput_event_tablet_tool_get_time_usec(tevent)),
+		.x = libinput_event_tablet_tool_get_x_transformed(tevent, 1),
+		.y = libinput_event_tablet_tool_get_y_transformed(tevent, 1),
+	};
+
+	if (!proximity_state_from_libinput_libin_tt(libinput_event_tablet_tool_get_proximity_state(tevent),
+			&wlr_event.state)) {
+		fprintf(stderr, "Unhandled libinput tablet tool proximity state");
+		return;
+	}
+
+	wl_signal_emit_mutable(&wlr_tablet->events.proximity, &wlr_event);
+
+	if (libinput_event_tablet_tool_get_proximity_state(tevent) ==
+			LIBINPUT_TABLET_TOOL_PROXIMITY_STATE_IN) {
+		handle_tablet_tool_axis_libin(event, wlr_tablet);
+	}
+
+	// If the tool is not unique, libinput will not find it again after the
+	// proximity out, so we should destroy it
+	if (!libinput_tablet_tool_is_unique(tool->handle)
+			&& libinput_event_tablet_tool_get_proximity_state(tevent) ==
+			LIBINPUT_TABLET_TOOL_PROXIMITY_STATE_OUT) {
+		// The tool isn't unique, it can't be on multiple tablets
+		tool_destroy_libin_tt(tool);
+	}
+}
+
+void handle_tablet_tool_tip_libin(struct libinput_event *event,
+		struct wlr_tablet *wlr_tablet) {
+	handle_tablet_tool_axis_libin(event, wlr_tablet);
+	struct libinput_event_tablet_tool *tevent =
+		libinput_event_get_tablet_tool_event(event);
+	struct wyo_libinput_input_device *dev = device_from_tablet_libin(wlr_tablet);
+	struct tablet_tool *tool =
+		get_tablet_tool_libin_tt(dev, libinput_event_tablet_tool_get_tool(tevent));
+
+	struct wlr_tablet_tool_tip_event wlr_event = {
+		.tablet = wlr_tablet,
+		.tool = &tool->wlr_tool,
+		.time_msec = usec_to_msec(libinput_event_tablet_tool_get_time_usec(tevent)),
+		.x = libinput_event_tablet_tool_get_x_transformed(tevent, 1),
+		.y = libinput_event_tablet_tool_get_y_transformed(tevent, 1),
+	};
+
+	if (!tip_state_from_libinput_libin_tt(libinput_event_tablet_tool_get_tip_state(tevent), &wlr_event.state)) {
+		fprintf(stderr, "Unhandled libinput tablet tool tip state");
+		return;
+	}
+
+	wl_signal_emit_mutable(&wlr_tablet->events.tip, &wlr_event);
+}
+
+void handle_tablet_tool_button_libin(struct libinput_event *event,
+		struct wlr_tablet *wlr_tablet) {
+	handle_tablet_tool_axis_libin(event, wlr_tablet);
+	struct libinput_event_tablet_tool *tevent =
+		libinput_event_get_tablet_tool_event(event);
+	struct wyo_libinput_input_device *dev = device_from_tablet_libin(wlr_tablet);
+	struct tablet_tool *tool =
+		get_tablet_tool_libin_tt(dev, libinput_event_tablet_tool_get_tool(tevent));
+
+	struct wlr_tablet_tool_button_event wlr_event = {
+		.tablet = wlr_tablet,
+		.tool = &tool->wlr_tool,
+		.time_msec = usec_to_msec(libinput_event_tablet_tool_get_time_usec(tevent)),
+		.button = libinput_event_tablet_tool_get_button(tevent),
+	};
+
+	if (!button_state_from_libinput(libinput_event_tablet_tool_get_button_state(tevent), &wlr_event.state)) {
+		fprintf(stderr, "Unhandled libinput button state");
+		return;
+	}
+
+	wl_signal_emit_mutable(&wlr_tablet->events.button, &wlr_event);
+}
+
+const struct wlr_touch_impl libinput_touch_impl = {
+	.name = "libinput-touch",
+};
+
+void init_device_touch(struct wyo_libinput_input_device *dev) {
+	const char *name = get_libinput_device_name(dev->handle);
+	struct wlr_touch *wlr_touch = &dev->touch;
+	wlr_touch_init(wlr_touch, &libinput_touch_impl, name);
+
+	libinput_device_get_size(dev->handle, &wlr_touch->width_mm,
+		&wlr_touch->height_mm);
+}
+
+struct wyo_libinput_input_device *device_from_touch_libin(
+		struct wlr_touch *wlr_touch) {
+	assert(wlr_touch->impl == &libinput_touch_impl);
+
+	struct wyo_libinput_input_device *dev =
+		wl_container_of(wlr_touch, dev, touch);
+	return dev;
+}
+
+void handle_touch_down_libin(struct libinput_event *event,
+		struct wlr_touch *touch) {
+	struct libinput_event_touch *tevent =
+		libinput_event_get_touch_event(event);
+	struct wlr_touch_down_event wlr_event = { 0 };
+	wlr_event.touch = touch;
+	wlr_event.time_msec =
+		usec_to_msec(libinput_event_touch_get_time_usec(tevent));
+	wlr_event.touch_id = libinput_event_touch_get_seat_slot(tevent);
+	wlr_event.x = libinput_event_touch_get_x_transformed(tevent, 1);
+	wlr_event.y = libinput_event_touch_get_y_transformed(tevent, 1);
+	wl_signal_emit_mutable(&touch->events.down, &wlr_event);
+}
+
+void handle_touch_up_libin(struct libinput_event *event,
+		struct wlr_touch *touch) {
+	struct libinput_event_touch *tevent =
+		libinput_event_get_touch_event(event);
+	struct wlr_touch_up_event wlr_event = {
+		.touch = touch,
+		.time_msec = usec_to_msec(libinput_event_touch_get_time_usec(tevent)),
+		.touch_id = libinput_event_touch_get_seat_slot(tevent),
+	};
+	wl_signal_emit_mutable(&touch->events.up, &wlr_event);
+}
+
+void handle_touch_motion_libin(struct libinput_event *event,
+		struct wlr_touch *touch) {
+	struct libinput_event_touch *tevent =
+		libinput_event_get_touch_event(event);
+	struct wlr_touch_motion_event wlr_event = {
+		.touch = touch,
+		.time_msec = usec_to_msec(libinput_event_touch_get_time_usec(tevent)),
+		.touch_id = libinput_event_touch_get_seat_slot(tevent),
+		.x = libinput_event_touch_get_x_transformed(tevent, 1),
+		.y = libinput_event_touch_get_y_transformed(tevent, 1),
+	};
+	wl_signal_emit_mutable(&touch->events.motion, &wlr_event);
+}
+
+void handle_touch_cancel_libin(struct libinput_event *event,
+		struct wlr_touch *touch) {
+	struct libinput_event_touch *tevent =
+		libinput_event_get_touch_event(event);
+	struct wlr_touch_cancel_event wlr_event = {
+		.touch = touch,
+		.time_msec = usec_to_msec(libinput_event_touch_get_time_usec(tevent)),
+		.touch_id = libinput_event_touch_get_seat_slot(tevent),
+	};
+	wl_signal_emit_mutable(&touch->events.cancel, &wlr_event);
+}
+
+void handle_touch_frame_libin(struct libinput_event *event,
+		struct wlr_touch *touch) {
+	wl_signal_emit_mutable(&touch->events.frame, NULL);
 }
 
 #pragma GCC diagnostic pop
