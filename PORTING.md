@@ -302,3 +302,15 @@ noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
   ported sockets.c path creates/listens on a different socket than
   /tmp/.X11-unix/X<display> that clients use. Next: compare
   wyo_xwayland_socket_create behavior with the previous wlroots one.
+
+## Update 24 - runtime assert root cause
+
+The Xwayland client connects and maps, then the WM aborts:
+  types/wlr_compositor.c:664: wlr_surface_from_resource assert.
+This file/line is libwlroots' copy. Callers still in libwlroots that
+the WM uses: wlr_linux_dmabuf_v1 (Xwayland binds it for DRI3),
+wlr_server_decoration, wlr_session_lock_v1. Any of them validating a
+surface created by OUR compositor asserts.
+Next required port: wlr_linux_dmabuf_v1 (renderer-coupled: dmabuf
+feedback/allocator) - that is the last surface-resource consumer on
+the Xwayland path.
