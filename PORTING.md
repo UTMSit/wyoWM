@@ -357,3 +357,14 @@ a wlroots module used internally by the renderer/backend path, or a
 surface resource validated by a code path we have not identified.
 Debug approach next: build with -g, get a backtrace from the abort
 (coredump/gdb) instead of guessing.
+
+## Update 29 - assert caller identified
+
+Running the same scenario against the unstripped wlroots build gave:
+  #5 wlr_surface_from_resource (wlr_compositor.c:664)
+  #6 linux_dmabuf_get_surface_feedback (wlr_linux_dmabuf_v1.c:759)
+So Xwayland's zwp_linux_dmabuf feedback request is the surface-resource
+consumer. The earlier "disproved" bisect was wrong (the disable edit
+did not take effect in that build).
+Next: port wlr_linux_dmabuf_v1 (and its feedback) to the in-tree core,
+or route its surface lookup to our type.
