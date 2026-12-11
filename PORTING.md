@@ -824,3 +824,20 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   called wyo_renderer_init_wl_display (creates it, wlroots-style)
   and wyo_linux_dmabuf_v1_create_with_renderer directly. Removed
   the direct call; list_globals now shows it once. Harness 5/5.
+
+## Update 57 - flag A/B on hardware GL; dead-code survey
+
+- Hardware-GL -Os vs -O3 (same code, 5 alternating pairs,
+  sandbox on RX 570): Os median 0.237 ms mean 0.416; O3 median
+  0.314 ms mean 0.400; paired wins Os 2, O3 3. No measurable
+  difference; -Os kept (29.5% smaller stripped).
+- Dead-code survey: --gc-sections build discarded nothing
+  (LTO already eliminates unreferenced code; gc build is larger
+  due to section alignment, as measured in Update 50).
+  Symbol-size accounting on the current binary: Wayland backend
+  ~21 KB (kept - real nested-session feature), DRM backend
+  ~14 KB by name patterns (undercount due to LTO clones),
+  libinput ~7 KB, GLES2-named ~7 KB. Largest single items are
+  all live (main, X11 event handling, PNP now packed).
+  No further demonstrably-dead chunks found; remaining size is
+  working code.
