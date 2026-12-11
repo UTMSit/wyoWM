@@ -709,3 +709,19 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Next: trimming unused ported code, controlled timing A/B
   (release binary, repeated medians), X11 backend if ever needed,
   tablet manager + surface-state protocol globals.
+
+## Update 50 - controlled timing A/B and -Os adoption
+
+- A/B (release binaries, headless+gles2-software sandbox,
+  alternating order, 5 runs each, 240 frames): old libwlroots-era
+  (26b63e1) avg values 0.377/0.253/0.307/0.285/0.430 -> median
+  0.307 ms. New in-tree (master) 0.215/0.470/0.273/0.249/0.309 ->
+  median 0.273 ms. Ranges overlap heavily; no regression, point
+  estimate favors new, not statistically significant at n=5.
+- --gc-sections test: stripped 1,086,000 B vs 1,081,904 B baseline
+  (larger) - rejected.
+- -Os adopted: stripped 762,776 B vs 1,081,904 B at -O3 (-29.5%).
+  -Oz measured 754,584 B (only -1.1% more) - rejected.
+  Spot timing alternating 3 pairs: -O3 medians [0.644,0.206,0.373]
+  -> 0.373 ms; -Os [0.247,0.211,0.208] -> 0.211 ms. Software-GL
+  bound harness; no -Os regression observed.
