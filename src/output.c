@@ -5564,7 +5564,7 @@ static struct wyo_cursor_device *cursor_device_create(
 
 	switch (device->type) {
 	case WLR_INPUT_DEVICE_POINTER:;
-		struct wlr_pointer *pointer = wlr_pointer_from_input_device(device);
+		struct wlr_pointer *pointer = wyo_pointer_from_input_device(device);
 
 		wl_signal_add(&pointer->events.motion, &c_device->motion);
 		c_device->motion.notify = handle_pointer_motion;
@@ -5608,7 +5608,7 @@ static struct wyo_cursor_device *cursor_device_create(
 
 		break;
 	case WLR_INPUT_DEVICE_TOUCH:;
-		struct wlr_touch *touch = wlr_touch_from_input_device(device);
+		struct wlr_touch *touch = wyo_touch_from_input_device(device);
 
 		wl_signal_add(&touch->events.motion, &c_device->touch_motion);
 		c_device->touch_motion.notify = handle_touch_motion;
@@ -5627,7 +5627,7 @@ static struct wyo_cursor_device *cursor_device_create(
 
 		break;
 	case WLR_INPUT_DEVICE_TABLET:;
-		struct wlr_tablet *tablet = wlr_tablet_from_input_device(device);
+		struct wlr_tablet *tablet = wyo_tablet_from_input_device(device);
 
 		wl_signal_add(&tablet->events.tip, &c_device->tablet_tool_tip);
 		c_device->tablet_tool_tip.notify = handle_tablet_tool_tip;

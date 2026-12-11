@@ -629,3 +629,18 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Next: input-device types (wlr_input_device/keyboard/pointer/
   switch/touch/tablet* init/finish/from_*), wayland+x11 backends,
   protocol stragglers, xcursor-manager; then drop libwlroots.
+
+## Update 45 - input device types ported
+
+- types/{wlr_input_device,wlr_keyboard,wlr_pointer,wlr_switch,
+  wlr_touch,wlr_tablet_tool,wlr_tablet_pad}.c and util/set.c
+  ported into src/input.c/.h (wyo_keyboard_*/wyo_pointer_*/
+  wyo_switch_*/wyo_touch_*/wyo_tablet_*/wyo_input_device_*).
+- Note: broad regex renames damaged struct tags in input.h/view.c
+  during this step; recovered from HEAD and re-applied only
+  function-name renames. wyowm 1,177,184 B; wlr_* 52 -> 29.
+- Next: wayland backend, protocol stragglers (ext-workspace,
+  cursor-shape, color-manager/representation, alpha-modifier,
+  linux-drm-syncobj-v1 surface state, image-description),
+  wlr_dmabuf_attributes_finish, wlr_log_get_verbosity,
+  xcursor-manager; then drop libwlroots from UMK.

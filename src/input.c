@@ -1,4 +1,5 @@
 #include "input.h"
+#include <sys/mman.h>
 #include "server.h"
 #include "view.h"
 #include "output.h"
@@ -1050,7 +1051,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 
     uint32_t modifiers = 0;
     if (server->active_keyboard) {
-        modifiers = wlr_keyboard_get_modifiers(server->active_keyboard);
+        modifiers = wyo_keyboard_get_modifiers(server->active_keyboard);
     }
 
     bool super_pressed = (modifiers & WLR_MODIFIER_LOGO) != 0;
@@ -1367,7 +1368,7 @@ static void handle_key(struct wl_listener *listener, void *data) {
     bool handled = false;
 
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-        uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard->wlr_keyboard);
+        uint32_t modifiers = wyo_keyboard_get_modifiers(keyboard->wlr_keyboard);
 
         const xkb_keysym_t *syms = NULL;
         int nsyms = 0;
@@ -1509,7 +1510,7 @@ void input_reload_keymaps(Server *server) {
 
     Keyboard *kb;
     wl_list_for_each(kb, &server->keyboards, link) {
-        wlr_keyboard_set_keymap(kb->wlr_keyboard, keymap);
+        wyo_keyboard_set_keymap(kb->wlr_keyboard, keymap);
     }
 
     xkb_keymap_unref(server->xkb_keymap);
@@ -1521,7 +1522,7 @@ static Keyboard *keyboard_create(Server *server, struct wlr_input_device *device
 
     keyboard->server = server;
     keyboard->device = device;
-    keyboard->wlr_keyboard = wlr_keyboard_from_input_device(device);
+    keyboard->wlr_keyboard = wyo_keyboard_from_input_device(device);
 
     if (!keyboard->wlr_keyboard) {
         free(keyboard);
@@ -1536,10 +1537,10 @@ static Keyboard *keyboard_create(Server *server, struct wlr_input_device *device
         return NULL;
     }
 
-    /* wlr_keyboard_set_keymap() takes its own reference. */
-    wlr_keyboard_set_keymap(keyboard->wlr_keyboard, server->xkb_keymap);
+    /* wyo_keyboard_set_keymap() takes its own reference. */
+    wyo_keyboard_set_keymap(keyboard->wlr_keyboard, server->xkb_keymap);
 
-    wlr_keyboard_set_repeat_info(keyboard->wlr_keyboard, 25, 600);
+    wyo_keyboard_set_repeat_info(keyboard->wlr_keyboard, 25, 600);
 
     keyboard->key.notify = handle_key;
     wl_signal_add(&keyboard->wlr_keyboard->events.key, &keyboard->key);
@@ -9770,7 +9771,7 @@ void wyo_input_method_keyboard_grab_v2_set_keyboard(
 
 	if (keyboard) {
 		if (keyboard_grab->keyboard == NULL ||
-				!wlr_keyboard_keymaps_match(keyboard_grab->keyboard->keymap,
+				!wyo_keyboard_keymaps_match(keyboard_grab->keyboard->keymap,
 				keyboard->keymap)) {
 			// Only send keymap if it changed, otherwise if the input-method
 			// client sent back the same keymap with virtual-keyboard, it would
@@ -10022,6 +10023,622 @@ struct wyo_input_method_manager_v2 *wyo_input_method_manager_v2_create(
 	wl_display_add_destroy_listener(display, &im_manager->display_destroy);
 
 	return im_manager;
+}
+
+#pragma GCC diagnostic pop
+
+/* Input device types, ported in-tree from wlroots 0.20.2 (MIT). */
+
+/* Small utilities used by the input-device port. */
+static int64_t get_current_time_msec(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+ssize_t set_add(uint32_t values[], size_t *len, size_t cap, uint32_t target) {
+	for (uint32_t i = 0; i < *len; ++i) {
+		if (values[i] == target) {
+			return i;
+		}
+	}
+	if (*len == cap) {
+		return -1;
+	}
+	values[*len] = target;
+	return (*len)++;
+}
+
+ssize_t set_remove(uint32_t values[], size_t *len, size_t cap, uint32_t target) { (void)cap;
+	for (uint32_t i = 0; i < *len; ++i) {
+		if (values[i] == target) {
+			--(*len);
+			values[i] = values[*len];
+			return i;
+		}
+	}
+	return -1;
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+void wyo_input_device_init(struct wlr_input_device *dev,
+		enum wlr_input_device_type type, const char *name) {
+	*dev = (struct wlr_input_device){
+		.type = type,
+		.name = name ? strdup(name) : NULL,
+	};
+
+	wl_signal_init(&dev->events.destroy);
+}
+
+void wyo_input_device_finish(struct wlr_input_device *wlr_device) {
+	if (!wlr_device) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&wlr_device->events.destroy, wlr_device);
+
+	assert(wl_list_empty(&wlr_device->events.destroy.listener_list));
+
+	free(wlr_device->name);
+}
+
+struct wlr_keyboard *wyo_keyboard_from_input_device(
+		struct wlr_input_device *input_device) {
+	assert(input_device->type == WLR_INPUT_DEVICE_KEYBOARD);
+	return wl_container_of(input_device, (struct wlr_keyboard *)NULL, base);
+}
+
+void keyboard_led_update(struct wlr_keyboard *keyboard) {
+	if (keyboard->xkb_state == NULL) {
+		return;
+	}
+
+	uint32_t leds = 0;
+	for (uint32_t i = 0; i < WLR_LED_COUNT; ++i) {
+		if (xkb_state_led_index_is_active(keyboard->xkb_state,
+				keyboard->led_indexes[i])) {
+			leds |= (1 << i);
+		}
+	}
+	wyo_keyboard_led_update(keyboard, leds);
+}
+
+/**
+ * Update the modifier state of the wlr-keyboard. Returns true if the modifier
+ * state changed.
+ */
+bool keyboard_modifier_update(struct wlr_keyboard *keyboard) {
+	if (keyboard->xkb_state == NULL) {
+		return false;
+	}
+
+	xkb_mod_mask_t depressed = xkb_state_serialize_mods(keyboard->xkb_state,
+		XKB_STATE_MODS_DEPRESSED);
+	xkb_mod_mask_t latched = xkb_state_serialize_mods(keyboard->xkb_state,
+		XKB_STATE_MODS_LATCHED);
+	xkb_mod_mask_t locked = xkb_state_serialize_mods(keyboard->xkb_state,
+		XKB_STATE_MODS_LOCKED);
+	xkb_layout_index_t group = xkb_state_serialize_layout(keyboard->xkb_state,
+		XKB_STATE_LAYOUT_EFFECTIVE);
+	if (depressed == keyboard->modifiers.depressed &&
+			latched == keyboard->modifiers.latched &&
+			locked == keyboard->modifiers.locked &&
+			group == keyboard->modifiers.group) {
+		return false;
+	}
+
+	keyboard->modifiers.depressed = depressed;
+	keyboard->modifiers.latched = latched;
+	keyboard->modifiers.locked = locked;
+	keyboard->modifiers.group = group;
+
+	return true;
+}
+
+void keyboard_key_update(struct wlr_keyboard *keyboard,
+		struct wlr_keyboard_key_event *event) {
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		set_add(keyboard->keycodes, &keyboard->num_keycodes,
+			WLR_KEYBOARD_KEYS_CAP, event->keycode);
+	}
+	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		set_remove(keyboard->keycodes, &keyboard->num_keycodes,
+			WLR_KEYBOARD_KEYS_CAP, event->keycode);
+	}
+
+	assert(keyboard->num_keycodes <= WLR_KEYBOARD_KEYS_CAP);
+}
+
+void wyo_keyboard_notify_modifiers(struct wlr_keyboard *keyboard,
+		uint32_t mods_depressed, uint32_t mods_latched, uint32_t mods_locked,
+		uint32_t group) {
+	if (keyboard->xkb_state == NULL) {
+		if (keyboard->modifiers.depressed != mods_depressed ||
+				keyboard->modifiers.latched != mods_latched ||
+				keyboard->modifiers.locked != mods_locked ||
+				keyboard->modifiers.group != group) {
+			keyboard->modifiers.depressed = mods_depressed;
+			keyboard->modifiers.latched = mods_latched;
+			keyboard->modifiers.locked = mods_locked;
+			keyboard->modifiers.group = group;
+			wl_signal_emit_mutable(&keyboard->events.modifiers, keyboard);
+		}
+		return;
+	}
+	xkb_state_update_mask(keyboard->xkb_state, mods_depressed, mods_latched,
+		mods_locked, 0, 0, group);
+
+	bool updated = keyboard_modifier_update(keyboard);
+	if (updated) {
+		wl_signal_emit_mutable(&keyboard->events.modifiers, keyboard);
+	}
+
+	keyboard_led_update(keyboard);
+}
+
+void wyo_keyboard_notify_key(struct wlr_keyboard *keyboard,
+		struct wlr_keyboard_key_event *event) {
+	keyboard_key_update(keyboard, event);
+	wl_signal_emit_mutable(&keyboard->events.key, event);
+
+	if (keyboard->xkb_state == NULL) {
+		return;
+	}
+
+	if (event->update_state) {
+		uint32_t keycode = event->keycode + 8;
+		xkb_state_update_key(keyboard->xkb_state, keycode,
+			event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? XKB_KEY_DOWN : XKB_KEY_UP);
+	}
+
+	bool updated = keyboard_modifier_update(keyboard);
+	if (updated) {
+		wl_signal_emit_mutable(&keyboard->events.modifiers, keyboard);
+	}
+
+	keyboard_led_update(keyboard);
+}
+
+void wyo_keyboard_init(struct wlr_keyboard *kb,
+		const struct wlr_keyboard_impl *impl, const char *name) {
+	*kb = (struct wlr_keyboard){
+		.impl = impl,
+		.keymap_fd = -1,
+
+		// Sane defaults
+		.repeat_info.rate = 25,
+		.repeat_info.delay = 600,
+	};
+	wyo_input_device_init(&kb->base, WLR_INPUT_DEVICE_KEYBOARD, name);
+
+	wl_signal_init(&kb->events.key);
+	wl_signal_init(&kb->events.modifiers);
+	wl_signal_init(&kb->events.keymap);
+	wl_signal_init(&kb->events.repeat_info);
+}
+
+static void keyboard_unset_keymap_kbd(struct wlr_keyboard *kb) {
+	xkb_keymap_unref(kb->keymap);
+	kb->keymap = NULL;
+	xkb_state_unref(kb->xkb_state);
+	kb->xkb_state = NULL;
+	free(kb->keymap_string);
+	kb->keymap_string = NULL;
+	kb->keymap_size = 0;
+	if (kb->keymap_fd >= 0) {
+		close(kb->keymap_fd);
+	}
+	kb->keymap_fd = -1;
+}
+
+void wyo_keyboard_finish(struct wlr_keyboard *kb) {
+	/* Release pressed keys */
+	int64_t time_msec = get_current_time_msec();
+	while (kb->num_keycodes > 0) {
+		struct wlr_keyboard_key_event event = {
+			.time_msec = time_msec,
+			.keycode = kb->keycodes[kb->num_keycodes - 1],
+			.update_state = false,
+			.state = WL_KEYBOARD_KEY_STATE_RELEASED,
+		};
+		wyo_keyboard_notify_key(kb, &event);  // updates num_keycodes
+	}
+
+	wyo_input_device_finish(&kb->base);
+
+	assert(wl_list_empty(&kb->events.key.listener_list));
+	assert(wl_list_empty(&kb->events.modifiers.listener_list));
+	assert(wl_list_empty(&kb->events.keymap.listener_list));
+	assert(wl_list_empty(&kb->events.repeat_info.listener_list));
+
+	keyboard_unset_keymap_kbd(kb);
+}
+
+void wyo_keyboard_led_update(struct wlr_keyboard *kb, uint32_t leds) {
+	if (kb->leds == leds) {
+		return;
+	}
+
+	kb->leds = leds;
+
+	if (kb->impl && kb->impl->led_update) {
+		kb->impl->led_update(kb, leds);
+	}
+}
+
+bool wyo_keyboard_set_keymap(struct wlr_keyboard *kb, struct xkb_keymap *keymap) {
+	if (keymap == NULL) {
+		keyboard_unset_keymap_kbd(kb);
+		wl_signal_emit_mutable(&kb->events.keymap, kb);
+		return true;
+	}
+
+	struct xkb_state *xkb_state = xkb_state_new(keymap);
+	if (xkb_state == NULL) {
+		fprintf(stderr, "Failed to create XKB state");
+		return false;
+	}
+
+	char *keymap_str = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
+	if (keymap_str == NULL) {
+		fprintf(stderr, "Failed to get string version of keymap");
+		goto error_xkb_state;
+	}
+	size_t keymap_size = strlen(keymap_str) + 1;
+
+	int rw_fd = -1, ro_fd = -1;
+	if (!allocate_shm_file_pair(keymap_size, &rw_fd, &ro_fd)) {
+		fprintf(stderr, "Failed to allocate shm file for keymap");
+		goto error_keymap_str;
+	}
+
+	void *dst = mmap(NULL, keymap_size, PROT_READ | PROT_WRITE, MAP_SHARED, rw_fd, 0);
+	close(rw_fd);
+	if (dst == MAP_FAILED) {
+		fprintf(stderr, "mmap failed");
+		close(ro_fd);
+		goto error_keymap_str;
+	}
+
+	memcpy(dst, keymap_str, keymap_size);
+	munmap(dst, keymap_size);
+
+	keyboard_unset_keymap_kbd(kb);
+	kb->keymap = xkb_keymap_ref(keymap);
+	kb->xkb_state = xkb_state;
+	kb->keymap_string = keymap_str;
+	kb->keymap_size = keymap_size;
+	kb->keymap_fd = ro_fd;
+
+	const char *led_names[WLR_LED_COUNT] = {
+		XKB_LED_NAME_NUM,
+		XKB_LED_NAME_CAPS,
+		XKB_LED_NAME_SCROLL,
+		XKB_LED_NAME_COMPOSE,
+		XKB_LED_NAME_KANA,
+	};
+	for (size_t i = 0; i < WLR_LED_COUNT; ++i) {
+		kb->led_indexes[i] = xkb_map_led_get_index(kb->keymap, led_names[i]);
+	}
+
+	const char *mod_names[WLR_MODIFIER_COUNT] = {
+		XKB_MOD_NAME_SHIFT,
+		XKB_MOD_NAME_CAPS,
+		XKB_MOD_NAME_CTRL, // "Control"
+		XKB_MOD_NAME_ALT, // "Mod1"
+		XKB_MOD_NAME_NUM, // "Mod2"
+		"Mod3",
+		XKB_MOD_NAME_LOGO, // "Mod4"
+		"Mod5",
+	};
+	// TODO: there's also "Ctrl", "Alt"?
+	for (size_t i = 0; i < WLR_MODIFIER_COUNT; ++i) {
+		kb->mod_indexes[i] = xkb_map_mod_get_index(kb->keymap, mod_names[i]);
+	}
+
+	for (size_t i = 0; i < kb->num_keycodes; ++i) {
+		xkb_keycode_t keycode = kb->keycodes[i] + 8;
+		xkb_state_update_key(kb->xkb_state, keycode, XKB_KEY_DOWN);
+	}
+
+	keyboard_modifier_update(kb);
+
+	wl_signal_emit_mutable(&kb->events.keymap, kb);
+
+	return true;
+
+error_keymap_str:
+	free(keymap_str);
+error_xkb_state:
+	xkb_state_unref(xkb_state);
+	return false;
+}
+
+void wyo_keyboard_set_repeat_info(struct wlr_keyboard *kb, int32_t rate,
+		int32_t delay) {
+	if (kb->repeat_info.rate == rate && kb->repeat_info.delay == delay) {
+		return;
+	}
+	kb->repeat_info.rate = rate;
+	kb->repeat_info.delay = delay;
+	wl_signal_emit_mutable(&kb->events.repeat_info, kb);
+}
+
+uint32_t wyo_keyboard_get_modifiers(struct wlr_keyboard *kb) {
+	xkb_mod_mask_t mask = kb->modifiers.depressed | kb->modifiers.latched;
+	uint32_t modifiers = 0;
+	for (size_t i = 0; i < WLR_MODIFIER_COUNT; ++i) {
+		if (kb->mod_indexes[i] != XKB_MOD_INVALID &&
+				(mask & (1 << kb->mod_indexes[i]))) {
+			modifiers |= (1 << i);
+		}
+	}
+	return modifiers;
+}
+
+bool wyo_keyboard_keymaps_match(struct xkb_keymap *km1,
+		struct xkb_keymap *km2) {
+	if (!km1 && !km2) {
+		return true;
+	}
+	if (!km1 || !km2) {
+		return false;
+	}
+	char *km1_str = xkb_keymap_get_as_string(km1, XKB_KEYMAP_FORMAT_TEXT_V1);
+	char *km2_str = xkb_keymap_get_as_string(km2, XKB_KEYMAP_FORMAT_TEXT_V1);
+	bool result = strcmp(km1_str, km2_str) == 0;
+	free(km1_str);
+	free(km2_str);
+	return result;
+}
+
+uint32_t wyo_keyboard_keysym_to_pointer_button(xkb_keysym_t keysym) {
+	switch (keysym) {
+	case XKB_KEY_Pointer_Button1:
+		return BTN_LEFT;
+	case XKB_KEY_Pointer_Button2:
+		return BTN_MIDDLE;
+	case XKB_KEY_Pointer_Button3:
+		return BTN_RIGHT;
+	default:
+		return 0;
+	}
+}
+
+void wyo_keyboard_keysym_to_pointer_motion(xkb_keysym_t keysym, int *dx, int *dy) {
+	*dx = 0;
+	switch (keysym) {
+	case XKB_KEY_Pointer_Right:
+	case XKB_KEY_Pointer_DownRight:
+	case XKB_KEY_Pointer_UpRight:
+		*dx = 1;
+		break;
+	case XKB_KEY_Pointer_Left:
+	case XKB_KEY_Pointer_DownLeft:
+	case XKB_KEY_Pointer_UpLeft:
+		*dx = -1;
+		break;
+	}
+
+	*dy = 0;
+	switch (keysym) {
+	case XKB_KEY_Pointer_Down:
+	case XKB_KEY_Pointer_DownLeft:
+	case XKB_KEY_Pointer_DownRight:
+		*dy = 1;
+		break;
+	case XKB_KEY_Pointer_Up:
+	case XKB_KEY_Pointer_UpLeft:
+	case XKB_KEY_Pointer_UpRight:
+		*dy = -1;
+		break;
+	}
+}
+
+struct wlr_pointer *wyo_pointer_from_input_device(
+		struct wlr_input_device *input_device) {
+	assert(input_device->type == WLR_INPUT_DEVICE_POINTER);
+	return wl_container_of(input_device, (struct wlr_pointer *)NULL, base);
+}
+
+void wyo_pointer_init(struct wlr_pointer *pointer,
+		const struct wlr_pointer_impl *impl, const char *name) {
+	*pointer = (struct wlr_pointer){
+		.impl = impl,
+	};
+	wyo_input_device_init(&pointer->base, WLR_INPUT_DEVICE_POINTER, name);
+
+	wl_signal_init(&pointer->events.motion);
+	wl_signal_init(&pointer->events.motion_absolute);
+	wl_signal_init(&pointer->events.button);
+	wl_signal_init(&pointer->events.axis);
+	wl_signal_init(&pointer->events.frame);
+	wl_signal_init(&pointer->events.swipe_begin);
+	wl_signal_init(&pointer->events.swipe_update);
+	wl_signal_init(&pointer->events.swipe_end);
+	wl_signal_init(&pointer->events.pinch_begin);
+	wl_signal_init(&pointer->events.pinch_update);
+	wl_signal_init(&pointer->events.pinch_end);
+	wl_signal_init(&pointer->events.hold_begin);
+	wl_signal_init(&pointer->events.hold_end);
+}
+
+void wyo_pointer_finish(struct wlr_pointer *pointer) {
+	int64_t time_msec = get_current_time_msec();
+	while (pointer->button_count > 0) {
+		struct wlr_pointer_button_event event = {
+			.pointer = pointer,
+			.time_msec = time_msec,
+			.button = pointer->buttons[pointer->button_count - 1],
+			.state = WL_POINTER_BUTTON_STATE_RELEASED,
+		};
+		wyo_pointer_notify_button(pointer, &event);
+	}
+
+	wyo_input_device_finish(&pointer->base);
+
+	assert(wl_list_empty(&pointer->events.motion.listener_list));
+	assert(wl_list_empty(&pointer->events.motion_absolute.listener_list));
+	assert(wl_list_empty(&pointer->events.button.listener_list));
+	assert(wl_list_empty(&pointer->events.axis.listener_list));
+	assert(wl_list_empty(&pointer->events.frame.listener_list));
+	assert(wl_list_empty(&pointer->events.swipe_begin.listener_list));
+	assert(wl_list_empty(&pointer->events.swipe_update.listener_list));
+	assert(wl_list_empty(&pointer->events.swipe_end.listener_list));
+	assert(wl_list_empty(&pointer->events.pinch_begin.listener_list));
+	assert(wl_list_empty(&pointer->events.pinch_update.listener_list));
+	assert(wl_list_empty(&pointer->events.pinch_end.listener_list));
+	assert(wl_list_empty(&pointer->events.hold_begin.listener_list));
+	assert(wl_list_empty(&pointer->events.hold_end.listener_list));
+
+	free(pointer->output_name);
+}
+
+void wyo_pointer_notify_button(struct wlr_pointer *pointer,
+		struct wlr_pointer_button_event *event) {
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		set_add(pointer->buttons, &pointer->button_count,
+			WLR_POINTER_BUTTONS_CAP, event->button);
+	} else {
+		set_remove(pointer->buttons, &pointer->button_count,
+			WLR_POINTER_BUTTONS_CAP, event->button);
+	}
+
+	wl_signal_emit_mutable(&pointer->events.button, event);
+}
+
+struct wlr_switch *wyo_switch_from_input_device(
+		struct wlr_input_device *input_device) {
+	assert(input_device->type == WLR_INPUT_DEVICE_SWITCH);
+	return wl_container_of(input_device, (struct wlr_switch *)NULL, base);
+}
+
+void wyo_switch_init(struct wlr_switch *switch_device,
+		const struct wlr_switch_impl *impl, const char *name) {
+	*switch_device = (struct wlr_switch){
+		.impl = impl,
+	};
+	wyo_input_device_init(&switch_device->base, WLR_INPUT_DEVICE_SWITCH, name);
+
+	wl_signal_init(&switch_device->events.toggle);
+}
+
+void wyo_switch_finish(struct wlr_switch *switch_device) {
+	wyo_input_device_finish(&switch_device->base);
+
+	assert(wl_list_empty(&switch_device->events.toggle.listener_list));
+}
+
+struct wlr_touch *wyo_touch_from_input_device(
+		struct wlr_input_device *input_device) {
+	assert(input_device->type == WLR_INPUT_DEVICE_TOUCH);
+	return wl_container_of(input_device, (struct wlr_touch *)NULL, base);
+}
+
+void wyo_touch_init(struct wlr_touch *touch,
+		const struct wlr_touch_impl *impl, const char *name) {
+	*touch = (struct wlr_touch){
+		.impl = impl,
+	};
+	wyo_input_device_init(&touch->base, WLR_INPUT_DEVICE_TOUCH, name);
+
+	wl_signal_init(&touch->events.down);
+	wl_signal_init(&touch->events.up);
+	wl_signal_init(&touch->events.motion);
+	wl_signal_init(&touch->events.cancel);
+	wl_signal_init(&touch->events.frame);
+}
+
+void wyo_touch_finish(struct wlr_touch *touch) {
+	wyo_input_device_finish(&touch->base);
+
+	assert(wl_list_empty(&touch->events.down.listener_list));
+	assert(wl_list_empty(&touch->events.up.listener_list));
+	assert(wl_list_empty(&touch->events.motion.listener_list));
+	assert(wl_list_empty(&touch->events.cancel.listener_list));
+	assert(wl_list_empty(&touch->events.frame.listener_list));
+
+	free(touch->output_name);
+}
+
+struct wlr_tablet *wyo_tablet_from_input_device(
+		struct wlr_input_device *input_device) {
+	assert(input_device->type == WLR_INPUT_DEVICE_TABLET);
+	return wl_container_of(input_device, (struct wlr_tablet *)NULL, base);
+}
+
+void wyo_tablet_init(struct wlr_tablet *tablet,
+		const struct wlr_tablet_impl *impl, const char *name) {
+	*tablet = (struct wlr_tablet){
+		.impl = impl,
+	};
+	wyo_input_device_init(&tablet->base, WLR_INPUT_DEVICE_TABLET, name);
+
+	wl_signal_init(&tablet->events.axis);
+	wl_signal_init(&tablet->events.proximity);
+	wl_signal_init(&tablet->events.tip);
+	wl_signal_init(&tablet->events.button);
+
+	wl_array_init(&tablet->paths);
+}
+
+void wyo_tablet_finish(struct wlr_tablet *tablet) {
+	wyo_input_device_finish(&tablet->base);
+
+	assert(wl_list_empty(&tablet->events.axis.listener_list));
+	assert(wl_list_empty(&tablet->events.proximity.listener_list));
+	assert(wl_list_empty(&tablet->events.tip.listener_list));
+	assert(wl_list_empty(&tablet->events.button.listener_list));
+
+	char **path_ptr;
+	wl_array_for_each(path_ptr, &tablet->paths) {
+		free(*path_ptr);
+	}
+	wl_array_release(&tablet->paths);
+}
+
+struct wlr_tablet_pad *wyo_tablet_pad_from_input_device(
+		struct wlr_input_device *input_device) {
+	assert(input_device->type == WLR_INPUT_DEVICE_TABLET_PAD);
+	return wl_container_of(input_device, (struct wlr_tablet_pad *)NULL, base);
+}
+
+void wyo_tablet_pad_init(struct wlr_tablet_pad *pad,
+		const struct wlr_tablet_pad_impl *impl, const char *name) {
+	*pad = (struct wlr_tablet_pad){
+		.impl = impl,
+	};
+	wyo_input_device_init(&pad->base, WLR_INPUT_DEVICE_TABLET_PAD, name);
+
+	wl_signal_init(&pad->events.button);
+	wl_signal_init(&pad->events.ring);
+	wl_signal_init(&pad->events.strip);
+	wl_signal_init(&pad->events.attach_tablet);
+
+	wl_list_init(&pad->groups);
+	wl_array_init(&pad->paths);
+}
+
+void wyo_tablet_pad_finish(struct wlr_tablet_pad *pad) {
+	wyo_input_device_finish(&pad->base);
+
+	assert(wl_list_empty(&pad->events.button.listener_list));
+	assert(wl_list_empty(&pad->events.ring.listener_list));
+	assert(wl_list_empty(&pad->events.strip.listener_list));
+	assert(wl_list_empty(&pad->events.attach_tablet.listener_list));
+
+	char **path_ptr;
+	wl_array_for_each(path_ptr, &pad->paths) {
+		free(*path_ptr);
+	}
+	wl_array_release(&pad->paths);
+
+	/* TODO: wyo_tablet_pad should own its wyo_tablet_pad_group */
+	if (!wl_list_empty(&pad->groups)) {
+		fprintf(stderr, "wyo_tablet_pad groups is not empty");
+	}
 }
 
 #pragma GCC diagnostic pop

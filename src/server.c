@@ -12935,22 +12935,22 @@ struct libinput_device *wyo_libinput_get_device_handle(
 	struct wyo_libinput_input_device *dev = NULL;
 	switch (wlr_dev->type) {
 	case WLR_INPUT_DEVICE_KEYBOARD:
-		dev = device_from_keyboard_libin(wlr_keyboard_from_input_device(wlr_dev));
+		dev = device_from_keyboard_libin(wyo_keyboard_from_input_device(wlr_dev));
 		break;
 	case WLR_INPUT_DEVICE_POINTER:
-		dev = device_from_pointer_libin(wlr_pointer_from_input_device(wlr_dev));
+		dev = device_from_pointer_libin(wyo_pointer_from_input_device(wlr_dev));
 		break;
 	case WLR_INPUT_DEVICE_SWITCH:
-		dev = device_from_switch_libin(wlr_switch_from_input_device(wlr_dev));
+		dev = device_from_switch_libin(wyo_switch_from_input_device(wlr_dev));
 		break;
 	case WLR_INPUT_DEVICE_TOUCH:
-		dev = device_from_touch_libin(wlr_touch_from_input_device(wlr_dev));
+		dev = device_from_touch_libin(wyo_touch_from_input_device(wlr_dev));
 		break;
 	case WLR_INPUT_DEVICE_TABLET:
-		dev = device_from_tablet_libin(wlr_tablet_from_input_device(wlr_dev));
+		dev = device_from_tablet_libin(wyo_tablet_from_input_device(wlr_dev));
 		break;
 	case WLR_INPUT_DEVICE_TABLET_PAD:
-		dev = device_from_tablet_pad_libin(wlr_tablet_pad_from_input_device(wlr_dev));
+		dev = device_from_tablet_pad_libin(wyo_tablet_pad_from_input_device(wlr_dev));
 		break;
 	}
 
@@ -12974,16 +12974,16 @@ const char *get_libinput_device_name(struct libinput_device *device) {
 
 void destroy_libinput_input_device(struct wyo_libinput_input_device *dev) {
 	if (dev->keyboard.impl) {
-		wlr_keyboard_finish(&dev->keyboard);
+		wyo_keyboard_finish(&dev->keyboard);
 	}
 	if (dev->pointer.impl) {
-		wlr_pointer_finish(&dev->pointer);
+		wyo_pointer_finish(&dev->pointer);
 	}
 	if (dev->switch_device.impl) {
-		wlr_switch_finish(&dev->switch_device);
+		wyo_switch_finish(&dev->switch_device);
 	}
 	if (dev->touch.impl) {
-		wlr_touch_finish(&dev->touch);
+		wyo_touch_finish(&dev->touch);
 	}
 	if (dev->tablet.impl) {
 		finish_device_tablet_libin(dev);
@@ -12997,25 +12997,25 @@ void destroy_libinput_input_device(struct wyo_libinput_input_device *dev) {
 	free(dev);
 }
 
-bool wlr_input_device_is_libinput(struct wlr_input_device *wlr_dev) {
+bool wyo_input_device_is_libinput(struct wlr_input_device *wlr_dev) {
 	switch (wlr_dev->type) {
 	case WLR_INPUT_DEVICE_KEYBOARD:
-		return wlr_keyboard_from_input_device(wlr_dev)->impl ==
+		return wyo_keyboard_from_input_device(wlr_dev)->impl ==
 			&libinput_keyboard_impl;
 	case WLR_INPUT_DEVICE_POINTER:
-		return wlr_pointer_from_input_device(wlr_dev)->impl ==
+		return wyo_pointer_from_input_device(wlr_dev)->impl ==
 			&libinput_pointer_impl;
 	case WLR_INPUT_DEVICE_TOUCH:
-		return wlr_touch_from_input_device(wlr_dev)->impl ==
+		return wyo_touch_from_input_device(wlr_dev)->impl ==
 			&libinput_touch_impl;
 	case WLR_INPUT_DEVICE_TABLET:
-		return wlr_tablet_from_input_device(wlr_dev)->impl ==
+		return wyo_tablet_from_input_device(wlr_dev)->impl ==
 			&libinput_tablet_impl;
 	case WLR_INPUT_DEVICE_TABLET_PAD:
-		return wlr_tablet_pad_from_input_device(wlr_dev)->impl ==
+		return wyo_tablet_pad_from_input_device(wlr_dev)->impl ==
 			&libinput_tablet_pad_impl;
 	case WLR_INPUT_DEVICE_SWITCH:
-		return wlr_switch_from_input_device(wlr_dev)->impl ==
+		return wyo_switch_from_input_device(wlr_dev)->impl ==
 			&libinput_switch_impl;
 	default:
 		return false;
@@ -13244,7 +13244,7 @@ const struct wlr_keyboard_impl libinput_keyboard_impl = {
 void init_device_keyboard(struct wyo_libinput_input_device *dev) {
 	const char *name = get_libinput_device_name(dev->handle);
 	struct wlr_keyboard *wlr_kb = &dev->keyboard;
-	wlr_keyboard_init(wlr_kb, &libinput_keyboard_impl, name);
+	wyo_keyboard_init(wlr_kb, &libinput_keyboard_impl, name);
 
 	libinput_device_led_update(dev->handle, 0);
 }
@@ -13274,7 +13274,7 @@ void handle_keyboard_key_libin(struct libinput_event *event,
 		fprintf(stderr, "Unhandled libinput key state");
 		return;
 	}
-	wlr_keyboard_notify_key(kb, &wlr_event);
+	wyo_keyboard_notify_key(kb, &wlr_event);
 }
 
 const struct wlr_pointer_impl libinput_pointer_impl = {
@@ -13284,7 +13284,7 @@ const struct wlr_pointer_impl libinput_pointer_impl = {
 void init_device_pointer(struct wyo_libinput_input_device *dev) {
 	const char *name = get_libinput_device_name(dev->handle);
 	struct wlr_pointer *wlr_pointer = &dev->pointer;
-	wlr_pointer_init(wlr_pointer, &libinput_pointer_impl, name);
+	wyo_pointer_init(wlr_pointer, &libinput_pointer_impl, name);
 }
 
 struct wyo_libinput_input_device *device_from_pointer_libin(
@@ -13372,7 +13372,7 @@ void handle_pointer_button_libin(struct libinput_event *event,
 		fprintf(stderr, "Unhandled libinput button state");
 		return;
 	}
-	wlr_pointer_notify_button(pointer, &wlr_event);
+	wyo_pointer_notify_button(pointer, &wlr_event);
 	wl_signal_emit_mutable(&pointer->events.frame, pointer);
 }
 
@@ -13573,7 +13573,7 @@ const struct wlr_switch_impl libinput_switch_impl = {
 void init_device_switch(struct wyo_libinput_input_device *dev) {
 	const char *name = get_libinput_device_name(dev->handle);
 	struct wlr_switch *wlr_switch = &dev->switch_device;
-	wlr_switch_init(wlr_switch, &libinput_switch_impl, name);
+	wyo_switch_init(wlr_switch, &libinput_switch_impl, name);
 }
 
 struct wyo_libinput_input_device *device_from_switch_libin(
@@ -13649,7 +13649,7 @@ static void add_pad_group_from_libinput_libin_tp(struct wlr_tablet_pad *pad,
 		libinput_device_tablet_pad_get_mode_group(device, index);
 	struct wlr_tablet_pad_group *group = calloc(1, sizeof(*group));
 	if (!group) {
-		fprintf(stderr, "failed to allocate wlr_tablet_pad_group");
+		fprintf(stderr, "failed to allocate wyo_tablet_pad_group");
 		return;
 	}
 
@@ -13710,31 +13710,31 @@ static void add_pad_group_from_libinput_libin_tp(struct wlr_tablet_pad *pad,
 	return;
 
 group_fail:
-	fprintf(stderr, "failed to configure wlr_tablet_pad_group");
+	fprintf(stderr, "failed to configure wyo_tablet_pad_group");
 	group_destroy_libin_tp(group);
 }
 
 void init_device_tablet_pad_libin(struct wyo_libinput_input_device *dev) {
 	struct libinput_device *handle = dev->handle;
 	const char *name = get_libinput_device_name(handle);
-	struct wlr_tablet_pad *wlr_tablet_pad = &dev->tablet_pad;
-	wlr_tablet_pad_init(wlr_tablet_pad, &libinput_tablet_pad_impl, name);
+	struct wlr_tablet_pad *wyo_tablet_pad = &dev->tablet_pad;
+	wyo_tablet_pad_init(wyo_tablet_pad, &libinput_tablet_pad_impl, name);
 
-	wlr_tablet_pad->button_count =
+	wyo_tablet_pad->button_count =
 		libinput_device_tablet_pad_get_num_buttons(handle);
-	wlr_tablet_pad->ring_count =
+	wyo_tablet_pad->ring_count =
 		libinput_device_tablet_pad_get_num_rings(handle);
-	wlr_tablet_pad->strip_count =
+	wyo_tablet_pad->strip_count =
 		libinput_device_tablet_pad_get_num_strips(handle);
 
 	struct udev_device *udev = libinput_device_get_udev_device(handle);
-	char **dst = wl_array_add(&wlr_tablet_pad->paths, sizeof(char *));
+	char **dst = wl_array_add(&wyo_tablet_pad->paths, sizeof(char *));
 	*dst = strdup(udev_device_get_syspath(udev));
 	udev_device_unref(udev);
 
 	int groups = libinput_device_tablet_pad_get_num_mode_groups(handle);
 	for (int i = 0; i < groups; ++i) {
-		add_pad_group_from_libinput_libin_tp(wlr_tablet_pad, handle, i);
+		add_pad_group_from_libinput_libin_tp(wyo_tablet_pad, handle, i);
 	}
 }
 
@@ -13744,7 +13744,7 @@ void finish_device_tablet_pad_libin(struct wyo_libinput_input_device *dev) {
 		group_destroy_libin_tp(group);
 	}
 
-	wlr_tablet_pad_finish(&dev->tablet_pad);
+	wyo_tablet_pad_finish(&dev->tablet_pad);
 
 	int groups = libinput_device_tablet_pad_get_num_mode_groups(dev->handle);
 	for (int i = 0; i < groups; ++i) {
@@ -13755,11 +13755,11 @@ void finish_device_tablet_pad_libin(struct wyo_libinput_input_device *dev) {
 }
 
 struct wyo_libinput_input_device *device_from_tablet_pad_libin(
-		struct wlr_tablet_pad *wlr_tablet_pad) {
-	assert(wlr_tablet_pad->impl == &libinput_tablet_pad_impl);
+		struct wlr_tablet_pad *wyo_tablet_pad) {
+	assert(wyo_tablet_pad->impl == &libinput_tablet_pad_impl);
 
 	struct wyo_libinput_input_device *dev =
-		wl_container_of(wlr_tablet_pad, dev, tablet_pad);
+		wl_container_of(wyo_tablet_pad, dev, tablet_pad);
 	return dev;
 }
 
@@ -13836,10 +13836,10 @@ const struct wlr_tablet_impl libinput_tablet_impl = {
 };
 
 struct libinput_tablet_tool *wyo_libinput_get_tablet_tool_handle(
-		struct wlr_tablet_tool *wlr_tablet_tool) {
+		struct wlr_tablet_tool *wyo_tablet_tool) {
 
 	struct tablet_tool *tool =
-		wl_container_of(wlr_tablet_tool, tool, wlr_tool);
+		wl_container_of(wyo_tablet_tool, tool, wlr_tool);
 
 	assert(tool);
 	return tool->handle;
@@ -13848,7 +13848,7 @@ struct libinput_tablet_tool *wyo_libinput_get_tablet_tool_handle(
 void init_device_tablet_libin(struct wyo_libinput_input_device *dev) {
 	const char *name = get_libinput_device_name(dev->handle);
 	struct wlr_tablet *wlr_tablet = &dev->tablet;
-	wlr_tablet_init(wlr_tablet, &libinput_tablet_impl, name);
+	wyo_tablet_init(wlr_tablet, &libinput_tablet_impl, name);
 
 #if HAVE_LIBINPUT_BUSTYPE
 	if (libinput_device_get_id_bustype(dev->handle) == BUS_USB)
@@ -13883,7 +13883,7 @@ void finish_device_tablet_libin(struct wyo_libinput_input_device *dev) {
 		tool_destroy_libin_tt(tool);
 	}
 
-	wlr_tablet_finish(&dev->tablet);
+	wyo_tablet_finish(&dev->tablet);
 }
 
 struct wyo_libinput_input_device *device_from_tablet_libin(
@@ -14144,7 +14144,7 @@ const struct wlr_touch_impl libinput_touch_impl = {
 void init_device_touch(struct wyo_libinput_input_device *dev) {
 	const char *name = get_libinput_device_name(dev->handle);
 	struct wlr_touch *wlr_touch = &dev->touch;
-	wlr_touch_init(wlr_touch, &libinput_touch_impl, name);
+	wyo_touch_init(wlr_touch, &libinput_touch_impl, name);
 
 	libinput_device_get_size(dev->handle, &wlr_touch->width_mm,
 		&wlr_touch->height_mm);

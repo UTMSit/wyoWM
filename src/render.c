@@ -13837,7 +13837,7 @@ static void render_pass_add_texture_pixman_p(struct wlr_render_pass *wlr_pass,
 
 	// Rotate the source size into destination coordinates
 	struct wlr_box src_box_transformed;
-	wlr_box_transform(&src_box_transformed, &src_box, options->transform,
+	wyo_box_transform(&src_box_transformed, &src_box, options->transform,
 		buffer->buffer->width, buffer->buffer->height);
 
 	if (options->transform != WL_OUTPUT_TRANSFORM_NORMAL ||
