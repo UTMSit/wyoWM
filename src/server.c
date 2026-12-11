@@ -476,7 +476,7 @@ static void handle_request_set_cursor_shape(struct wl_listener *listener, void *
         return;
     }
     if (server->xcursor_manager) {
-        const char *name = wlr_cursor_shape_v1_name(event->shape);
+        const char *name = wyo_cursor_shape_v1_name(event->shape);
         const char *fallback_name = cursor_shape_fallback(name);
         if (fallback_name && fallback_name[0]) {
             input_set_cursor(server, fallback_name);
@@ -1184,7 +1184,7 @@ bool server_init(Server *server) {
     wyo_pointer_gestures_v1_create(server->display);
     if (false) wlr_screencopy_manager_v1_create(server->display);
 
-    server->cursor_shape_manager = wlr_cursor_shape_manager_v1_create(server->display, 1);
+    server->cursor_shape_manager = wyo_cursor_shape_manager_v1_create(server->display, 1);
     if (server->cursor_shape_manager) {
         server->request_set_cursor_shape.notify = handle_request_set_cursor_shape;
         wl_signal_add(&server->cursor_shape_manager->events.request_set_shape, &server->request_set_cursor_shape);
@@ -4422,7 +4422,7 @@ noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
 	fprintf(stderr, "Starting Xwayland on :%d", server->display);
 
 	// Closes stdout/stderr depending on log verbosity
-	enum wlr_log_importance verbosity = wlr_log_get_verbosity();
+	enum wlr_log_importance verbosity = wyo_log_get_verbosity();
 	int devnull = open("/dev/null", O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
 	if (devnull < 0) {
 		fprintf(stderr, "XWayland: failed to open /dev/null");
@@ -6376,7 +6376,7 @@ static void read_surface_property(struct wyo_xwm *xwm,
 		read_surface_startup_id(xwm, xsurface, reply);
 	} else if (property == xwm->atoms[NET_WM_WINDOW_OPACITY]) {
 		read_surface_opacity(xwm, xsurface, reply);
-	} else if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+	} else if (wyo_log_get_verbosity() >= WLR_DEBUG) {
 		char *prop_name = xwm_get_atom_name(xwm, property);
 		fprintf(stderr, "unhandled X11 property %" PRIu32 " (%s) for window %" PRIu32,
 			property, prop_name ? prop_name : "(null)", xsurface->window_id);
@@ -6937,7 +6937,7 @@ static void xwm_handle_net_wm_state_message(struct wyo_xwm *xwm,
 			changed = update_state(action, &xsurface->below);
 		} else if (property == xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION]) {
 			changed = update_state(action, &xsurface->demands_attention);
-		} else if (property != XCB_ATOM_NONE && wlr_log_get_verbosity() >= WLR_DEBUG) {
+		} else if (property != XCB_ATOM_NONE && wyo_log_get_verbosity() >= WLR_DEBUG) {
 			char *prop_name = xwm_get_atom_name(xwm, property);
 			fprintf(stderr, "Unhandled NET_WM_STATE property change "
 				"%"PRIu32" (%s)", property, prop_name ? prop_name : "(null)");
@@ -7015,7 +7015,7 @@ static void xwm_handle_wm_protocols_message(struct wyo_xwm *xwm,
 
 		wl_event_source_timer_update(surface->ping_timer, 0);
 		surface->pinging = false;
-	} else if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+	} else if (wyo_log_get_verbosity() >= WLR_DEBUG) {
 		char *type_name = xwm_get_atom_name(xwm, type);
 		fprintf(stderr, "unhandled WM_PROTOCOLS client message %" PRIu32 " (%s)",
 			type, type_name ? type_name : "(null)");
@@ -7157,7 +7157,7 @@ static void xwm_handle_client_message(struct wyo_xwm *xwm,
 	} else if (ev->type == xwm->atoms[WM_CHANGE_STATE]) {
 		xwm_handle_wm_change_state_message(xwm, ev);
 	} else if (!xwm_handle_selection_client_message(xwm, ev) &&
-			wlr_log_get_verbosity() >= WLR_DEBUG) {
+			wyo_log_get_verbosity() >= WLR_DEBUG) {
 		char *type_name = xwm_get_atom_name(xwm, ev->type);
 		fprintf(stderr, "unhandled x11 client message %" PRIu32 " (%s)", ev->type,
 			type_name ? type_name : "(null)");
@@ -9462,7 +9462,7 @@ void xwm_handle_selection_request(struct wyo_xwm *xwm,
 
 	// No xwayland surface focused, deny access to clipboard
 	if (xwm->focus_surface == NULL && !dnd_allowed) {
-		if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+		if (wyo_log_get_verbosity() >= WLR_DEBUG) {
 			char *selection_name = xwm_get_atom_name(xwm, selection->atom);
 			fprintf(stderr, "denying read access to selection %u (%s): "
 				"no xwayland surface focused", selection->atom, selection_name);
@@ -10088,7 +10088,7 @@ static void buffer_destroy(struct wlr_buffer *wlr_buffer) {
 	if (buffer->resource != NULL) {
 		wl_resource_set_user_data(buffer->resource, NULL);
 	}
-	wlr_dmabuf_attributes_finish(&buffer->attributes);
+	wyo_dmabuf_attributes_finish(&buffer->attributes);
 	free(buffer);
 }
 
@@ -10376,7 +10376,7 @@ err_failed:
 			"importing the supplied dmabufs failed");
 	}
 err_out:
-	wlr_dmabuf_attributes_finish(&attribs);
+	wyo_dmabuf_attributes_finish(&attribs);
 }
 
 static void params_create(struct wl_client *client,
@@ -10405,7 +10405,7 @@ static void params_handle_resource_destroy(struct wl_resource *resource) {
 	if (!params) {
 		return;
 	}
-	wlr_dmabuf_attributes_finish(&params->attributes);
+	wyo_dmabuf_attributes_finish(&params->attributes);
 	free(params);
 }
 

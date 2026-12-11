@@ -644,3 +644,23 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   linux-drm-syncobj-v1 surface state, image-description),
   wlr_dmabuf_attributes_finish, wlr_log_get_verbosity,
   xcursor-manager; then drop libwlroots from UMK.
+
+## Update 46 - ext-workspace, cursor-shape, surface-state getters
+
+- types/wlr_ext_workspace_v1.c ported into src/ext_workspace.c
+  (wyo_ext_workspace_*); protocol files generated into src/ with
+  wayland-scanner (ext-workspace-v1, cursor-shape-v1, tablet-v2).
+- types/wlr_cursor_shape_v1.c ported into src/input.c
+  (wyo_cursor_shape_*). Tablet-tool client lookup stubbed NULL:
+  the tablet manager protocol is not ported and no tablet global
+  exists, so that path is unreachable.
+- render/dmabuf.c (attributes finish/copy), minimal log verbosity,
+  and surface-state getters (alpha-modifier, color-representation,
+  color-manager converters, linux-drm-syncobj-v1, image-description)
+  ported into src/render.c. Getters return NULL: those protocol
+  globals are not created yet, matching current behavior exactly;
+  converters are verbatim ports.
+- Strict build green, harness 5/5. wyowm 1,202,488 B; wlr_* -> 5
+  (wayland backend create/output, xcursor manager x3).
+- Next: xcursor manager port, wayland backend; then drop
+  libwlroots from UMK and measure.

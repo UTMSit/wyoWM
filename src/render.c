@@ -1143,7 +1143,7 @@ static bool buffer_get_dmabuf_format(struct wlr_buffer *buffer, uint32_t *format
 		*format_out = attrs.format;
 	}
 
-	wlr_dmabuf_attributes_finish(&attrs);
+	wyo_dmabuf_attributes_finish(&attrs);
 	return true;
 }
 
@@ -4093,9 +4093,9 @@ static void handle_scene_buffer_output_sample(
 	}
 
 	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
-		wlr_linux_drm_syncobj_v1_get_surface_state((struct wlr_surface *)surface->surface);
+		wyo_linux_drm_syncobj_v1_get_surface_state((struct wyo_surface *)surface->surface);
 	if (syncobj_surface_state != NULL && event->release_timeline != NULL) {
-		wlr_linux_drm_syncobj_v1_state_add_release_point(syncobj_surface_state,
+		wyo_linux_drm_syncobj_v1_state_add_release_point(syncobj_surface_state,
 			event->release_timeline, event->release_point, output->event_loop);
 	}
 }
@@ -4178,7 +4178,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 
 	float opacity = 1.0;
 	const struct wlr_alpha_modifier_surface_v1_state *alpha_modifier_state =
-		wlr_alpha_modifier_v1_get_surface_state((struct wlr_surface *)surface);
+		wyo_alpha_modifier_v1_get_surface_state((struct wyo_surface *)surface);
 	if (alpha_modifier_state != NULL) {
 		opacity = (float)alpha_modifier_state->multiplier;
 	}
@@ -4186,22 +4186,22 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 	enum wlr_color_transfer_function tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
 	enum wlr_color_named_primaries primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB;
 	const struct wlr_image_description_v1_data *img_desc =
-		wlr_surface_get_image_description_v1_data((struct wlr_surface *)surface);
+		wyo_surface_get_image_description_v1_data((struct wyo_surface *)surface);
 	if (img_desc != NULL) {
-		tf = wlr_color_manager_v1_transfer_function_to_wlr(img_desc->tf_named);
-		primaries = wlr_color_manager_v1_primaries_to_wlr(img_desc->primaries_named);
+		tf = wyo_color_manager_v1_transfer_function_to_wlr(img_desc->tf_named);
+		primaries = wyo_color_manager_v1_primaries_to_wlr(img_desc->primaries_named);
 	}
 
 	enum wlr_color_encoding color_encoding = WLR_COLOR_ENCODING_NONE;
 	enum wlr_color_range color_range = WLR_COLOR_RANGE_NONE;
 	const struct wlr_color_representation_v1_surface_state *color_repr =
-		wlr_color_representation_v1_get_surface_state((struct wlr_surface *)surface);
+		wyo_color_representation_v1_get_surface_state((struct wyo_surface *)surface);
 	if (color_repr != NULL) {
 		if (color_repr->coefficients != 0) {
-			color_encoding = wlr_color_representation_v1_color_encoding_to_wlr(color_repr->coefficients);
+			color_encoding = wyo_color_representation_v1_color_encoding_to_wlr(color_repr->coefficients);
 		}
 		if (color_repr->range != 0) {
-			color_range = wlr_color_representation_v1_color_range_to_wlr(color_repr->range);
+			color_range = wyo_color_representation_v1_color_range_to_wlr(color_repr->range);
 		}
 	}
 
@@ -4223,7 +4223,7 @@ static void surface_reconfigure(struct wyo_scene_surface *scene_surface) {
 		// can't use the cached scene_buffer->is_single_pixel_buffer
 		// because that's only set later on.
 		struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
-			wlr_linux_drm_syncobj_v1_get_surface_state((struct wlr_surface *)surface);
+			wyo_linux_drm_syncobj_v1_get_surface_state((struct wyo_surface *)surface);
 
 		struct wyo_scene_buffer_set_buffer_options options = {
 			.damage = &surface->buffer_damage,
@@ -6782,7 +6782,7 @@ static void dmabuf_buffer_destroy(struct wlr_buffer *wlr_buffer) {
 	struct wlr_dmabuf_buffer *buffer = dmabuf_buffer_from_buffer(wlr_buffer);
 	wyo_buffer_finish(wlr_buffer);
 	if (buffer->saved) {
-		wlr_dmabuf_attributes_finish(&buffer->dmabuf);
+		wyo_dmabuf_attributes_finish(&buffer->dmabuf);
 	}
 	free(buffer);
 }
@@ -6821,7 +6821,7 @@ bool dmabuf_buffer_drop(struct wlr_dmabuf_buffer *buffer) {
 
 	if (buffer->base.n_locks > 0) {
 		struct wlr_dmabuf_attributes saved_dmabuf = {0};
-		if (!wlr_dmabuf_attributes_copy(&saved_dmabuf, &buffer->dmabuf)) {
+		if (!wyo_dmabuf_attributes_copy(&saved_dmabuf, &buffer->dmabuf)) {
 			fprintf(stderr, "Failed to save DMA-BUF");
 			ok = false;
 			buffer->dmabuf = (struct wlr_dmabuf_attributes){0};
@@ -9340,7 +9340,7 @@ static void init_dmabuf_formats(struct wlr_egl *egl) {
 				DRM_FORMAT_MOD_LINEAR);
 		}
 
-		if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+		if (wyo_log_get_verbosity() >= WLR_DEBUG) {
 			char *fmt_name = drmGetFormatName(fmt);
 			fprintf(stderr, "  %s (0x%08"PRIX32")",
 				fmt_name ? fmt_name : "<unknown>", fmt);
@@ -12242,7 +12242,7 @@ static void buffer_destroy_gbm(struct wlr_buffer *wlr_buffer) {
 
 	wyo_buffer_finish(wlr_buffer);
 
-	wlr_dmabuf_attributes_finish(&buffer->dmabuf);
+	wyo_dmabuf_attributes_finish(&buffer->dmabuf);
 	if (buffer->gbm_bo != NULL) {
 		gbm_bo_destroy(buffer->gbm_bo);
 	}
@@ -12568,7 +12568,7 @@ static void buffer_destroy_dumb(struct wlr_buffer *wlr_buffer) {
 		munmap(buf->data, buf->size);
 	}
 
-	wlr_dmabuf_attributes_finish(&buf->dmabuf);
+	wyo_dmabuf_attributes_finish(&buf->dmabuf);
 
 	if (buf->drm_fd >= 0) {
 		if (drmModeDestroyDumbBuffer(buf->drm_fd, buf->handle) != 0) {
@@ -12689,7 +12689,7 @@ static bool buffer_get_dmabuf_udmabuf(struct wlr_buffer *wlr_buffer, struct wlr_
 static void buffer_destroy_udmabuf(struct wlr_buffer *wlr_buffer) {
 	struct wlr_udmabuf_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
 	wyo_buffer_finish(wlr_buffer);
-	wlr_dmabuf_attributes_finish(&buffer->dmabuf);
+	wyo_dmabuf_attributes_finish(&buffer->dmabuf);
 	close(buffer->shm.fd);
 	free(buffer);
 }
@@ -14147,6 +14147,135 @@ const uint32_t *get_pixman_drm_formats(size_t *len) {
 		drm_formats[i] = formats_pixman_pf[i].drm_format;
 	}
 	return drm_formats;
+}
+
+#pragma GCC diagnostic pop
+
+/* Color/syncobj converters and surface-state getters, ported in-tree from wlroots 0.20.2 (MIT). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+enum wlr_color_named_primaries wyo_color_manager_v1_primaries_to_wlr(enum wp_color_manager_v1_primaries primaries) {
+	switch (primaries) {
+	case WP_COLOR_MANAGER_V1_PRIMARIES_SRGB:
+		return WLR_COLOR_NAMED_PRIMARIES_SRGB;
+	case WP_COLOR_MANAGER_V1_PRIMARIES_BT2020:
+		return WLR_COLOR_NAMED_PRIMARIES_BT2020;
+	default:
+		abort();
+	}
+}
+
+enum wlr_color_transfer_function wyo_color_manager_v1_transfer_function_to_wlr(enum wp_color_manager_v1_transfer_function tf) {
+	switch (tf) {
+	case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4:
+		return WLR_COLOR_TRANSFER_FUNCTION_SRGB;
+	case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ:
+		return WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ;
+	case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR:
+		return WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
+	case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22:
+		return WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+	case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_BT1886:
+		return WLR_COLOR_TRANSFER_FUNCTION_BT1886;
+	default:
+		abort();
+	}
+}
+
+enum wlr_color_encoding wyo_color_representation_v1_color_encoding_to_wlr(
+		enum wp_color_representation_surface_v1_coefficients wp_val) {
+	switch (wp_val) {
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY:
+		return WLR_COLOR_ENCODING_IDENTITY;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT709:
+		return WLR_COLOR_ENCODING_BT709;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_FCC:
+		return WLR_COLOR_ENCODING_FCC;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT601:
+		return WLR_COLOR_ENCODING_BT601;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_SMPTE240:
+		return WLR_COLOR_ENCODING_SMPTE240;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT2020:
+		return WLR_COLOR_ENCODING_BT2020;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT2020_CL:
+		return WLR_COLOR_ENCODING_BT2020_CL;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_ICTCP:
+		return WLR_COLOR_ENCODING_ICTCP;
+	}
+	abort(); // unreachable
+}
+
+enum wlr_color_range wyo_color_representation_v1_color_range_to_wlr(
+		enum wp_color_representation_surface_v1_range wp_val) {
+	switch (wp_val) {
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_LIMITED:
+		return  WLR_COLOR_RANGE_LIMITED;
+	case WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL:
+		return WLR_COLOR_RANGE_FULL;
+	}
+	abort(); // unreachable
+}
+/* Surface-state getters for protocols whose globals are not created
+ * yet (see PORTING.md): no surface addons exist, so these return
+ * NULL exactly as the wlroots versions do today. The *_to_wlr()
+ * converters above are ported verbatim. */
+const struct wlr_alpha_modifier_surface_v1_state *wyo_alpha_modifier_v1_get_surface_state(struct wyo_surface *surface) {
+	(void)surface;
+	return NULL;
+}
+const struct wlr_color_representation_v1_surface_state *wyo_color_representation_v1_get_surface_state(struct wyo_surface *surface) {
+	(void)surface;
+	return NULL;
+}
+const struct wlr_image_description_v1_data *wyo_surface_get_image_description_v1_data(struct wyo_surface *surface) {
+	(void)surface;
+	return NULL;
+}
+struct wlr_linux_drm_syncobj_surface_v1_state *wyo_linux_drm_syncobj_v1_get_surface_state(struct wyo_surface *surface) {
+	(void)surface;
+	return NULL;
+}
+void wyo_linux_drm_syncobj_v1_state_add_release_point(struct wlr_linux_drm_syncobj_surface_v1_state *state, struct wlr_drm_syncobj_timeline *timeline, uint64_t point, struct wl_event_loop *loop) {
+	(void)state; (void)timeline; (void)point; (void)loop;
+}
+void wyo_linux_drm_syncobj_v1_state_signal_release_with_buffer(struct wlr_linux_drm_syncobj_surface_v1_state *state, struct wlr_buffer *buffer) {
+	(void)state; (void)buffer;
+}
+/* DMA-BUF attributes, ported in-tree from wlroots 0.20.2 (MIT). */
+void wyo_dmabuf_attributes_finish(struct wlr_dmabuf_attributes *attribs) {
+	for (int i = 0; i < attribs->n_planes; ++i) {
+		close(attribs->fd[i]);
+		attribs->fd[i] = -1;
+	}
+	attribs->n_planes = 0;
+}
+bool wyo_dmabuf_attributes_copy(struct wlr_dmabuf_attributes *dst, const struct wlr_dmabuf_attributes *src) {
+	*dst = *src;
+	int i;
+	for (i = 0; i < src->n_planes; ++i) {
+		dst->fd[i] = fcntl(src->fd[i], F_DUPFD_CLOEXEC, 0);
+		if (dst->fd[i] < 0) {
+			fprintf(stderr, "fcntl(F_DUPFD_CLOEXEC) failed");
+			goto error;
+		}
+	}
+	return true;
+error:
+	for (int j = 0; j < i; j++) {
+		close(dst->fd[j]);
+		dst->fd[j] = -1;
+	}
+	dst->n_planes = 0;
+	return false;
+}
+/* Log verbosity: wlroots' log.c defaults to WLR_ERROR and is raised
+ * by compositors; wyoWM logs via fprintf, so expose a simple level. */
+enum wlr_log_importance wyo_log_get_verbosity(void) {
+	const char *env = getenv("WYO_LOG_LEVEL");
+	if (env && strcmp(env, "debug") == 0) return WLR_DEBUG;
+	if (env && strcmp(env, "error") == 0) return WLR_ERROR;
+	return WLR_INFO;
 }
 
 #pragma GCC diagnostic pop

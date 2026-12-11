@@ -43,6 +43,7 @@
 #include <wlr/render/wlr_renderer.h>
 #include "output.h"
 #include "render.h"
+#include "cursor-shape-v1-protocol.h"
 
 
 #if __has_include(<wlr/xwayland.h>)
@@ -2450,4 +2451,6 @@ bool wyo_output_is_drm(struct wyo_output *output);
 struct wlr_backend *wyo_drm_backend_get_parent(struct wlr_backend *backend);
 int wyo_drm_backend_get_non_master_fd(struct wlr_backend *backend);
 void wyo_allocator_destroy(struct wlr_allocator *alloc);
+struct wlr_cursor_shape_manager_v1 *wyo_cursor_shape_manager_v1_create(struct wl_display *display, uint32_t version);
+const char *wyo_cursor_shape_v1_name(enum wp_cursor_shape_device_v1_shape shape);
 #endif

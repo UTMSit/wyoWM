@@ -5132,7 +5132,7 @@ static void cursor_output_cursor_update(struct wyo_cursor_output_cursor *output_
 		int dst_height = surface->current.height;
 
 		struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
-			wlr_linux_drm_syncobj_v1_get_surface_state((struct wlr_surface *)surface);
+			wyo_linux_drm_syncobj_v1_get_surface_state((struct wyo_surface *)surface);
 		struct wlr_drm_syncobj_timeline *wait_timeline = NULL;
 		uint64_t wait_point = 0;
 		if (syncobj_surface_state != NULL) {
@@ -5147,7 +5147,7 @@ static void cursor_output_cursor_update(struct wyo_cursor_output_cursor *output_
 		if (syncobj_surface_state != NULL &&
 				surface->buffer != NULL && surface->buffer->source != NULL &&
 				(surface->current.committed & WYO_SURFACE_STATE_BUFFER)) {
-			wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(syncobj_surface_state,
+			wyo_linux_drm_syncobj_v1_state_signal_release_with_buffer(syncobj_surface_state,
 				surface->buffer->source);
 		}
 

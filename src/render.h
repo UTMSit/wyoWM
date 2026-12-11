@@ -1249,4 +1249,18 @@ bool begin_pixman_data_ptr_access(struct wlr_buffer *buffer, pixman_image_t **im
 struct wyo_pixman_render_pass *begin_pixman_render_pass(
 	struct wyo_pixman_buffer *buffer);
 struct wlr_renderer *wyo_pixman_renderer_create(void);
+
+const struct wlr_alpha_modifier_surface_v1_state *wyo_alpha_modifier_v1_get_surface_state(struct wyo_surface *surface);
+const struct wlr_color_representation_v1_surface_state *wyo_color_representation_v1_get_surface_state(struct wyo_surface *surface);
+const struct wlr_image_description_v1_data *wyo_surface_get_image_description_v1_data(struct wyo_surface *surface);
+struct wlr_linux_drm_syncobj_surface_v1_state *wyo_linux_drm_syncobj_v1_get_surface_state(struct wyo_surface *surface);
+void wyo_linux_drm_syncobj_v1_state_add_release_point(struct wlr_linux_drm_syncobj_surface_v1_state *state, struct wlr_drm_syncobj_timeline *timeline, uint64_t point, struct wl_event_loop *loop);
+void wyo_linux_drm_syncobj_v1_state_signal_release_with_buffer(struct wlr_linux_drm_syncobj_surface_v1_state *state, struct wlr_buffer *buffer);
+enum wlr_color_named_primaries wyo_color_manager_v1_primaries_to_wlr(enum wp_color_manager_v1_primaries primaries);
+enum wlr_color_transfer_function wyo_color_manager_v1_transfer_function_to_wlr(enum wp_color_manager_v1_transfer_function tf);
+enum wlr_color_encoding wyo_color_representation_v1_color_encoding_to_wlr(enum wp_color_representation_surface_v1_coefficients wp_val);
+enum wlr_color_range wyo_color_representation_v1_color_range_to_wlr(enum wp_color_representation_surface_v1_range wp_val);
+void wyo_dmabuf_attributes_finish(struct wlr_dmabuf_attributes *attribs);
+bool wyo_dmabuf_attributes_copy(struct wlr_dmabuf_attributes *dst, const struct wlr_dmabuf_attributes *src);
+enum wlr_log_importance wyo_log_get_verbosity(void);
 #endif
