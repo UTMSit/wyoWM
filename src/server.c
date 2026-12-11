@@ -6,6 +6,10 @@
 #include "input.h"
 #include "wallpaper.h"
 #define XWAYLAND_PATH "/usr/bin/Xwayland"
+#define HAVE_XWAYLAND_LISTENFD 1
+#define HAVE_XWAYLAND_TERMINATE_DELAY 1
+#define HAVE_XWAYLAND_NO_TOUCH_POINTER_EMULATION 1
+#define HAVE_XWAYLAND_FORCE_XRANDR_EMULATION 1
 #include <stdnoreturn.h>
 #include <sys/wait.h>
 #include <wlr/util/log.h>

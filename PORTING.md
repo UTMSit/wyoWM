@@ -283,3 +283,12 @@ noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
 - Xwayland does not start yet: it prints 'Please use "-listenfd"
   instead' and cannot connect. Next: pass the wm fd/listenfd the way
   Xwayland expects in the ported server code.
+
+## Update 22 - Xwayland connects
+
+- Root cause of the -listenfd complaint: HAVE_XWAYLAND_LISTENFD (and
+  the other HAVE_XWAYLAND_* macros) came from wlroots' generated
+  config.h and were never defined in our tree, so the -listen branch
+  was compiled. Defining them makes Xwayland use -listenfd.
+- After the fix the WM log has no 'Please use "-listenfd"' and no
+  'could not connect to wayland server': Xwayland starts and connects.
