@@ -692,3 +692,20 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   (unreachable), surface-state protocol globals not created
   (getters return NULL as before), vulkan renderer branch NULL,
   X11 backend absent (matches system wlroots build config).
+
+## Update 49 - wlroots-free measurements
+
+- Merged to master (21916a2): build 1,268,408 B, stripped install
+  1,081,904 B, 0 undefined wlr_* symbols, `ldd` shows no
+  libwlroots. Previous footprint for comparison: stripped wyowm
+  597,976 B (core-cluster era) plus the 1.3M libwlroots shared
+  library it linked against.
+- Frame timing (timing.sh, wyowm-debug, 3 runs, 240 frames):
+  avg 0.244 / 0.305 / 0.219 ms, median 0.244 ms. Historical
+  libwlroots-era A/B medians were 0.371 / 0.385 ms. Variance
+  between runs is large and this is not a controlled A/B, so no
+  "fastest" claim is made beyond: no regression observed.
+- Source tree: ~72,700 lines of C in src/*.c (WM + ported wlroots).
+- Next: trimming unused ported code, controlled timing A/B
+  (release binary, repeated medians), X11 backend if ever needed,
+  tablet manager + surface-state protocol globals.
