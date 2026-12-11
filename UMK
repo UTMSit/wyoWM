@@ -8,7 +8,7 @@ NATIVE_FLAGS =
 if $(NATIVE) == 1
     NATIVE_FLAGS = -march=native
 endif
-CFLAGS = -Isrc $(NATIVE_FLAGS) -O3 -Wall -Wextra -Werror -Wno-error=incompatible-pointer-types -Wno-error=compare-distinct-pointer-types -Wno-error=unused-parameter -flto=auto -fno-asynchronous-unwind-tables -fno-unwind-tables -DWLR_USE_UNSTABLE $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES))
+CFLAGS = -Isrc $(NATIVE_FLAGS) -O3 -Wall -Wextra -Werror -Wno-error=incompatible-pointer-types -Wno-error=compare-distinct-pointer-types -Wno-error=unused-parameter -flto=auto -fno-asynchronous-unwind-tables -fno-unwind-tables -DWLR_USE_UNSTABLE -DWYO_WS_DEBUG=1 $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PKG_MODULES) | tr ' ' '\n' | grep -vx -e -ldl | tr '\n' ' ')
 DL_LIBS = $(shell uname -s | grep -qv -e NetBSD -e FreeBSD -e OpenBSD -e DragonFly -e Darwin && printf -- '-ldl' || :)
 LDFLAGS = $(PKG_LIBS) -lm $(DL_LIBS)

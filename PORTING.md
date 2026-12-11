@@ -292,3 +292,13 @@ noreturn static void exec_xwayland(struct wyo_xwayland_server *server,
   was compiled. Defining them makes Xwayland use -listenfd.
 - After the fix the WM log has no 'Please use "-listenfd"' and no
   'could not connect to wayland server': Xwayland starts and connects.
+
+## Update 23 - harness result
+
+- Built with WYO_WS_DEBUG=1 and ran the full harness: X11 clients
+  (test_xmenu) cannot open the display, while Wayland clients work.
+- Xwayland starts and connects to the Wayland server, but the X11
+  socket exposed to clients is not usable from the harness. Likely the
+  ported sockets.c path creates/listens on a different socket than
+  /tmp/.X11-unix/X<display> that clients use. Next: compare
+  wyo_xwayland_socket_create behavior with the previous wlroots one.
