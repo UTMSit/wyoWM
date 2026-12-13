@@ -1071,3 +1071,17 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   ~110-285 ms. Dominated by Mesa/EGL init; lazy Xwayland keeps
   the X server spawn off the startup path. No further startup
   optimization attempted (nothing measurable left above noise).
+
+## Update 69 -Oz adopted (measured parity, smaller)
+
+- -Oz vs -Os frame-timing A/B (animated client, 840 frames/run,
+  alternating): Os avgs 0.214/0.181/0.191 ms (median 0.191),
+  Oz avgs 0.210/0.186/0.188 ms (median 0.188) - full overlap,
+  no regression. Stripped size 759,016 -> 750,872 B (-1.07%).
+  CM protocol and RSS/lazy-Xwayland harnesses pass on the Oz
+  binary. CFLAGS switched -Os -> -Oz accordingly.
+- Also verified: no HLG transfer function exists in the
+  wp_color_manager_v1 protocol enum, so the ICTCP-HLG variant
+  is unreachable through the protocol; parametric-creator
+  validation keeps unlisted TFs away from the aborting
+  converters.
