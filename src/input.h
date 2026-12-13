@@ -1721,6 +1721,39 @@ void wyo_tablet_finish(struct wlr_tablet *tablet);
 struct wlr_tablet *wyo_tablet_from_input_device(struct wlr_input_device *dev);;
 struct wlr_tablet_pad *wyo_tablet_pad_from_input_device(struct wlr_input_device *dev);;
 
+/* Tablet v2 protocol (zwp_tablet_manager_v2), implemented in input.c */
+struct wlr_tablet_manager_v2 *wyo_tablet_v2_create(struct wl_display *display);
+struct wlr_tablet_v2_tablet *wyo_tablet_create(struct wlr_tablet_manager_v2 *manager,
+	struct wyo_seat *seat, struct wlr_input_device *device);
+struct wlr_tablet_v2_tablet_pad *wyo_tablet_pad_create(struct wlr_tablet_manager_v2 *manager,
+	struct wyo_seat *seat, struct wlr_input_device *device);
+struct wlr_tablet_v2_tablet_tool *wyo_tablet_tool_create(struct wlr_tablet_manager_v2 *manager,
+	struct wyo_seat *seat, struct wlr_tablet_tool *tool);
+void wyo_tablet_v2_tablet_tool_notify_proximity_in(struct wlr_tablet_v2_tablet_tool *tool,
+	struct wlr_tablet_v2_tablet *tablet, struct wyo_surface *surface);
+void wyo_tablet_v2_tablet_tool_notify_proximity_out(struct wlr_tablet_v2_tablet_tool *tool);
+void wyo_tablet_v2_tablet_tool_notify_down(struct wlr_tablet_v2_tablet_tool *tool);
+void wyo_tablet_v2_tablet_tool_notify_up(struct wlr_tablet_v2_tablet_tool *tool);
+void wyo_tablet_v2_tablet_tool_notify_motion(struct wlr_tablet_v2_tablet_tool *tool, double x, double y);
+void wyo_tablet_v2_tablet_tool_notify_pressure(struct wlr_tablet_v2_tablet_tool *tool, double pressure);
+void wyo_tablet_v2_tablet_tool_notify_distance(struct wlr_tablet_v2_tablet_tool *tool, double distance);
+void wyo_tablet_v2_tablet_tool_notify_tilt(struct wlr_tablet_v2_tablet_tool *tool, double x, double y);
+void wyo_tablet_v2_tablet_tool_notify_rotation(struct wlr_tablet_v2_tablet_tool *tool, double degrees);
+void wyo_tablet_v2_tablet_tool_notify_slider(struct wlr_tablet_v2_tablet_tool *tool, double position);
+void wyo_tablet_v2_tablet_tool_notify_wheel(struct wlr_tablet_v2_tablet_tool *tool, double degrees, int32_t clicks);
+void wyo_tablet_v2_tablet_tool_notify_button(struct wlr_tablet_v2_tablet_tool *tool, uint32_t button,
+	enum zwp_tablet_pad_v2_button_state state);
+void wyo_tablet_tool_v2_start_implicit_grab(struct wlr_tablet_v2_tablet_tool *tool);
+uint32_t wyo_tablet_v2_tablet_pad_notify_enter(struct wlr_tablet_v2_tablet_pad *pad,
+	struct wlr_tablet_v2_tablet *tablet, struct wyo_surface *surface);
+uint32_t wyo_tablet_v2_tablet_pad_notify_leave(struct wlr_tablet_v2_tablet_pad *pad, struct wyo_surface *surface);
+void wyo_tablet_v2_tablet_pad_notify_button(struct wlr_tablet_v2_tablet_pad *pad, size_t button,
+	uint32_t time, enum zwp_tablet_pad_v2_button_state state);
+void wyo_tablet_v2_tablet_pad_notify_ring(struct wlr_tablet_v2_tablet_pad *pad,
+	uint32_t ring, double position, bool finger, uint32_t time);
+void wyo_tablet_v2_tablet_pad_notify_strip(struct wlr_tablet_v2_tablet_pad *pad,
+	uint32_t strip, double position, bool finger, uint32_t time);
+
 bool wyo_wlr_xcursor_manager_load(struct wlr_xcursor_manager *manager, float scale);
 struct wlr_xcursor *wyo_wlr_xcursor_manager_get_xcursor(struct wlr_xcursor_manager *manager, const char *name, float scale);
 struct wlr_buffer *wyo_wlr_xcursor_image_get_buffer(struct wlr_xcursor_image *image);

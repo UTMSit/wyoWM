@@ -148,6 +148,7 @@ typedef struct Server {
     struct xkb_keymap *xkb_keymap;
     struct wyo_xdg_activation_v1 *xdg_activation;
     struct WyoRelativePointerManager *relative_pointer_manager;
+    struct wlr_tablet_manager_v2 *tablet_manager;
     struct wyo_pointer_constraints_v1 *pointer_constraints;
     struct wl_listener new_constraint;
     struct wl_listener xdg_activation_request_activate;

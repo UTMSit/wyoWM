@@ -40,6 +40,11 @@
 #endif
 #include "render.h"
 #include "listener.h"
+/* Set in server_create(); used by libinput tablet forwarding below. */
+static Server *tablet_forward_server;
+#ifdef WYO_WS_DEBUG
+static void fake_tablet_start(Server *server);
+#endif
 #ifdef __NetBSD__
 #include "server_netbsd.h"
 #else
@@ -1266,6 +1271,12 @@ if (config_default_path(config_path, sizeof(config_path))) {
 
     server->seat = wyo_seat_create(server->display, "seat0");
     if (!server->seat) return false;
+
+    tablet_forward_server = server;
+    server->tablet_manager = wyo_tablet_v2_create(server->display);
+#ifdef WYO_WS_DEBUG
+    fake_tablet_start(server);
+#endif
 
     wl_list_init(&server->outputs);
     wl_list_init(&server->views);
@@ -13797,6 +13808,328 @@ struct wyo_libinput_input_device *device_from_tablet_pad_libin(
 	return dev;
 }
 
+/* Tablet protocol forwarding: translate device-level tablet tool/pad
+ * events to zwp_tablet_* protocol events. The compositor owns mapping
+ * normalized tablet coordinates to surfaces via the active output box
+ * plus a scene hit test (mirrors surface_at_cursor in input.c). */
+static struct wyo_surface *tablet_surface_at(Server *server, double nx, double ny,
+		double *sx, double *sy) {
+	Output *out = server->active_output;
+	if (!out || !server->scene_tree) {
+		return NULL;
+	}
+	double lx = out->x + nx * (double)out->width;
+	double ly = out->y + ny * (double)out->height;
+	struct wyo_scene_node *node = wyo_scene_node_at(
+		&server->scene_tree->node, lx, ly, sx, sy);
+	if (!node || node->type != WYO_SCENE_NODE_BUFFER) {
+		return NULL;
+	}
+	struct wyo_scene_buffer *scene_buffer = wyo_scene_buffer_from_node(node);
+	struct wyo_scene_surface *scene_surface =
+		wyo_scene_surface_try_from_buffer(scene_buffer);
+	if (!scene_surface) {
+		return NULL;
+	}
+	return scene_surface->surface;
+}
+
+static struct wlr_tablet_v2_tablet_tool *tablet_protocol_tool(Server *server,
+		struct wlr_tablet_tool *dev_tool) {
+	if (!dev_tool->data) {
+		dev_tool->data = wyo_tablet_tool_create(server->tablet_manager,
+			server->seat, dev_tool);
+	}
+	return dev_tool->data;
+}
+
+static void tablet_forward_proximity(Server *server,
+		struct wlr_tablet_tool_proximity_event *ev,
+		struct wlr_tablet_v2_tablet_pad *ppad) {
+	if (!server || !server->tablet_manager) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet *ptab = ev->tablet->data;
+	if (!ptab) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet_tool *ptool =
+		tablet_protocol_tool(server, ev->tool);
+	if (!ptool) {
+		return;
+	}
+	if (ev->state == WLR_TABLET_TOOL_PROXIMITY_IN) {
+		double sx = 0, sy = 0;
+		struct wyo_surface *surf =
+			tablet_surface_at(server, ev->x, ev->y, &sx, &sy);
+		if (surf) {
+			wyo_tablet_v2_tablet_tool_notify_proximity_in(ptool, ptab, surf);
+			wyo_tablet_v2_tablet_tool_notify_motion(ptool, sx, sy);
+			if (ppad) {
+				wyo_tablet_v2_tablet_pad_notify_enter(ppad, ptab, surf);
+			}
+		}
+	} else {
+		struct wyo_surface *last =
+			(struct wyo_surface *)ptool->focused_surface;
+		wyo_tablet_v2_tablet_tool_notify_proximity_out(ptool);
+		if (ppad && last) {
+			wyo_tablet_v2_tablet_pad_notify_leave(ppad, last);
+		}
+	}
+}
+
+static void tablet_forward_axis(Server *server,
+		struct wlr_tablet_tool_axis_event *ev,
+		struct wlr_tablet_v2_tablet_pad *ppad) {
+	if (!server || !server->tablet_manager) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet *ptab = ev->tablet->data;
+	if (!ptab) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet_tool *ptool =
+		tablet_protocol_tool(server, ev->tool);
+	if (!ptool) {
+		return;
+	}
+	if (ev->updated_axes & (WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y)) {
+		double sx = 0, sy = 0;
+		struct wyo_surface *surf =
+			tablet_surface_at(server, ev->x, ev->y, &sx, &sy);
+		if (surf != (struct wyo_surface *)ptool->focused_surface) {
+			struct wyo_surface *last =
+				(struct wyo_surface *)ptool->focused_surface;
+			if (ptool->focused_surface) {
+				wyo_tablet_v2_tablet_tool_notify_proximity_out(ptool);
+				if (ppad && last) {
+					wyo_tablet_v2_tablet_pad_notify_leave(ppad, last);
+				}
+			}
+			if (surf) {
+				wyo_tablet_v2_tablet_tool_notify_proximity_in(ptool, ptab, surf);
+				if (ppad) {
+					wyo_tablet_v2_tablet_pad_notify_enter(ppad, ptab, surf);
+				}
+			}
+		}
+		if (surf) {
+			wyo_tablet_v2_tablet_tool_notify_motion(ptool, sx, sy);
+		}
+	}
+	if ((ev->updated_axes & WLR_TABLET_TOOL_AXIS_PRESSURE) && !ptool->focused_surface) {
+		/* pressure without focus: nothing to send */
+	} else if (ev->updated_axes & WLR_TABLET_TOOL_AXIS_PRESSURE) {
+		wyo_tablet_v2_tablet_tool_notify_pressure(ptool, ev->pressure);
+	}
+	if (ev->updated_axes & WLR_TABLET_TOOL_AXIS_DISTANCE) {
+		wyo_tablet_v2_tablet_tool_notify_distance(ptool, ev->distance);
+	}
+	if (ev->updated_axes & (WLR_TABLET_TOOL_AXIS_TILT_X | WLR_TABLET_TOOL_AXIS_TILT_Y)) {
+		wyo_tablet_v2_tablet_tool_notify_tilt(ptool, ev->tilt_x, ev->tilt_y);
+	}
+	if (ev->updated_axes & WLR_TABLET_TOOL_AXIS_ROTATION) {
+		wyo_tablet_v2_tablet_tool_notify_rotation(ptool, ev->rotation);
+	}
+	if (ev->updated_axes & WLR_TABLET_TOOL_AXIS_SLIDER) {
+		wyo_tablet_v2_tablet_tool_notify_slider(ptool, ev->slider);
+	}
+	if (ev->updated_axes & WLR_TABLET_TOOL_AXIS_WHEEL) {
+		wyo_tablet_v2_tablet_tool_notify_wheel(ptool, ev->wheel_delta, 0);
+	}
+}
+
+static void tablet_forward_tip(Server *server,
+		struct wlr_tablet_tool_tip_event *ev) {
+	if (!server || !server->tablet_manager) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet_tool *ptool =
+		tablet_protocol_tool(server, ev->tool);
+	if (!ptool) {
+		return;
+	}
+	if (ev->state == WLR_TABLET_TOOL_TIP_DOWN) {
+		double sx = 0, sy = 0;
+		struct wyo_surface *surf =
+			tablet_surface_at(server, ev->x, ev->y, &sx, &sy);
+		if (surf) {
+			wyo_tablet_v2_tablet_tool_notify_motion(ptool, sx, sy);
+		}
+		wyo_tablet_v2_tablet_tool_notify_down(ptool);
+		wyo_tablet_tool_v2_start_implicit_grab(ptool);
+	} else {
+		wyo_tablet_v2_tablet_tool_notify_up(ptool);
+	}
+}
+
+static void tablet_forward_button(Server *server,
+		struct wlr_tablet_tool_button_event *ev) {
+	if (!server || !server->tablet_manager) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet_tool *ptool =
+		tablet_protocol_tool(server, ev->tool);
+	if (!ptool) {
+		return;
+	}
+	bool pressed = ev->state == WLR_BUTTON_PRESSED;
+	wyo_tablet_v2_tablet_tool_notify_button(ptool, ev->button,
+		pressed ? ZWP_TABLET_PAD_V2_BUTTON_STATE_PRESSED
+			: ZWP_TABLET_PAD_V2_BUTTON_STATE_RELEASED);
+	if (pressed) {
+		wyo_tablet_tool_v2_start_implicit_grab(ptool);
+	}
+}
+
+static void tablet_forward_pad_button(Server *server,
+		struct wlr_tablet_pad *dev_pad,
+		struct wlr_tablet_pad_button_event *ev) {
+	if (!server || !server->tablet_manager) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet_pad *ppad = dev_pad->data;
+	if (!ppad) {
+		return;
+	}
+	wyo_tablet_v2_tablet_pad_notify_button(ppad, ev->button, ev->time_msec,
+		ev->state == WLR_BUTTON_PRESSED
+			? ZWP_TABLET_PAD_V2_BUTTON_STATE_PRESSED
+			: ZWP_TABLET_PAD_V2_BUTTON_STATE_RELEASED);
+}
+
+static void tablet_forward_pad_ring(Server *server,
+		struct wlr_tablet_pad *dev_pad,
+		struct wlr_tablet_pad_ring_event *ev) {
+	if (!server || !server->tablet_manager) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet_pad *ppad = dev_pad->data;
+	if (!ppad) {
+		return;
+	}
+	wyo_tablet_v2_tablet_pad_notify_ring(ppad, ev->ring, ev->position,
+		ev->source == WLR_TABLET_PAD_RING_SOURCE_FINGER, ev->time_msec);
+}
+
+static void tablet_forward_pad_strip(Server *server,
+		struct wlr_tablet_pad *dev_pad,
+		struct wlr_tablet_pad_strip_event *ev) {
+	if (!server || !server->tablet_manager) {
+		return;
+	}
+	struct wlr_tablet_v2_tablet_pad *ppad = dev_pad->data;
+	if (!ppad) {
+		return;
+	}
+	wyo_tablet_v2_tablet_pad_notify_strip(ppad, ev->strip, ev->position,
+		ev->source == WLR_TABLET_PAD_STRIP_SOURCE_FINGER, ev->time_msec);
+}
+
+
+#ifdef WYO_WS_DEBUG
+/* Debug-only synthetic tablet (WYO_FAKE_TABLET=1): exercises the tablet
+ * protocol end-to-end in the sandbox without graphics-tablet hardware.
+ * Emits device-level events through the same forwarding helpers the
+ * libinput handlers use. */
+static const struct wlr_tablet_impl fake_tablet_impl = { .name = "fake-tablet" };
+static const struct wlr_tablet_pad_impl fake_tablet_pad_impl = { .name = "fake-tablet-pad" };
+
+struct fake_tablet_state {
+	struct wlr_tablet *tablet;
+	struct wlr_tablet_tool *tool;
+	struct wlr_tablet_pad *pad;
+	struct wl_event_source *timer;
+	uint32_t tick;
+	bool in_proximity;
+	bool tip_down;
+};
+
+static int fake_tablet_tick(void *data) {
+	struct fake_tablet_state *st = data;
+	Server *server = tablet_forward_server;
+	uint32_t now = (uint32_t)animation_now_ms();
+	st->tick++;
+	if (!st->in_proximity) {
+		struct wlr_tablet_tool_proximity_event ev = {
+			.tablet = st->tablet, .tool = st->tool, .time_msec = now,
+			.x = 0.1, .y = 0.15, .state = WLR_TABLET_TOOL_PROXIMITY_IN,
+		};
+		st->in_proximity = true;
+		wl_signal_emit_mutable(&st->tablet->events.proximity, &ev);
+		tablet_forward_proximity(server, &ev,
+			st->pad ? st->pad->data : NULL);
+	} else {
+		double phase = (double)(st->tick % 10) / 9.0;
+		struct wlr_tablet_tool_axis_event ev = {
+			.tablet = st->tablet, .tool = st->tool, .time_msec = now,
+			.updated_axes = WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y |
+				WLR_TABLET_TOOL_AXIS_PRESSURE,
+			.x = 0.02 + 0.20 * phase, .y = 0.15, .pressure = 0.5,
+		};
+		wl_signal_emit_mutable(&st->tablet->events.axis, &ev);
+		tablet_forward_axis(server, &ev, st->pad ? st->pad->data : NULL);
+		if (st->tick % 6 == 3) {
+			struct wlr_tablet_tool_tip_event tev = {
+				.tablet = st->tablet, .tool = st->tool, .time_msec = now,
+				.x = ev.x, .y = ev.y,
+				.state = st->tip_down ? WLR_TABLET_TOOL_TIP_UP : WLR_TABLET_TOOL_TIP_DOWN,
+			};
+			st->tip_down = !st->tip_down;
+			wl_signal_emit_mutable(&st->tablet->events.tip, &tev);
+			tablet_forward_tip(server, &tev);
+		}
+		if (st->pad && (st->tick % 10 == 5 || st->tick % 10 == 6)) {
+			struct wlr_tablet_pad_button_event pev = {
+				.time_msec = now, .button = 0,
+				.state = (st->tick % 10 == 5) ? WLR_BUTTON_PRESSED : WLR_BUTTON_RELEASED,
+				.mode = 0, .group = 0,
+			};
+			wl_signal_emit_mutable(&st->pad->events.button, &pev);
+			tablet_forward_pad_button(server, st->pad, &pev);
+		}
+	}
+	wl_event_source_timer_update(st->timer, 500);
+	return 0;
+}
+
+static void fake_tablet_start(Server *server) {
+	if (getenv("WYO_FAKE_TABLET") == NULL || server->tablet_manager == NULL) {
+		return;
+	}
+	struct fake_tablet_state *st = calloc(1, sizeof(*st));
+	st->tablet = calloc(1, sizeof(*st->tablet));
+	wyo_tablet_init(st->tablet, &fake_tablet_impl, "Fake Tablet");
+	st->tablet->usb_vendor_id = 0x256c;
+	st->tablet->usb_product_id = 0x006d;
+	st->tool = calloc(1, sizeof(*st->tool));
+	st->tool->type = WLR_TABLET_TOOL_TYPE_PEN;
+	st->tool->hardware_serial = 0x1234;
+	st->tool->pressure = true;
+	st->tool->distance = true;
+	st->tool->tilt = true;
+	wl_signal_init(&st->tool->events.destroy);
+	st->pad = calloc(1, sizeof(*st->pad));
+	wyo_tablet_pad_init(st->pad, &fake_tablet_pad_impl, "Fake Tablet Pad");
+	{
+		static unsigned int fake_pad_buttons[] = { 0 };
+		struct wlr_tablet_pad_group *group = calloc(1, sizeof(*group));
+		group->button_count = 1;
+		group->buttons = fake_pad_buttons;
+		group->mode_count = 1;
+		wl_list_insert(&st->pad->groups, &group->link);
+	}
+	st->tablet->data = wyo_tablet_create(server->tablet_manager,
+		server->seat, &st->tablet->base);
+	st->pad->data = wyo_tablet_pad_create(server->tablet_manager,
+		server->seat, &st->pad->base);
+	st->timer = wl_event_loop_add_timer(server->loop, fake_tablet_tick, st);
+	wl_event_source_timer_update(st->timer, 1000);
+	fprintf(stderr, "wyoWM: fake tablet enabled (WYO_FAKE_TABLET)\n");
+}
+#endif
+
 void handle_tablet_pad_button_libin(struct libinput_event *event,
 		struct wlr_tablet_pad *tablet_pad) {
 	struct libinput_event_tablet_pad *pevent =
@@ -13813,6 +14146,7 @@ void handle_tablet_pad_button_libin(struct libinput_event *event,
 		return;
 	}
 	wl_signal_emit_mutable(&tablet_pad->events.button, &wlr_event);
+	tablet_forward_pad_button(tablet_forward_server, tablet_pad, &wlr_event);
 }
 
 void handle_tablet_pad_ring_libin(struct libinput_event *event,
@@ -13835,6 +14169,7 @@ void handle_tablet_pad_ring_libin(struct libinput_event *event,
 		break;
 	}
 	wl_signal_emit_mutable(&tablet_pad->events.ring, &wlr_event);
+	tablet_forward_pad_ring(tablet_forward_server, tablet_pad, &wlr_event);
 }
 
 void handle_tablet_pad_strip_libin(struct libinput_event *event,
@@ -13857,6 +14192,7 @@ void handle_tablet_pad_strip_libin(struct libinput_event *event,
 		break;
 	}
 	wl_signal_emit_mutable(&tablet_pad->events.strip, &wlr_event);
+	tablet_forward_pad_strip(tablet_forward_server, tablet_pad, &wlr_event);
 }
 
 struct tablet_tool {
@@ -14029,6 +14365,7 @@ static struct tablet_tool *get_tablet_tool_libin_tt(
 	return tool;
 }
 
+
 void handle_tablet_tool_axis_libin(struct libinput_event *event,
 		struct wlr_tablet *wlr_tablet) {
 	struct libinput_event_tablet_tool *tevent =
@@ -14081,6 +14418,7 @@ void handle_tablet_tool_axis_libin(struct libinput_event *event,
 		wlr_event.wheel_delta = libinput_event_tablet_tool_get_wheel_delta(tevent);
 	}
 	wl_signal_emit_mutable(&wlr_tablet->events.axis, &wlr_event);
+	tablet_forward_axis(tablet_forward_server, &wlr_event, dev->tablet_pad.data);
 }
 
 void handle_tablet_tool_proximity_libin(struct libinput_event *event,
@@ -14106,6 +14444,7 @@ void handle_tablet_tool_proximity_libin(struct libinput_event *event,
 	}
 
 	wl_signal_emit_mutable(&wlr_tablet->events.proximity, &wlr_event);
+	tablet_forward_proximity(tablet_forward_server, &wlr_event, dev->tablet_pad.data);
 
 	if (libinput_event_tablet_tool_get_proximity_state(tevent) ==
 			LIBINPUT_TABLET_TOOL_PROXIMITY_STATE_IN) {
@@ -14145,6 +14484,7 @@ void handle_tablet_tool_tip_libin(struct libinput_event *event,
 	}
 
 	wl_signal_emit_mutable(&wlr_tablet->events.tip, &wlr_event);
+	tablet_forward_tip(tablet_forward_server, &wlr_event);
 }
 
 void handle_tablet_tool_button_libin(struct libinput_event *event,
@@ -14169,6 +14509,7 @@ void handle_tablet_tool_button_libin(struct libinput_event *event,
 	}
 
 	wl_signal_emit_mutable(&wlr_tablet->events.button, &wlr_event);
+	tablet_forward_button(tablet_forward_server, &wlr_event);
 }
 
 const struct wlr_touch_impl libinput_touch_impl = {

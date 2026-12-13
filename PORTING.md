@@ -998,3 +998,28 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   unset_image_description restores exact passthrough (200,100,50).
   Standard rss/lazy-Xwayland harness still passes.
 - Stripped size 726,024 -> 738,536 B (+12,512 B).
+
+## Update 65 - tablet v2 manager ported and wired
+
+- Ported wlroots types/tablet_v2/*.c (1,982 lines) into
+  src/input.c (tab_ statics; internal client structs keep their
+  wlr_ tags since the vendored public header references them).
+  The cursor-shape tablet stub is replaced by the real
+  tablet_tool_client_from_resource implementation.
+- Wiring (compositor side, as upstream leaves to compositors):
+  wyo_tablet_v2_create() at seat creation; handle_new_input
+  creates protocol tablet/pad objects (stored in device->data);
+  libinput tablet handlers forward to protocol notify calls with
+  surface mapping via active-output box + scene hit test;
+  protocol tools created lazily per device tool; implicit grabs
+  started on tip-down/button-press.
+- Verified end-to-end WITHOUT hardware via a debug-only
+  synthetic tablet (WYO_FAKE_TABLET=1, WYO_WS_DEBUG builds):
+  global advertised; client receives tablet/tool/pad objects
+  (name/id/serial/type/capabilities/group), proximity_in,
+  motion x17, pressure x16, tip down/up, frames x16, pad enter
+  and pad button press/release - RESULT PASS
+  (/tmp/opencode/wmtest/tablet_test.c). Real-hardware behavior
+  (libinput event shapes, pad groups from hardware) remains
+  untested until a physical tablet is tried.
+- Stripped size 738,536 -> 754,920 B (+16,384 B).
