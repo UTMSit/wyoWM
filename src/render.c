@@ -3044,6 +3044,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 				}
 				if (strstr(force, "enc709") != NULL) ct_encoding = WLR_COLOR_ENCODING_BT709;
 				else if (strstr(force, "enc601") != NULL) ct_encoding = WLR_COLOR_ENCODING_BT601;
+				else if (strstr(force, "enc2020cl") != NULL) ct_encoding = WLR_COLOR_ENCODING_BT2020_CL;
 				else if (strstr(force, "enc2020") != NULL) ct_encoding = WLR_COLOR_ENCODING_BT2020;
 				else if (strstr(force, "encfcc") != NULL) ct_encoding = WLR_COLOR_ENCODING_FCC;
 				else if (strstr(force, "enc240") != NULL) ct_encoding = WLR_COLOR_ENCODING_SMPTE240;
@@ -10394,7 +10395,18 @@ static const char tex_rgba_ct_frag_src[] =
 "void main() {\n"
 "\tvec4 c = texture2D(tex, v_texcoord);\n"
 "\tvec3 rgb;\n"
-"\tif (encoding_mode == 6) {\n"
+"\tif (encoding_mode == 7) {\n"
+"\t\t// BT.2020CL: chroma offsets are relative to nonlinear Y';\n"
+"\t\t// coefficients switch on chroma sign (BT.2020 Table 5).\n"
+"\t\tfloat Yp = clamp(c.r * range_params.x + range_params.y, 0.0, 1.0);\n"
+"\t\tfloat Cbc = c.g * chroma_params.x + chroma_params.y;\n"
+"\t\tfloat Crc = c.b * chroma_params.x + chroma_params.y;\n"
+"\t\tfloat Rp = Yp + Crc * (Crc <= 0.0 ? 1.7184 : 0.9936);\n"
+"\t\tfloat Bp = Yp + Cbc * (Cbc <= 0.0 ? 1.9404 : 1.5816);\n"
+"\t\tvec3 lin = vec3(inv_eotf(Rp), 0.0, inv_eotf(Bp));\n"
+"\t\tlin.g = (inv_eotf(Yp) - 0.0593 * lin.b - 0.2627 * lin.r) / 0.6780;\n"
+"\t\trgb = color_mat * lin;\n"
+"\t} else if (encoding_mode == 6) {\n"
 "\t\t// ICTCP: ycbcr_mat = ICtCp->L'M'S', color_mat is precombined\n"
 "\t\t// LMS->RGB * primaries (CPU); result is linear light.\n"
 "\t\tvec3 ycc = vec3(\n"
@@ -10417,7 +10429,7 @@ static const char tex_rgba_ct_frag_src[] =
 "\t\t}\n"
 "\t\trgb = clamp(rgb * range_params.x + range_params.y, 0.0, 1.0);\n"
 "\t}\n"
-"\tif (encoding_mode != 6) {\n"
+"\tif (encoding_mode != 6 && encoding_mode != 7) {\n"
 "\t\trgb = vec3(inv_eotf(rgb.r), inv_eotf(rgb.g), inv_eotf(rgb.b));\n"
 "\t\trgb = color_mat * rgb;\n"
 "\t}\n"
@@ -10475,7 +10487,18 @@ static const char tex_ext_ct_frag_src[] =
 "void main() {\n"
 "\tvec4 c = texture2D(tex, v_texcoord);\n"
 "\tvec3 rgb;\n"
-"\tif (encoding_mode == 6) {\n"
+"\tif (encoding_mode == 7) {\n"
+"\t\t// BT.2020CL: chroma offsets are relative to nonlinear Y';\n"
+"\t\t// coefficients switch on chroma sign (BT.2020 Table 5).\n"
+"\t\tfloat Yp = clamp(c.r * range_params.x + range_params.y, 0.0, 1.0);\n"
+"\t\tfloat Cbc = c.g * chroma_params.x + chroma_params.y;\n"
+"\t\tfloat Crc = c.b * chroma_params.x + chroma_params.y;\n"
+"\t\tfloat Rp = Yp + Crc * (Crc <= 0.0 ? 1.7184 : 0.9936);\n"
+"\t\tfloat Bp = Yp + Cbc * (Cbc <= 0.0 ? 1.9404 : 1.5816);\n"
+"\t\tvec3 lin = vec3(inv_eotf(Rp), 0.0, inv_eotf(Bp));\n"
+"\t\tlin.g = (inv_eotf(Yp) - 0.0593 * lin.b - 0.2627 * lin.r) / 0.6780;\n"
+"\t\trgb = color_mat * lin;\n"
+"\t} else if (encoding_mode == 6) {\n"
 "\t\t// ICTCP: ycbcr_mat = ICtCp->L'M'S', color_mat is precombined\n"
 "\t\t// LMS->RGB * primaries (CPU); result is linear light.\n"
 "\t\tvec3 ycc = vec3(\n"
@@ -10498,7 +10521,7 @@ static const char tex_ext_ct_frag_src[] =
 "\t\t}\n"
 "\t\trgb = clamp(rgb * range_params.x + range_params.y, 0.0, 1.0);\n"
 "\t}\n"
-"\tif (encoding_mode != 6) {\n"
+"\tif (encoding_mode != 6 && encoding_mode != 7) {\n"
 "\t\trgb = vec3(inv_eotf(rgb.r), inv_eotf(rgb.g), inv_eotf(rgb.b));\n"
 "\t\trgb = color_mat * rgb;\n"
 "\t}\n"
@@ -11867,9 +11890,7 @@ static bool gles2_color_transform_params(const struct wlr_render_texture_options
 			encoding_mode = 4; kr = 0.212f; kb = 0.087f; break;
 		case WLR_COLOR_ENCODING_BT2020:
 		case WLR_COLOR_ENCODING_BT2020_CL:
-			// BT.2020CL uses the same matrix here (its exact form is
-			// nonlinear constant-luminance; approximated).
-			encoding_mode = 5; kr = 0.2627f; kb = 0.0593f; break;
+			encoding_mode = 7; break;
 		case WLR_COLOR_ENCODING_ICTCP:
 			encoding_mode = 6; break;
 		default:
@@ -12095,7 +12116,7 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 		glUniform2f(shader->range_params, ct_range_mul, ct_range_add);
 		glUniform2f(shader->chroma_params, ct_chroma_mul, ct_chroma_add);
 		glUniform1f(shader->premultiplied,
-			texture->has_alpha && ct_encoding_mode != 6 ? 1.0f : 0.0f);
+			texture->has_alpha && ct_encoding_mode != 6 && ct_encoding_mode != 7 ? 1.0f : 0.0f);
 	}
 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
 	set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);

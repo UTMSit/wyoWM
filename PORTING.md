@@ -1087,3 +1087,19 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   is unreachable through the protocol; parametric-creator
   validation keeps unlisted TFs away from the aborting
   converters.
+
+## Update 70 - exact BT.2020CL decoding
+
+- BT.2020CL now decodes per spec (closed form, per
+  colour-science/BT.2020): R'/B' = Y' + chroma * coef with
+  sign-dependent coefficients (1.7184/0.9936 for Cr,
+  1.9404/1.5816 for Cb), inverse OETF per channel, G from the
+  linear luma equation. Replaces the BT.2020-matrix
+  approximation from Update 66.
+- Verified via screencopy: limited CL bytes (198,140,137) for
+  linear BT.2020 (0.30,0.15,0.45) under PQ capture as
+  (165,100,183) vs expected (164,101,183) - within 1 LSB.
+  ICTCP and baseline cases re-verified unchanged.
+- All color-representation encodings are now handled exactly
+  (ICTCP-HLG remains unreachable via the protocol, see
+  Update 69). Stripped size unchanged (754,920 B, -Oz).
