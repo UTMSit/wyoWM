@@ -1077,7 +1077,9 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - -Oz vs -Os frame-timing A/B (animated client, 840 frames/run,
   alternating): Os avgs 0.214/0.181/0.191 ms (median 0.191),
   Oz avgs 0.210/0.186/0.188 ms (median 0.188) - full overlap,
-  no regression. Stripped size 759,016 -> 750,872 B (-1.07%).
+  no regression. Stripped size (UMK build) 759,016 -> 754,920 B
+  (-4,096 B; a manual single-shot gcc build measured 750,872 B,
+  the difference is LTO partitioning).
   CM protocol and RSS/lazy-Xwayland harnesses pass on the Oz
   binary. CFLAGS switched -Os -> -Oz accordingly.
 - Also verified: no HLG transfer function exists in the
