@@ -3579,6 +3579,12 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 		return SCANOUT_INELIGIBLE;
 	}
 
+	// Rounded corners are applied in the render pass; direct scanout
+	// would show square corners.
+	if (buffer->corner_radius > 0.0f) {
+		return SCANOUT_INELIGIBLE;
+	}
+
 	bool is_color_repr_none = buffer->color_encoding == WLR_COLOR_ENCODING_NONE &&
 			buffer->color_range == WLR_COLOR_RANGE_NONE;
 	bool is_color_repr_identity_full = buffer->color_encoding == WLR_COLOR_ENCODING_IDENTITY &&

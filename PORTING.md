@@ -1173,3 +1173,21 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   cutting configure/ack churn from arrange.
 - Verified: layer test modes 0/1/2 all survive (previously
   mode 1 disconnected); strict build clean.
+
+## Update 76 - scanout radius guard; crash marker handler
+
+- Direct scanout now rejected for buffers with corner_radius>0
+  (scanout would present square corners).
+- main.c installs a fatal-signal handler (SIGSEGV/SIGABRT/SIGBUS/
+  SIGILL/SIGFPE) that writes a "wyoWM: FATAL signal N" marker
+  plus backtrace addresses to stderr before re-raising, so a
+  crash is distinguishable from a clean quit in /tmp/wyowm.log
+  even with ulimit -c 0.
+- Context: 2026-12-13 real-session report - bar client died from
+  a layer configure-serial protocol error (fixed in Update 75)
+  and the compositor died around a Super+Q (exec kitty) press
+  with no core (ulimit -c 0) and no shutdown lines in the log.
+  Not reproduced in sandbox with real kitty x2 + corner_radius
+  + blur rule (headless); suspects are DRM/scanout-specific
+  paths. The marker above makes the next occurrence diagnosable
+  from the log alone.
