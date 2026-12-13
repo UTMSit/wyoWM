@@ -1147,3 +1147,12 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Remaining unverifiable-from-sandbox items: real-session DRM
   comfort and physical tablet behavior (user/hardware), Vulkan
   renderer and X11 backend (absent by design).
+
+## Update 74 -z noseparate-code adopted (measured)
+
+- UMK stripped size 742,488 -> 738,392 B (-4,096 B) by merging
+  the R and R-X LOAD segments (removes inter-segment page
+  padding). Tradeoff: rodata pages become executable-mapped
+  (segment-level W^X separation lost; pages remain non-writable
+  and RELRO unaffected). Accepted for a non-setuid desktop
+  binary in exchange for the size; revert is one LDFLAGS flag.
