@@ -1133,3 +1133,17 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   lazy-Xwayland harness pass, frame timing 0.235 ms single run
   (within the host-load noise band of the -Oz runs).
   UMK CFLAGS gained -fno-plt.
+
+## Update 73 - soak, multi-output smoke, size variants measured
+
+- Soak (animated client, 45 s, 3,240 frames, 3 client
+  kill/relaunch cycles): WM RSS flat at 78,208 KB throughout,
+  frame timing stable 0.186 ms avg. No leak growth detected.
+- Multi-output smoke (2 headless outputs): both outputs live,
+  Wayland and X11 windows map, lazy Xwayland unaffected.
+- Size variants on top of -Oz -fno-plt (manual builds):
+  --gc-sections 742,544 B and -fwhole-program 742,544 B vs
+  742,488 B shipped - noise-level, not adopted.
+- Remaining unverifiable-from-sandbox items: real-session DRM
+  comfort and physical tablet behavior (user/hardware), Vulkan
+  renderer and X11 backend (absent by design).
