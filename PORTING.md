@@ -917,3 +917,18 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - This is the pixel-readback infra Update 59 said was missing:
   GLES2 input color transforms can now be verified pixel-exact
   before enabling wp_color_management_v1.
+
+## Update 61 - lazy Xwayland (RAM)
+
+- wyo_xwayland_create now called with lazy=true (was false).
+  Measured in headless sandbox (release binary, VmRSS):
+  eager: our Xwayland child ~75 MB RSS present from startup
+  even with zero X11 clients. Lazy: no Xwayland process at
+  idle; spawns on first X11 client (window maps/exposes fine)
+  and terminates ~10 s after the last X11 client exits.
+- Sandbox test harness was wiped by a /tmp cleanup; recreated
+  minimal clients (test_win, test_xwin, list_globals) under
+  /tmp/opencode/wmtest.
+- WM idle footprint (headless, 1 output): RSS ~73 MB but
+  PSS ~36 MB (52 MB shared-clean = Mesa/LLVM libs shared
+  system-wide); private dirty ~18.8 MB (heap 9.9 MB).

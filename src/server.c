@@ -1335,7 +1335,9 @@ if (config_default_path(config_path, sizeof(config_path))) {
     }
 
 #if defined(WYO_HAS_XWAYLAND)
-    server->xwayland = wyo_xwayland_create(server->display, server->compositor, false);
+    /* Lazy Xwayland: spawned on first X11 client, terminated 10s after
+     * the last one exits. Saves the X server's ~75 MB RSS at idle. */
+    server->xwayland = wyo_xwayland_create(server->display, server->compositor, true);
     if (server->xwayland) {
         if (server->xwayland->display_name) {
             setenv("DISPLAY", server->xwayland->display_name, 1);
