@@ -111,6 +111,9 @@ struct wlr_render_texture_options {
 	enum wlr_color_range color_range;
 	/* Default: 1.0 */
 	const float *luminance_multiplier;
+	/* Corner radius in destination pixels (wyowm extension);
+	 * 0 (default) means square corners. */
+	float corner_radius;
 
 	/* Wait for a timeline synchronization point before texturing.
 	 *

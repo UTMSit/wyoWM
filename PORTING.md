@@ -1103,3 +1103,24 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - All color-representation encodings are now handled exactly
   (ICTCP-HLG remains unreachable via the protocol, see
   Update 69). Stripped size unchanged (754,920 B, -Oz).
+
+## Update 71 - rounded window corners
+
+- New scene-buffer corner radius rendered in the GLES2 pass:
+  corner_radius option on wlr_render_texture_options (wyowm
+  extension field in the vendored header), SDF rounded-rect
+  alpha mask (1px smoothstep AA) in all five texture shaders,
+  forced premultiplied blending when radius > 0 so edges blend
+  against the background. Pixman fallback ignores radius.
+  Scene hit-testing rejects points in the corner cutouts
+  (same SDF).
+- view.c: replaced the dead dlsym() lookups for a wlroots
+  scene corner-radius API that does not exist upstream with a
+  direct wyo_scene_buffer_set_corner_radius() call.
+  Border rects already shrink by the radius (pre-existing).
+- Config: general.corner_radius (already existed, default 0).
+- Verified via screencopy with corner_radius=24: corner
+  pixels show background, arc boundary exact (outside (14,14)
+  = bg, inside (20,20) = window color), edge centers and
+  center full color; window pixel count 59,444 of 60,000.
+  Radius 0 baseline remains pixel-exact (60000 px).

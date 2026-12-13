@@ -287,6 +287,7 @@ struct wyo_scene_buffer {
 	struct wyo_scene_output *primary_output;
 
 	float opacity;
+	float corner_radius;
 	enum wlr_scale_filter_mode filter_mode;
 	struct wlr_fbox src_box;
 	int dst_width, dst_height;
@@ -411,6 +412,7 @@ void wyo_scene_buffer_set_source_box(struct wyo_scene_buffer *scene_buffer, cons
 void wyo_scene_buffer_set_dest_size(struct wyo_scene_buffer *scene_buffer, int width, int height);
 void wyo_scene_buffer_set_transform(struct wyo_scene_buffer *scene_buffer, enum wl_output_transform transform);
 void wyo_scene_buffer_set_opacity(struct wyo_scene_buffer *scene_buffer, float opacity);
+void wyo_scene_buffer_set_corner_radius(struct wyo_scene_buffer *scene_buffer, float radius);
 void wyo_scene_buffer_set_filter_mode(struct wyo_scene_buffer *scene_buffer, enum wlr_scale_filter_mode filter_mode);
 void wyo_scene_buffer_send_frame_done(struct wyo_scene_buffer *scene_buffer, struct wyo_scene_frame_done_event *event);
 struct wyo_scene_output *wyo_scene_output_create(struct wyo_scene *scene, struct wyo_output *output);
@@ -960,6 +962,8 @@ struct wyo_gles2_tex_shader {
 	GLint range_params;
 	GLint chroma_params;
 	GLint premultiplied;
+	GLint corner_radius;
+	GLint dst_size;
 };
 struct wyo_gles2_renderer {
 	struct wlr_renderer wlr_renderer;

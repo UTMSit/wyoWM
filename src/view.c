@@ -45,67 +45,20 @@ static void handle_scene_node_destroy(struct wl_listener *listener, void *data);
 static void check_sticky(View *view);
 static void handle_surface_destroy(struct wl_listener *listener, void *data);
 
-typedef void (*scene_node_corner_radius_fn)(struct wyo_scene_node *node, float radius);
-typedef void (*scene_buffer_corner_radius_fn)(struct wyo_scene_buffer *buffer, float radius);
-
-static scene_node_corner_radius_fn resolve_node_corner_radius(void) {
-    static scene_node_corner_radius_fn fn = NULL;
-    static bool resolved = false;
-
-    if (!resolved) {
-        resolved = true;
-        fn = (scene_node_corner_radius_fn)dlsym(RTLD_DEFAULT, "wlr_scene_node_set_corner_radius");
-    }
-
-    return fn;
-}
-
-static scene_buffer_corner_radius_fn resolve_buffer_corner_radius(void) {
-    static scene_buffer_corner_radius_fn fn = NULL;
-    static bool resolved = false;
-
-    if (!resolved) {
-        resolved = true;
-        fn = (scene_buffer_corner_radius_fn)dlsym(RTLD_DEFAULT, "wlr_scene_buffer_set_corner_radius");
-    }
-
-    return fn;
-}
-
-static bool corner_radius_supported(void) {
-    return resolve_node_corner_radius() != NULL || resolve_buffer_corner_radius() != NULL;
-}
-
 static void apply_corner_radius_buffer(struct wyo_scene_buffer *buffer, int x, int y, void *data) {
     (void)x;
     (void)y;
 
     float radius = *(const float *)data;
-    scene_buffer_corner_radius_fn fn = resolve_buffer_corner_radius();
-
-    if (fn) {
-        fn(buffer, radius);
-    }
+    wyo_scene_buffer_set_corner_radius(buffer, radius);
 }
 
 static void view_apply_corner_radius(View *view, double radius) {
-    if (!view || radius < 0.0) return;
+    if (!view || !view->scene_tree) return;
+    if (radius < 0.0) radius = 0.0;
 
-    if (view->scene_tree) {
-        scene_node_corner_radius_fn node_fn = resolve_node_corner_radius();
-
-        if (node_fn) {
-            node_fn(&view->scene_tree->node, (float)radius);
-            return;
-        }
-
-        scene_buffer_corner_radius_fn buffer_fn = resolve_buffer_corner_radius();
-
-        if (buffer_fn) {
-            float r = (float)radius;
-            wyo_scene_node_for_each_buffer(&view->scene_tree->node, apply_corner_radius_buffer, &r);
-        }
-    }
+    float r = (float)radius;
+    wyo_scene_node_for_each_buffer(&view->scene_tree->node, apply_corner_radius_buffer, &r);
 }
 
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
@@ -655,7 +608,7 @@ static void view_update_border(View *view) {
 	int h = 0;
 	view_visual_size(view, &w, &h);
 	int radius = 0;
-	if (view->server && corner_radius_supported()) {
+	if (view->server) {
 		radius = (int)lround(view->server->config.corner_radius);
 	}
 	if (radius < 0) radius = 0;
