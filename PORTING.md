@@ -932,3 +932,18 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - WM idle footprint (headless, 1 output): RSS ~73 MB but
   PSS ~36 MB (52 MB shared-clean = Mesa/LLVM libs shared
   system-wide); private dirty ~18.8 MB (heap 9.9 MB).
+
+## Update 62 - RAM tuning experiments measured and rejected
+
+- malloc_trim(0) at idle (via gdb): private dirty 18,804 ->
+  18,644 KB (-160 KB). Heap content is live (Mesa/driver +
+  fontconfig), not free top-of-heap. No startup trim added.
+- MALLOC_ARENA_MAX=1 + MMAP/TRIM thresholds 64K: private dirty
+  18,500 vs 18,836 KB baseline (~1.8%, noise-level). Not adopted.
+- PGO (profile from 15 s animated-client sandbox run, -Os):
+  stripped size identical (+48 B). Frame-timing A/B (840-frame
+  cumulative avgs, alternating): base 0.197/0.694/0.659 ms,
+  pgo 0.690/0.521/0.384 ms - host load drift dominates, no
+  attributable gain. PGO rejected (build complexity unjustified).
+- Frame timing baseline restored (anim_win client): ~0.19-0.26 ms
+  avg render+commit per frame at idle load in sandbox.
