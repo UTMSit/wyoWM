@@ -1063,3 +1063,11 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Remaining color gaps: BT.2020CL approximated by the BT.2020
   matrix; ICTCP-HLG variant not handled (PQ variant only,
   which is what the protocol's ICTCP coefficient implies).
+
+## Update 68 - startup latency measured
+
+- Sandbox (headless, release binary): exec -> wayland socket
+  ready 268 ms cold / 104-121 ms warm; globals roundtrip done
+  ~110-285 ms. Dominated by Mesa/EGL init; lazy Xwayland keeps
+  the X server spawn off the startup path. No further startup
+  optimization attempted (nothing measurable left above noise).
