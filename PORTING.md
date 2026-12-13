@@ -1124,3 +1124,12 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   = bg, inside (20,20) = window color), edge centers and
   center full color; window pixel count 59,444 of 60,000.
   Radius 0 baseline remains pixel-exact (60000 px).
+
+## Update 72 -fno-plt adopted (measured)
+
+- Manual A/B: -Oz stripped 750,872 B (single-shot) vs
+  -Oz -fno-plt 738,448 B (-12,424 B; PLT/GOT overhead across
+  hundreds of libc/wayland calls). CM protocol exact, RSS /
+  lazy-Xwayland harness pass, frame timing 0.235 ms single run
+  (within the host-load noise band of the -Oz runs).
+  UMK CFLAGS gained -fno-plt.
