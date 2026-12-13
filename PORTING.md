@@ -947,3 +947,31 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   attributable gain. PGO rejected (build complexity unjustified).
 - Frame timing baseline restored (anim_win client): ~0.19-0.26 ms
   avg render+commit per frame at idle load in sandbox.
+
+## Update 63 - GLES2 input color transforms implemented and verified
+
+- New tex_rgba_ct fragment shader: range expansion (limited),
+  inverse EOTF (sRGB / ST2084 PQ / linear / gamma2.2 / BT.1886
+  simplified pow2.4), primaries matrix to sRGB via
+  wyo_color_primaries_transform_absolute_colorimetric, sRGB
+  re-encode. Premultiplied-alpha aware. A tex_ext_ct twin covers
+  GL_TEXTURE_EXTERNAL_OES (dmabuf) textures, linked best-effort.
+  YCbCr encodings still fall back to passthrough (documented).
+- Trigger rule preserves exact passthrough for the historical
+  default (gamma22 + sRGB primaries + full/none range), so
+  existing rendering is bit-identical.
+- Verified pixel-exact in sandbox via screencopy readback
+  (animations disabled via sandbox config):
+  * baseline (200,100,50) -> (200,100,50) exact
+  * gamma22/BT2020/full lin(0.40,0.20,0.05) -> bytes (194,117,46),
+    expected (194,117,46) exact
+  * PQ/BT2020/limited lin(0.30,0.15,0.45) -> (166,100,183),
+    expected (166,100,183) exact
+- features.input_color_transform now true when both CT programs
+  link. wp_color_management_v1 global still not advertised; that
+  port is the next step. Debug-only WYO_FORCE_CT env hook kept
+  for testing (WYO_WS_DEBUG builds only).
+- Note: sandbox captures initially appeared darkened because the
+  WM open-fade animation (frame-driven) had not completed in the
+  headless harness; solved by zero-duration animation rules in
+  the sandbox config, not a rendering bug.

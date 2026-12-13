@@ -3020,6 +3020,34 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 		struct wlr_color_primaries primaries;
 		wyo_color_primaries_from_named(&primaries, scene_buffer->primaries);
 
+		enum wlr_color_transfer_function ct_tf = scene_buffer->transfer_function;
+		enum wlr_color_range ct_range = scene_buffer->color_range;
+		enum wlr_color_encoding ct_encoding = scene_buffer->color_encoding;
+#ifdef WYO_WS_DEBUG
+		/* Test hook (debug builds only): force a color transform for all
+		 * scene buffers, e.g. WYO_FORCE_CT=pq,bt2020,limited - used to
+		 * verify the GLES2 input color transform via screencopy readback
+		 * before wp_color_management_v1 is advertised. */
+		{
+			const char *force = getenv("WYO_FORCE_CT");
+			if (force != NULL) {
+				if (strstr(force, "pq") != NULL) ct_tf = WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ;
+				else if (strstr(force, "linear") != NULL) ct_tf = WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
+				else if (strstr(force, "bt1886") != NULL) ct_tf = WLR_COLOR_TRANSFER_FUNCTION_BT1886;
+				else if (strstr(force, "srgb") != NULL) ct_tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
+				else if (strstr(force, "gamma22") != NULL) ct_tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+				if (strstr(force, "bt2020") != NULL) {
+					wyo_color_primaries_from_named(&primaries, WLR_COLOR_NAMED_PRIMARIES_BT2020);
+				} else if (strstr(force, "srgb") != NULL &&
+						strstr(force, "pq") == NULL && strstr(force, "linear") == NULL) {
+					wyo_color_primaries_from_named(&primaries, WLR_COLOR_NAMED_PRIMARIES_SRGB);
+				}
+				if (strstr(force, "limited") != NULL) ct_range = WLR_COLOR_RANGE_LIMITED;
+				else if (strstr(force, "full") != NULL) ct_range = WLR_COLOR_RANGE_FULL;
+			}
+		}
+#endif
+
 		wyo_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
 			.texture = texture,
 			.src_box = scene_buffer->src_box,
@@ -3028,10 +3056,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.clip = &render_region,
 			.alpha = &scene_buffer->opacity,
 			.filter_mode = scene_buffer->filter_mode,
-			.transfer_function = scene_buffer->transfer_function,
+			.transfer_function = ct_tf,
 			.primaries = &primaries,
-			.color_encoding = scene_buffer->color_encoding,
-			.color_range = scene_buffer->color_range,
+			.color_encoding = ct_encoding,
+			.color_range = ct_range,
 			.blend_mode = !data->output->scene->calculate_visibility ||
 					!pixman_region32_empty(&opaque) ?
 				WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE,
@@ -10304,6 +10332,118 @@ bool wyo_egl_wait_sync(struct wlr_egl *egl, EGLSyncKHR sync) {
 
 /* GLES2 renderer, ported in-tree from wlroots 0.20.2 (MIT). */
 /* Shader sources, embedded from wlroots gles2 shaders (MIT). */
+
+/* Input color transform shader (wyowm addition): linearize with the
+ * inverse EOTF of the source transfer function, convert primaries to
+ * sRGB with a 3x3 matrix (absolute colorimetric), re-encode as sRGB.
+ * Range expansion (limited -> full) is applied before linearization.
+ * BT.1886 uses the black-level-0 simplification pow(x, 2.4). PQ values
+ * are normalized to [0,1] as a fraction of 10000 cd/m2 - no tone mapping
+ * is performed, out-of-gamut results are clamped. */
+static const char tex_rgba_ct_frag_src[] =
+"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+"precision highp float;\n"
+"#else\n"
+"precision mediump float;\n"
+"#endif\n"
+"\n"
+"varying vec2 v_texcoord;\n"
+"uniform sampler2D tex;\n"
+"uniform float alpha;\n"
+"uniform mat3 color_mat;\n"
+"uniform int tf_mode;\n"
+"uniform vec2 range_params;\n"
+"uniform float premultiplied;\n"
+"\n"
+"float inv_eotf(float x) {\n"
+"\tx = clamp(x, 0.0, 1.0);\n"
+"\tif (tf_mode == 0) {\n"
+"\t\treturn x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);\n"
+"\t} else if (tf_mode == 1) {\n"
+"\t\tfloat ep = pow(x, 1.0 / 78.84375);\n"
+"\t\tfloat num = max(ep - 0.8359375, 0.0);\n"
+"\t\tfloat den = 18.8515625 - 18.6875 * ep;\n"
+"\t\treturn pow(num / den, 1.0 / 0.1593017578125);\n"
+"\t} else if (tf_mode == 2) {\n"
+"\t\treturn x;\n"
+"\t} else if (tf_mode == 4) {\n"
+"\t\treturn pow(x, 2.4);\n"
+"\t}\n"
+"\treturn pow(x, 2.2);\n"
+"}\n"
+"\n"
+"float srgb_encode(float x) {\n"
+"\tx = clamp(x, 0.0, 1.0);\n"
+"\treturn x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;\n"
+"}\n"
+"\n"
+"void main() {\n"
+"\tvec4 c = texture2D(tex, v_texcoord);\n"
+"\tvec3 rgb = c.rgb;\n"
+"\tif (premultiplied > 0.5 && c.a > 0.0) {\n"
+"\t\trgb /= c.a;\n"
+"\t}\n"
+"\trgb = clamp(rgb * range_params.x + range_params.y, 0.0, 1.0);\n"
+"\trgb = vec3(inv_eotf(rgb.r), inv_eotf(rgb.g), inv_eotf(rgb.b));\n"
+"\trgb = color_mat * rgb;\n"
+"\trgb = vec3(srgb_encode(rgb.r), srgb_encode(rgb.g), srgb_encode(rgb.b));\n"
+"\tif (premultiplied > 0.5) {\n"
+"\t\trgb *= c.a;\n"
+"\t}\n"
+"\tgl_FragColor = vec4(rgb, c.a) * alpha;\n"
+"}\n";
+
+/* Same transform for GL_TEXTURE_EXTERNAL_OES (dmabuf/EGLImage) textures. */
+static const char tex_ext_ct_frag_src[] =
+"#extension GL_OES_EGL_image_external : require\n"
+"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+"precision highp float;\n"
+"#else\n"
+"precision mediump float;\n"
+"#endif\n"
+"\n"
+"varying vec2 v_texcoord;\n"
+"uniform samplerExternalOES tex;\n"
+"uniform float alpha;\n"
+"uniform mat3 color_mat;\n"
+"uniform int tf_mode;\n"
+"uniform vec2 range_params;\n"
+"uniform float premultiplied;\n"
+"float inv_eotf(float x) {\n"
+"\tx = clamp(x, 0.0, 1.0);\n"
+"\tif (tf_mode == 0) {\n"
+"\t\treturn x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);\n"
+"\t} else if (tf_mode == 1) {\n"
+"\t\tfloat ep = pow(x, 1.0 / 78.84375);\n"
+"\t\tfloat num = max(ep - 0.8359375, 0.0);\n"
+"\t\tfloat den = 18.8515625 - 18.6875 * ep;\n"
+"\t\treturn pow(num / den, 1.0 / 0.1593017578125);\n"
+"\t} else if (tf_mode == 2) {\n"
+"\t\treturn x;\n"
+"\t} else if (tf_mode == 4) {\n"
+"\t\treturn pow(x, 2.4);\n"
+"\t}\n"
+"\treturn pow(x, 2.2);\n"
+"}\n"
+"float srgb_encode(float x) {\n"
+"\tx = clamp(x, 0.0, 1.0);\n"
+"\treturn x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;\n"
+"}\n"
+"void main() {\n"
+"\tvec4 c = texture2D(tex, v_texcoord);\n"
+"\tvec3 rgb = c.rgb;\n"
+"\tif (premultiplied > 0.5 && c.a > 0.0) {\n"
+"\t\trgb /= c.a;\n"
+"\t}\n"
+"\trgb = clamp(rgb * range_params.x + range_params.y, 0.0, 1.0);\n"
+"\trgb = vec3(inv_eotf(rgb.r), inv_eotf(rgb.g), inv_eotf(rgb.b));\n"
+"\trgb = color_mat * rgb;\n"
+"\trgb = vec3(srgb_encode(rgb.r), srgb_encode(rgb.g), srgb_encode(rgb.b));\n"
+"\tif (premultiplied > 0.5) {\n"
+"\t\trgb *= c.a;\n"
+"\t}\n"
+"\tgl_FragColor = vec4(rgb, c.a) * alpha;\n"
+"}\n";
 static const char common_vert_src[] = {0x75,0x6e,0x69,0x66,0x6f,0x72,0x6d,0x20,0x6d,0x61,0x74,0x33,0x20,0x70,0x72,0x6f,0x6a,0x3b,0x0a,0x75,0x6e,0x69,0x66,0x6f,0x72,0x6d,0x20,0x6d,0x61,0x74,0x33,0x20,0x74,0x65,0x78,0x5f,0x70,0x72,0x6f,0x6a,0x3b,0x0a,0x61,0x74,0x74,0x72,0x69,0x62,0x75,0x74,0x65,0x20,0x76,0x65,0x63,0x32,0x20,0x70,0x6f,0x73,0x3b,0x0a,0x76,0x61,0x72,0x79,0x69,0x6e,0x67,0x20,0x76,0x65,0x63,0x32,0x20,0x76,0x5f,0x74,0x65,0x78,0x63,0x6f,0x6f,0x72,0x64,0x3b,0x0a,0x0a,0x76,0x6f,0x69,0x64,0x20,0x6d,0x61,0x69,0x6e,0x28,0x29,0x20,0x7b,0x0a,0x09,0x76,0x65,0x63,0x33,0x20,0x70,0x6f,0x73,0x33,0x20,0x3d,0x20,0x76,0x65,0x63,0x33,0x28,0x70,0x6f,0x73,0x2c,0x20,0x31,0x2e,0x30,0x29,0x3b,0x0a,0x09,0x67,0x6c,0x5f,0x50,0x6f,0x73,0x69,0x74,0x69,0x6f,0x6e,0x20,0x3d,0x20,0x76,0x65,0x63,0x34,0x28,0x70,0x6f,0x73,0x33,0x20,0x2a,0x20,0x70,0x72,0x6f,0x6a,0x2c,0x20,0x31,0x2e,0x30,0x29,0x3b,0x0a,0x09,0x76,0x5f,0x74,0x65,0x78,0x63,0x6f,0x6f,0x72,0x64,0x20,0x3d,0x20,0x28,0x70,0x6f,0x73,0x33,0x20,0x2a,0x20,0x74,0x65,0x78,0x5f,0x70,0x72,0x6f,0x6a,0x29,0x2e,0x78,0x79,0x3b,0x0a,0x7d,0x0a,0x00};
 static const char quad_frag_src[] = {0x23,0x69,0x66,0x64,0x65,0x66,0x20,0x47,0x4c,0x5f,0x46,0x52,0x41,0x47,0x4d,0x45,0x4e,0x54,0x5f,0x50,0x52,0x45,0x43,0x49,0x53,0x49,0x4f,0x4e,0x5f,0x48,0x49,0x47,0x48,0x0a,0x70,0x72,0x65,0x63,0x69,0x73,0x69,0x6f,0x6e,0x20,0x68,0x69,0x67,0x68,0x70,0x20,0x66,0x6c,0x6f,0x61,0x74,0x3b,0x0a,0x23,0x65,0x6c,0x73,0x65,0x0a,0x70,0x72,0x65,0x63,0x69,0x73,0x69,0x6f,0x6e,0x20,0x6d,0x65,0x64,0x69,0x75,0x6d,0x70,0x20,0x66,0x6c,0x6f,0x61,0x74,0x3b,0x0a,0x23,0x65,0x6e,0x64,0x69,0x66,0x0a,0x0a,0x76,0x61,0x72,0x79,0x69,0x6e,0x67,0x20,0x76,0x65,0x63,0x34,0x20,0x76,0x5f,0x63,0x6f,0x6c,0x6f,0x72,0x3b,0x0a,0x76,0x61,0x72,0x79,0x69,0x6e,0x67,0x20,0x76,0x65,0x63,0x32,0x20,0x76,0x5f,0x74,0x65,0x78,0x63,0x6f,0x6f,0x72,0x64,0x3b,0x0a,0x75,0x6e,0x69,0x66,0x6f,0x72,0x6d,0x20,0x76,0x65,0x63,0x34,0x20,0x63,0x6f,0x6c,0x6f,0x72,0x3b,0x0a,0x0a,0x76,0x6f,0x69,0x64,0x20,0x6d,0x61,0x69,0x6e,0x28,0x29,0x20,0x7b,0x0a,0x09,0x67,0x6c,0x5f,0x46,0x72,0x61,0x67,0x43,0x6f,0x6c,0x6f,0x72,0x20,0x3d,0x20,0x63,0x6f,0x6c,0x6f,0x72,0x3b,0x0a,0x7d,0x0a,0x00};
 static const char tex_rgba_frag_src[] = {0x23,0x69,0x66,0x64,0x65,0x66,0x20,0x47,0x4c,0x5f,0x46,0x52,0x41,0x47,0x4d,0x45,0x4e,0x54,0x5f,0x50,0x52,0x45,0x43,0x49,0x53,0x49,0x4f,0x4e,0x5f,0x48,0x49,0x47,0x48,0x0a,0x70,0x72,0x65,0x63,0x69,0x73,0x69,0x6f,0x6e,0x20,0x68,0x69,0x67,0x68,0x70,0x20,0x66,0x6c,0x6f,0x61,0x74,0x3b,0x0a,0x23,0x65,0x6c,0x73,0x65,0x0a,0x70,0x72,0x65,0x63,0x69,0x73,0x69,0x6f,0x6e,0x20,0x6d,0x65,0x64,0x69,0x75,0x6d,0x70,0x20,0x66,0x6c,0x6f,0x61,0x74,0x3b,0x0a,0x23,0x65,0x6e,0x64,0x69,0x66,0x0a,0x0a,0x76,0x61,0x72,0x79,0x69,0x6e,0x67,0x20,0x76,0x65,0x63,0x32,0x20,0x76,0x5f,0x74,0x65,0x78,0x63,0x6f,0x6f,0x72,0x64,0x3b,0x0a,0x75,0x6e,0x69,0x66,0x6f,0x72,0x6d,0x20,0x73,0x61,0x6d,0x70,0x6c,0x65,0x72,0x32,0x44,0x20,0x74,0x65,0x78,0x3b,0x0a,0x75,0x6e,0x69,0x66,0x6f,0x72,0x6d,0x20,0x66,0x6c,0x6f,0x61,0x74,0x20,0x61,0x6c,0x70,0x68,0x61,0x3b,0x0a,0x0a,0x76,0x6f,0x69,0x64,0x20,0x6d,0x61,0x69,0x6e,0x28,0x29,0x20,0x7b,0x0a,0x09,0x67,0x6c,0x5f,0x46,0x72,0x61,0x67,0x43,0x6f,0x6c,0x6f,0x72,0x20,0x3d,0x20,0x74,0x65,0x78,0x74,0x75,0x72,0x65,0x32,0x44,0x28,0x74,0x65,0x78,0x2c,0x20,0x76,0x5f,0x74,0x65,0x78,0x63,0x6f,0x6f,0x72,0x64,0x29,0x20,0x2a,0x20,0x61,0x6c,0x70,0x68,0x61,0x3b,0x0a,0x7d,0x0a,0x00};
@@ -10505,6 +10645,8 @@ static void gles2_destroy(struct wlr_renderer *wlr_renderer) {
 	glDeleteProgram(renderer->shaders.tex_rgba.program);
 	glDeleteProgram(renderer->shaders.tex_rgbx.program);
 	glDeleteProgram(renderer->shaders.tex_ext.program);
+	glDeleteProgram(renderer->shaders.tex_rgba_ct.program);
+	glDeleteProgram(renderer->shaders.tex_ext_ct.program);
 	pop_gles2_debug(renderer);
 
 	if (renderer->exts.KHR_debug) {
@@ -10961,7 +11103,41 @@ struct wlr_renderer *wyo_gles2_renderer_create(struct wlr_egl *egl) {
 		renderer->shaders.tex_ext.tex = glGetUniformLocation(prog, "tex");
 		renderer->shaders.tex_ext.alpha = glGetUniformLocation(prog, "alpha");
 		renderer->shaders.tex_ext.pos_attrib = glGetAttribLocation(prog, "pos");
+
+		/* Best-effort: if this fails, external textures fall back to the
+		 * plain passthrough shader and input_color_transform stays false. */
+		prog = link_program(renderer, common_vert_src, tex_ext_ct_frag_src);
+		if (prog) {
+			renderer->shaders.tex_ext_ct.program = prog;
+			renderer->shaders.tex_ext_ct.proj = glGetUniformLocation(prog, "proj");
+			renderer->shaders.tex_ext_ct.tex_proj = glGetUniformLocation(prog, "tex_proj");
+			renderer->shaders.tex_ext_ct.tex = glGetUniformLocation(prog, "tex");
+			renderer->shaders.tex_ext_ct.alpha = glGetUniformLocation(prog, "alpha");
+			renderer->shaders.tex_ext_ct.pos_attrib = glGetAttribLocation(prog, "pos");
+			renderer->shaders.tex_ext_ct.color_mat = glGetUniformLocation(prog, "color_mat");
+			renderer->shaders.tex_ext_ct.tf_mode = glGetUniformLocation(prog, "tf_mode");
+			renderer->shaders.tex_ext_ct.range_params = glGetUniformLocation(prog, "range_params");
+			renderer->shaders.tex_ext_ct.premultiplied = glGetUniformLocation(prog, "premultiplied");
+		} else {
+			fprintf(stderr, "wyoWM: failed to link external color-transform shader, "
+				"disabling input_color_transform for external textures\n");
+		}
 	}
+
+	renderer->shaders.tex_rgba_ct.program = prog =
+		link_program(renderer, common_vert_src, tex_rgba_ct_frag_src);
+	if (!renderer->shaders.tex_rgba_ct.program) {
+		goto error;
+	}
+	renderer->shaders.tex_rgba_ct.proj = glGetUniformLocation(prog, "proj");
+	renderer->shaders.tex_rgba_ct.tex_proj = glGetUniformLocation(prog, "tex_proj");
+	renderer->shaders.tex_rgba_ct.tex = glGetUniformLocation(prog, "tex");
+	renderer->shaders.tex_rgba_ct.alpha = glGetUniformLocation(prog, "alpha");
+	renderer->shaders.tex_rgba_ct.pos_attrib = glGetAttribLocation(prog, "pos");
+	renderer->shaders.tex_rgba_ct.color_mat = glGetUniformLocation(prog, "color_mat");
+	renderer->shaders.tex_rgba_ct.tf_mode = glGetUniformLocation(prog, "tf_mode");
+	renderer->shaders.tex_rgba_ct.range_params = glGetUniformLocation(prog, "range_params");
+	renderer->shaders.tex_rgba_ct.premultiplied = glGetUniformLocation(prog, "premultiplied");
 
 	pop_gles2_debug(renderer);
 
@@ -10976,6 +11152,15 @@ struct wlr_renderer *wyo_gles2_renderer_create(struct wlr_egl *egl) {
 			egl->procs.eglWaitSyncKHR && cap_syncobj_timeline != 0;
 	}
 
+	/* Input color transforms are implemented for all texture targets
+	 * (2D shader verified pixel-exact via screencopy readback; external
+	 * shader is best-effort at link time). YCbCr encodings still fall
+	 * back to passthrough in the pass. */
+	renderer->wlr_renderer.features.input_color_transform =
+		renderer->shaders.tex_rgba_ct.program != 0 &&
+		(!renderer->exts.OES_egl_image_external ||
+			renderer->shaders.tex_ext_ct.program != 0);
+
 	return &renderer->wlr_renderer;
 
 error:
@@ -10983,6 +11168,8 @@ error:
 	glDeleteProgram(renderer->shaders.tex_rgba.program);
 	glDeleteProgram(renderer->shaders.tex_rgbx.program);
 	glDeleteProgram(renderer->shaders.tex_ext.program);
+	glDeleteProgram(renderer->shaders.tex_rgba_ct.program);
+	glDeleteProgram(renderer->shaders.tex_ext_ct.program);
 
 	pop_gles2_debug(renderer);
 
@@ -11583,6 +11770,71 @@ static void setup_blending(enum wlr_render_blend_mode mode) {
 	}
 }
 
+/* Decide whether the tex_rgba_ct shader is needed for these options and,
+ * if so, compute its parameters. Returns false for the historical default
+ * combination (gamma22 transfer, sRGB primaries, full range), preserving
+ * exact passthrough behavior for surfaces without an image description.
+ * YCbCr encodings are not handled yet and fall back to passthrough. */
+static bool gles2_color_transform_params(const struct wlr_render_texture_options *options,
+		int *tf_mode_out, float mat_out[static 9], float *range_mul_out, float *range_add_out) {
+	if (options->color_encoding != WLR_COLOR_ENCODING_NONE &&
+			options->color_encoding != WLR_COLOR_ENCODING_IDENTITY) {
+		return false;
+	}
+
+	struct wlr_color_primaries src_primaries;
+	if (options->primaries != NULL) {
+		src_primaries = *options->primaries;
+	} else {
+		wyo_color_primaries_from_named(&src_primaries, WLR_COLOR_NAMED_PRIMARIES_SRGB);
+	}
+	struct wlr_color_primaries dst_primaries;
+	wyo_color_primaries_from_named(&dst_primaries, WLR_COLOR_NAMED_PRIMARIES_SRGB);
+
+	bool primaries_differ =
+		src_primaries.red.x != dst_primaries.red.x || src_primaries.red.y != dst_primaries.red.y ||
+		src_primaries.green.x != dst_primaries.green.x || src_primaries.green.y != dst_primaries.green.y ||
+		src_primaries.blue.x != dst_primaries.blue.x || src_primaries.blue.y != dst_primaries.blue.y ||
+		src_primaries.white.x != dst_primaries.white.x || src_primaries.white.y != dst_primaries.white.y;
+
+	bool range_limited = options->color_range == WLR_COLOR_RANGE_LIMITED;
+
+	int tf_mode;
+	bool tf_uses_ct_shader;
+	switch (options->transfer_function) {
+	case WLR_COLOR_TRANSFER_FUNCTION_SRGB:
+		tf_mode = 0; tf_uses_ct_shader = true; break;
+	case WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ:
+		tf_mode = 1; tf_uses_ct_shader = true; break;
+	case WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR:
+		tf_mode = 2; tf_uses_ct_shader = true; break;
+	case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
+		tf_mode = 4; tf_uses_ct_shader = true; break;
+	case WLR_COLOR_TRANSFER_FUNCTION_GAMMA22:
+	default:
+		tf_mode = 3; tf_uses_ct_shader = false; break;
+	}
+
+	if (!primaries_differ && !range_limited && !tf_uses_ct_shader) {
+		return false;
+	}
+
+	if (primaries_differ) {
+		wyo_color_primaries_transform_absolute_colorimetric(&src_primaries, &dst_primaries, mat_out);
+	} else {
+		wyo_matrix_identity(mat_out);
+	}
+	*tf_mode_out = tf_mode;
+	if (range_limited) {
+		*range_mul_out = 255.0f / 219.0f;
+		*range_add_out = -16.0f / 219.0f;
+	} else {
+		*range_mul_out = 1.0f;
+		*range_add_out = 0.0f;
+	}
+	return true;
+}
+
 static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 		const struct wlr_render_texture_options *options) {
 	struct wyo_gles2_render_pass *pass = get_render_pass(wlr_pass);
@@ -11591,9 +11843,18 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 
 	struct wyo_gles2_tex_shader *shader = NULL;
 
+	int ct_tf_mode = 0;
+	float ct_mat[9] = {0};
+	float ct_range_mul = 1.0f, ct_range_add = 0.0f;
+	bool use_color_transform = false;
+
 	switch (texture->target) {
 	case GL_TEXTURE_2D:
-		if (texture->has_alpha) {
+		if (gles2_color_transform_params(options, &ct_tf_mode, ct_mat,
+				&ct_range_mul, &ct_range_add)) {
+			shader = &renderer->shaders.tex_rgba_ct;
+			use_color_transform = true;
+		} else if (texture->has_alpha) {
 			shader = &renderer->shaders.tex_rgba;
 		} else {
 			shader = &renderer->shaders.tex_rgbx;
@@ -11603,7 +11864,14 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 		// EGL_EXT_image_dma_buf_import_modifiers requires
 		// GL_OES_EGL_image_external
 		assert(renderer->exts.OES_egl_image_external);
-		shader = &renderer->shaders.tex_ext;
+		if (renderer->shaders.tex_ext_ct.program != 0 &&
+				gles2_color_transform_params(options, &ct_tf_mode, ct_mat,
+					&ct_range_mul, &ct_range_add)) {
+			shader = &renderer->shaders.tex_ext_ct;
+			use_color_transform = true;
+		} else {
+			shader = &renderer->shaders.tex_ext;
+		}
 		break;
 	default:
 		abort();
@@ -11663,6 +11931,12 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 
 	glUniform1i(shader->tex, 0);
 	glUniform1f(shader->alpha, alpha);
+	if (use_color_transform) {
+		glUniformMatrix3fv(shader->color_mat, 1, GL_TRUE, ct_mat);
+		glUniform1i(shader->tf_mode, ct_tf_mode);
+		glUniform2f(shader->range_params, ct_range_mul, ct_range_add);
+		glUniform1f(shader->premultiplied, texture->has_alpha ? 1.0f : 0.0f);
+	}
 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
 	set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
 

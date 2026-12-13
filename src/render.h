@@ -952,6 +952,11 @@ struct wyo_gles2_tex_shader {
 	GLint tex;
 	GLint alpha;
 	GLint pos_attrib;
+	/* Only used by tex_rgba_ct (input color transform) */
+	GLint color_mat;
+	GLint tf_mode;
+	GLint range_params;
+	GLint premultiplied;
 };
 struct wyo_gles2_renderer {
 	struct wlr_renderer wlr_renderer;
@@ -999,6 +1004,8 @@ struct wyo_gles2_renderer {
 		struct wyo_gles2_tex_shader tex_rgba;
 		struct wyo_gles2_tex_shader tex_rgbx;
 		struct wyo_gles2_tex_shader tex_ext;
+		struct wyo_gles2_tex_shader tex_rgba_ct;
+		struct wyo_gles2_tex_shader tex_ext_ct;
 	} shaders;
 
 	struct wl_list buffers; // wyo_gles2_buffer.link
