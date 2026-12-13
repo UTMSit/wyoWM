@@ -429,6 +429,15 @@ static void ls_handle_ack_configure(struct wl_client *client,
 		}
 	}
 	if (!found) {
+		/* Clients that ack late (e.g. from a render loop) may ack a
+		 * serial that a newer ack already superseded and pruned.
+		 * Ignore those instead of disconnecting the client; the
+		 * pending state already reflects the newer configure.
+		 * Serials are display-global and monotonic (wrap is
+		 * practically unreachable within a session). */
+		if (serial <= surface->pending.configure_serial) {
+			return;
+		}
 		wl_resource_post_error(resource,
 			ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
 			"wrong configure serial: %" PRIu32, serial);
@@ -645,6 +654,21 @@ uint32_t wyo_layer_surface_configure(struct WyoLayerSurface *surface,
 
 	struct wl_display *display =
 		wl_client_get_display(wl_resource_get_client(surface->resource));
+	/* Don't spam identical configures: if the pending configure
+	 * (unacked or already acked) already has this size, reuse it. */
+	if (surface->configured &&
+			surface->pending.actual_width == width &&
+			surface->pending.actual_height == height) {
+		return surface->pending.configure_serial;
+	}
+	struct WyoLayerSurfaceConfigure *last =
+		wl_container_of(surface->configure_list.prev,
+			last, link);
+	if (!wl_list_empty(&surface->configure_list) &&
+			last->width == width && last->height == height) {
+		return last->serial;
+	}
+
 	struct WyoLayerSurfaceConfigure *configure = calloc(1, sizeof(*configure));
 	if (configure == NULL) {
 		wl_client_post_no_memory(wl_resource_get_client(surface->resource));

@@ -1156,3 +1156,20 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   (segment-level W^X separation lost; pages remain non-writable
   and RELRO unaffected). Accepted for a non-setuid desktop
   binary in exchange for the size; revert is one LDFLAGS flag.
+
+## Update 75 - layer configure ack leniency + configure dedup
+
+- Symptom (real session): bar client (vult) disconnected with
+  "zwlr_layer_surface_v1#24: error 0: wrong configure serial: 5".
+  Reproduced in sandbox with a layer client that acks a serial,
+  then acks it again late (render-loop style acks): our ack
+  handler pruned the serial on first ack and posted a fatal
+  error on the duplicate.
+- Fix: ack handler ignores serials already superseded by a
+  newer ack (serial <= pending.configure_serial); truly unknown
+  serials on a never-configured surface still error.
+- wyo_layer_surface_configure now deduplicates same-size
+  configures (pending acked size or last sent configure),
+  cutting configure/ack churn from arrange.
+- Verified: layer test modes 0/1/2 all survive (previously
+  mode 1 disconnected); strict build clean.
