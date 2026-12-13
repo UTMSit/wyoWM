@@ -3047,6 +3047,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 				else if (strstr(force, "enc2020") != NULL) ct_encoding = WLR_COLOR_ENCODING_BT2020;
 				else if (strstr(force, "encfcc") != NULL) ct_encoding = WLR_COLOR_ENCODING_FCC;
 				else if (strstr(force, "enc240") != NULL) ct_encoding = WLR_COLOR_ENCODING_SMPTE240;
+				else if (strstr(force, "encictcp") != NULL) ct_encoding = WLR_COLOR_ENCODING_ICTCP;
 				if (strstr(force, "limited") != NULL) ct_range = WLR_COLOR_RANGE_LIMITED;
 				else if (strstr(force, "full") != NULL) ct_range = WLR_COLOR_RANGE_FULL;
 			}
@@ -10363,15 +10364,20 @@ static const char tex_rgba_ct_frag_src[] =
 "uniform vec2 chroma_params;\n"
 "uniform float premultiplied;\n"
 "\n"
+"float pq_inv_eotf(float x) {\n"
+"\tx = clamp(x, 0.0, 1.0);\n"
+"\tfloat ep = pow(x, 1.0 / 78.84375);\n"
+"\tfloat num = max(ep - 0.8359375, 0.0);\n"
+"\tfloat den = 18.8515625 - 18.6875 * ep;\n"
+"\treturn pow(num / den, 1.0 / 0.1593017578125);\n"
+"}\n"
+
 "float inv_eotf(float x) {\n"
 "\tx = clamp(x, 0.0, 1.0);\n"
 "\tif (tf_mode == 0) {\n"
 "\t\treturn x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);\n"
 "\t} else if (tf_mode == 1) {\n"
-"\t\tfloat ep = pow(x, 1.0 / 78.84375);\n"
-"\t\tfloat num = max(ep - 0.8359375, 0.0);\n"
-"\t\tfloat den = 18.8515625 - 18.6875 * ep;\n"
-"\t\treturn pow(num / den, 1.0 / 0.1593017578125);\n"
+"\t\treturn pq_inv_eotf(x);\n"
 "\t} else if (tf_mode == 2) {\n"
 "\t\treturn x;\n"
 "\t} else if (tf_mode == 4) {\n"
@@ -10388,7 +10394,17 @@ static const char tex_rgba_ct_frag_src[] =
 "void main() {\n"
 "\tvec4 c = texture2D(tex, v_texcoord);\n"
 "\tvec3 rgb;\n"
-"\tif (encoding_mode != 0) {\n"
+"\tif (encoding_mode == 6) {\n"
+"\t\t// ICTCP: ycbcr_mat = ICtCp->L'M'S', color_mat is precombined\n"
+"\t\t// LMS->RGB * primaries (CPU); result is linear light.\n"
+"\t\tvec3 ycc = vec3(\n"
+"\t\t\tclamp(c.r * range_params.x + range_params.y, 0.0, 1.0),\n"
+"\t\t\tc.g * chroma_params.x + chroma_params.y,\n"
+"\t\t\tc.b * chroma_params.x + chroma_params.y);\n"
+"\t\tvec3 lms_p = ycbcr_mat * ycc;\n"
+"\t\tvec3 lms = vec3(pq_inv_eotf(lms_p.r), pq_inv_eotf(lms_p.g), pq_inv_eotf(lms_p.b));\n"
+"\t\trgb = color_mat * lms;\n"
+"\t} else if (encoding_mode != 0) {\n"
 "\t\tvec3 ycc = vec3(\n"
 "\t\t\tclamp(c.r * range_params.x + range_params.y, 0.0, 1.0),\n"
 "\t\t\tc.g * chroma_params.x + chroma_params.y,\n"
@@ -10401,8 +10417,10 @@ static const char tex_rgba_ct_frag_src[] =
 "\t\t}\n"
 "\t\trgb = clamp(rgb * range_params.x + range_params.y, 0.0, 1.0);\n"
 "\t}\n"
-"\trgb = vec3(inv_eotf(rgb.r), inv_eotf(rgb.g), inv_eotf(rgb.b));\n"
-"\trgb = color_mat * rgb;\n"
+"\tif (encoding_mode != 6) {\n"
+"\t\trgb = vec3(inv_eotf(rgb.r), inv_eotf(rgb.g), inv_eotf(rgb.b));\n"
+"\t\trgb = color_mat * rgb;\n"
+"\t}\n"
 "\trgb = vec3(srgb_encode(rgb.r), srgb_encode(rgb.g), srgb_encode(rgb.b));\n"
 "\tif (premultiplied > 0.5 && encoding_mode == 0) {\n"
 "\t\trgb *= c.a;\n"
@@ -10429,15 +10447,20 @@ static const char tex_ext_ct_frag_src[] =
 "uniform vec2 range_params;\n"
 "uniform vec2 chroma_params;\n"
 "uniform float premultiplied;\n"
+"float pq_inv_eotf(float x) {\n"
+"\tx = clamp(x, 0.0, 1.0);\n"
+"\tfloat ep = pow(x, 1.0 / 78.84375);\n"
+"\tfloat num = max(ep - 0.8359375, 0.0);\n"
+"\tfloat den = 18.8515625 - 18.6875 * ep;\n"
+"\treturn pow(num / den, 1.0 / 0.1593017578125);\n"
+"}\n"
+
 "float inv_eotf(float x) {\n"
 "\tx = clamp(x, 0.0, 1.0);\n"
 "\tif (tf_mode == 0) {\n"
 "\t\treturn x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);\n"
 "\t} else if (tf_mode == 1) {\n"
-"\t\tfloat ep = pow(x, 1.0 / 78.84375);\n"
-"\t\tfloat num = max(ep - 0.8359375, 0.0);\n"
-"\t\tfloat den = 18.8515625 - 18.6875 * ep;\n"
-"\t\treturn pow(num / den, 1.0 / 0.1593017578125);\n"
+"\t\treturn pq_inv_eotf(x);\n"
 "\t} else if (tf_mode == 2) {\n"
 "\t\treturn x;\n"
 "\t} else if (tf_mode == 4) {\n"
@@ -10452,7 +10475,17 @@ static const char tex_ext_ct_frag_src[] =
 "void main() {\n"
 "\tvec4 c = texture2D(tex, v_texcoord);\n"
 "\tvec3 rgb;\n"
-"\tif (encoding_mode != 0) {\n"
+"\tif (encoding_mode == 6) {\n"
+"\t\t// ICTCP: ycbcr_mat = ICtCp->L'M'S', color_mat is precombined\n"
+"\t\t// LMS->RGB * primaries (CPU); result is linear light.\n"
+"\t\tvec3 ycc = vec3(\n"
+"\t\t\tclamp(c.r * range_params.x + range_params.y, 0.0, 1.0),\n"
+"\t\t\tc.g * chroma_params.x + chroma_params.y,\n"
+"\t\t\tc.b * chroma_params.x + chroma_params.y);\n"
+"\t\tvec3 lms_p = ycbcr_mat * ycc;\n"
+"\t\tvec3 lms = vec3(pq_inv_eotf(lms_p.r), pq_inv_eotf(lms_p.g), pq_inv_eotf(lms_p.b));\n"
+"\t\trgb = color_mat * lms;\n"
+"\t} else if (encoding_mode != 0) {\n"
 "\t\tvec3 ycc = vec3(\n"
 "\t\t\tclamp(c.r * range_params.x + range_params.y, 0.0, 1.0),\n"
 "\t\t\tc.g * chroma_params.x + chroma_params.y,\n"
@@ -10465,8 +10498,10 @@ static const char tex_ext_ct_frag_src[] =
 "\t\t}\n"
 "\t\trgb = clamp(rgb * range_params.x + range_params.y, 0.0, 1.0);\n"
 "\t}\n"
-"\trgb = vec3(inv_eotf(rgb.r), inv_eotf(rgb.g), inv_eotf(rgb.b));\n"
-"\trgb = color_mat * rgb;\n"
+"\tif (encoding_mode != 6) {\n"
+"\t\trgb = vec3(inv_eotf(rgb.r), inv_eotf(rgb.g), inv_eotf(rgb.b));\n"
+"\t\trgb = color_mat * rgb;\n"
+"\t}\n"
 "\trgb = vec3(srgb_encode(rgb.r), srgb_encode(rgb.g), srgb_encode(rgb.b));\n"
 "\tif (premultiplied > 0.5 && encoding_mode == 0) {\n"
 "\t\trgb *= c.a;\n"
@@ -11835,6 +11870,8 @@ static bool gles2_color_transform_params(const struct wlr_render_texture_options
 			// BT.2020CL uses the same matrix here (its exact form is
 			// nonlinear constant-luminance; approximated).
 			encoding_mode = 5; kr = 0.2627f; kb = 0.0593f; break;
+		case WLR_COLOR_ENCODING_ICTCP:
+			encoding_mode = 6; break;
 		default:
 			// ICTCP and unknown encodings: passthrough.
 			return false;
@@ -11891,7 +11928,41 @@ static bool gles2_color_transform_params(const struct wlr_render_texture_options
 		*range_mul_out = 1.0f;
 		*range_add_out = 0.0f;
 	}
-	if (encoding_mode != 0) {
+	if (encoding_mode == 6) {
+		// BT.2100 ICTCP (PQ variant) decode matrices, inverted in
+		// double precision and cross-checked against libplacebo:
+		// ICtCp -> L'M'S', and LMS -> BT.2020 RGB (combined into the
+		// primaries matrix below since the result is already linear).
+		static const float ictcp_to_lms_p[9] = {
+			1.0f, 0.008609037038f, 0.111029625f,
+			1.0f, -0.008609037038f, -0.111029625f,
+			1.0f, 0.5600313357f, -0.320627175f,
+		};
+		static const float lms_to_rgb[9] = {
+			3.436606694f, -2.506452119f, 0.06984542432f,
+			-0.7913295556f, 1.983600452f, -0.1922708962f,
+			-0.02594989969f, -0.09891371471f, 1.124863614f,
+		};
+		memcpy(ycbcr_mat_out, ictcp_to_lms_p, sizeof(ictcp_to_lms_p));
+		if (range_limited) {
+			*chroma_mul_out = 255.0f / 224.0f;
+			*chroma_add_out = -128.0f / 224.0f;
+		} else {
+			*chroma_mul_out = 1.0f;
+			*chroma_add_out = -0.5f;
+		}
+		float combined[9];
+		for (int i = 0; i < 3; i++) {
+			for (int j = 0; j < 3; j++) {
+				float sum = 0.0f;
+				for (int k = 0; k < 3; k++) {
+					sum += mat_out[i * 3 + k] * lms_to_rgb[k * 3 + j];
+				}
+				combined[i * 3 + j] = sum;
+			}
+		}
+		memcpy(mat_out, combined, sizeof(combined));
+	} else if (encoding_mode != 0) {
 		float denom = 1.0f - kr - kb;
 		float m[9] = {
 			1.0f, 0.0f, 2.0f * (1.0f - kr),
@@ -12023,7 +12094,8 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 		glUniform1i(shader->encoding_mode, ct_encoding_mode);
 		glUniform2f(shader->range_params, ct_range_mul, ct_range_add);
 		glUniform2f(shader->chroma_params, ct_chroma_mul, ct_chroma_add);
-		glUniform1f(shader->premultiplied, texture->has_alpha ? 1.0f : 0.0f);
+		glUniform1f(shader->premultiplied,
+			texture->has_alpha && ct_encoding_mode != 6 ? 1.0f : 0.0f);
 	}
 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
 	set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);

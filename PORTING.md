@@ -1042,3 +1042,24 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
     (quantization through the YCbCr round-trip)
   * baseline passthrough unchanged, exact.
 - Stripped size 754,920 -> 759,016 B (+4,096 B).
+
+## Update 67 - ICTCP decode in color-transform shaders
+
+- BT.2100 ICtCp (PQ variant) decoding added to both CT shaders:
+  signal->L'M'S' matrix (cross-checked against libplacebo's
+  hard-coded decode matrix), per-channel PQ inverse EOTF,
+  LMS->BT.2020 RGB matrix precombined with the primaries matrix
+  on the CPU. Constants from BT.2100 spec matrices
+  ([1688,2146,262;683,2951,462;99,309,3688]/4096 and
+  [2048,2048,0;6610,-13613,7003;17933,-17390,-543]/4096),
+  inverted in double precision.
+- Verified via screencopy: limited-range ICTCP bytes
+  (199,161,136) for linear BT.2020 (0.30,0.15,0.45) capture as
+  (163,100,183) vs expected (164,101,183) - within 1 LSB.
+  (First attempt had chroma range params unset for ICTCP -
+  caught by a shader probe, fixed in the helper.)
+- All previous CT cases re-verified exact after the change.
+  Stripped size unchanged (759,016 B).
+- Remaining color gaps: BT.2020CL approximated by the BT.2020
+  matrix; ICTCP-HLG variant not handled (PQ variant only,
+  which is what the protocol's ICTCP coefficient implies).
