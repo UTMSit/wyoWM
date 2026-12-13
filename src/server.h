@@ -2670,5 +2670,14 @@ struct wyo_output *wyo_wl_output_create(struct wlr_backend *backend);
 bool wyo_output_is_wl(struct wyo_output *output);
 struct wlr_alpha_modifier_v1 *wyo_alpha_modifier_v1_create(struct wl_display *display);
 struct wlr_color_representation_manager_v1 *wyo_color_representation_manager_v1_create_with_renderer(struct wl_display *display, uint32_t version, struct wlr_renderer *renderer);
+struct wlr_color_manager_v1 *wyo_color_manager_v1_create(struct wl_display *display,
+	uint32_t version, const struct wlr_color_manager_v1_options *options);
+void wyo_color_manager_v1_set_surface_preferred_image_description(
+	struct wlr_color_manager_v1 *manager, struct wyo_surface *surface,
+	const struct wlr_image_description_v1_data *data);
+enum wp_color_manager_v1_transfer_function wyo_color_manager_v1_transfer_function_from_wlr(enum wlr_color_transfer_function tf);
+enum wp_color_manager_v1_primaries wyo_color_manager_v1_primaries_from_wlr(enum wlr_color_named_primaries primaries);
+enum wp_color_manager_v1_transfer_function *wyo_color_manager_v1_transfer_function_list_from_renderer(struct wlr_renderer *renderer, size_t *len);
+enum wp_color_manager_v1_primaries *wyo_color_manager_v1_primaries_list_from_renderer(struct wlr_renderer *renderer, size_t *len);
 struct wlr_linux_drm_syncobj_manager_v1 *wyo_linux_drm_syncobj_manager_v1_create(struct wl_display *display, uint32_t version, int drm_fd);
 #endif

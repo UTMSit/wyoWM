@@ -975,3 +975,26 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   WM open-fade animation (frame-driven) had not completed in the
   headless harness; solved by zero-duration animation rules in
   the sandbox config, not a rendering bug.
+
+## Update 64 - wp_color_management_v1 ported and enabled
+
+- Ported wlroots types/wlr_color_management_v1.c (1,161 lines)
+  into src/server.c (_cm suffix statics); generated protocol
+  code committed as src/color-management-v1-protocol.{h,c}
+  (from installed wayland-protocols staging XML, advertised
+  version 2). The NULL stub getter in render.c was replaced by
+  the real synced-state getter.
+- Global created in wyo_compositor_create only when the
+  renderer reports input_color_transform with non-empty
+  tf/primaries lists. Features advertised: parametric +
+  set_mastering_display_primaries (the ones the ported handlers
+  implement); render intent: perceptual only. ICC creator and
+  windows_scrgb report unsupported-feature errors, as upstream.
+- Verified end-to-end in sandbox with a protocol client
+  (/tmp/opencode/wmtest/cm_test.c): global binds, parametric
+  creator PQ/BT2020 -> ready2, set_image_description(perceptual)
+  on a surface filled with full-range PQ codes (222,203,233)
+  captures as (164,101,183) - exactly the expected sRGB result.
+  unset_image_description restores exact passthrough (200,100,50).
+  Standard rss/lazy-Xwayland harness still passes.
+- Stripped size 726,024 -> 738,536 B (+12,512 B).

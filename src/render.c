@@ -14497,14 +14497,8 @@ enum wlr_color_range wyo_color_representation_v1_color_range_to_wlr(
 	}
 	abort(); // unreachable
 }
-/* Surface-state getters for protocols whose globals are not created
- * yet (see PORTING.md): no surface addons exist, so these return
- * NULL exactly as the wlroots versions do today. The *_to_wlr()
- * converters above are ported verbatim. */
-const struct wlr_image_description_v1_data *wyo_surface_get_image_description_v1_data(struct wyo_surface *surface) {
-	(void)surface;
-	return NULL;
-}
+/* The wyo_surface_get_image_description_v1_data() getter is implemented
+ * with the color management protocol port in server.c. */
 /* DMA-BUF attributes, ported in-tree from wlroots 0.20.2 (MIT). */
 void wyo_dmabuf_attributes_finish(struct wlr_dmabuf_attributes *attribs) {
 	for (int i = 0; i < attribs->n_planes; ++i) {
