@@ -1023,3 +1023,22 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   (libinput event shapes, pad groups from hardware) remains
   untested until a physical tablet is tried.
 - Stripped size 738,536 -> 754,920 B (+16,384 B).
+
+## Update 66 - YCbCr conversion in GLES2 color-transform shaders
+
+- tex_rgba_ct/tex_ext_ct now handle YCbCr encodings (BT.601,
+  BT.709, BT.2020, BT.2020CL approximated with the BT.2020
+  matrix, FCC, SMPTE240) for single-plane (TEXTURE_2D)
+  textures: per-channel range expansion (luma 16-235, chroma
+  centered 128 +/-112 for limited range), YCbCr->RGB matrix
+  (Kr/Kb per encoding), then the existing inverse-EOTF +
+  primaries pipeline. ICTCP still falls back to passthrough.
+  External-OES textures keep driver-side conversion (encoding
+  ignored there, documented).
+- Verified via screencopy readback with WYO_FORCE_CT:
+  * srgb/enc709/limited: YCbCr(117,96,174) -> (200,100,50) exact
+  * pq/bt2020/enc709/limited: YCbCr(196,139,135) ->
+    (165,102,183), expected (164,101,183) - within 1 LSB
+    (quantization through the YCbCr round-trip)
+  * baseline passthrough unchanged, exact.
+- Stripped size 754,920 -> 759,016 B (+4,096 B).

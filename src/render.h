@@ -954,8 +954,11 @@ struct wyo_gles2_tex_shader {
 	GLint pos_attrib;
 	/* Only used by tex_rgba_ct (input color transform) */
 	GLint color_mat;
+	GLint ycbcr_mat;
 	GLint tf_mode;
+	GLint encoding_mode;
 	GLint range_params;
+	GLint chroma_params;
 	GLint premultiplied;
 };
 struct wyo_gles2_renderer {
