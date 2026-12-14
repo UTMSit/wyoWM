@@ -1039,6 +1039,12 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 
 		struct wlr_render_texture_options opts = {0};
 		opts.texture = blur_tex;
+		// Match the window content's corner radius (config radius
+		// minus border width, as in view_apply_corner_radius) or the
+		// square overlay peeks past the rounded arc at the corners.
+		float blur_radius_px = server->config.corner_radius -
+			(float)server->config.border_width;
+		opts.corner_radius = blur_radius_px > 0.0f ? blur_radius_px : 0.0f;
 		opts.src_box.x = (double)rx;
 		opts.src_box.y = (double)ry;
 		opts.src_box.width = (double)rw;
