@@ -25955,7 +25955,7 @@ wyo_color_manager_v1_transfer_function_from_wlr(enum wlr_color_transfer_function
 	case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
 		return WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_BT1886;
 	}
-	abort();
+	return WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22;
 }
 
 enum wp_color_manager_v1_primaries
@@ -25966,7 +25966,7 @@ wyo_color_manager_v1_primaries_from_wlr(enum wlr_color_named_primaries primaries
 	case WLR_COLOR_NAMED_PRIMARIES_BT2020:
 		return WP_COLOR_MANAGER_V1_PRIMARIES_BT2020;
 	}
-	abort();
+	return WP_COLOR_MANAGER_V1_PRIMARIES_SRGB;
 }
 
 enum wp_color_manager_v1_transfer_function *

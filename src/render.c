@@ -14871,7 +14871,8 @@ enum wlr_color_encoding wyo_color_representation_v1_color_encoding_to_wlr(
 	case WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_ICTCP:
 		return WLR_COLOR_ENCODING_ICTCP;
 	}
-	abort(); // unreachable
+	// Out-of-range client-supplied value: identity fallback.
+	return WLR_COLOR_ENCODING_IDENTITY;
 }
 
 enum wlr_color_range wyo_color_representation_v1_color_range_to_wlr(
@@ -14882,7 +14883,7 @@ enum wlr_color_range wyo_color_representation_v1_color_range_to_wlr(
 	case WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL:
 		return WLR_COLOR_RANGE_FULL;
 	}
-	abort(); // unreachable
+	return WLR_COLOR_RANGE_FULL;
 }
 /* The wyo_surface_get_image_description_v1_data() getter is implemented
  * with the color management protocol port in server.c. */
