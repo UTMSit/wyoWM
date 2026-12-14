@@ -1207,3 +1207,21 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   created during HDMI swapchain testing; no glibc/assert message
   in the log. Abort site identity is the open question the
   stack scan will answer on the next occurrence.
+
+## Update 78 - themed cursor invisible: GBM allocator misuse
+
+- Symptom (real session): no cursor at all, no errors logged.
+  Root cause: input_cursor_image_to_buffer() created cursor
+  buffers with the GBM server allocator and then wrote pixels
+  via begin_data_ptr_access, which GBM buffers do not support
+  (upstream design: data-ptr access returns false) - so every
+  themed-cursor buffer creation failed silently and no cursor
+  image was ever set, on either the hardware or software path.
+- Fix: cursor image buffers now come from a dedicated shm
+  allocator (wyo_shm_allocator_create), which supports CPU
+  mapping; XRGB8888 fallback forces the padding byte opaque.
+  This also fixes the XWayland cursor (same helper).
+- Verified in sandbox (headless, WLR_NO_HARDWARE_CURSORS=1):
+  screencopy after a debug-click at (640,360) now contains the
+  cursor (40 near-white pixels + black outline at the tip)
+  where previously there were none.

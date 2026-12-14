@@ -3588,13 +3588,23 @@ WyoXCursor *wyo_xcursor_manager_get_xcursor(
 
 /* Upload a cursor image's pixels into a wlr_buffer for the cursor. */
 struct wlr_buffer *input_cursor_image_to_buffer(Server *server, WyoXCursorImage *image) {
-    if (!server || !server->renderer || !server->allocator || !image) return NULL;
+    if (!server || !server->renderer || !image) return NULL;
     const struct wlr_drm_format_set *formats = wyo_renderer_get_texture_formats(server->renderer, WLR_BUFFER_CAP_DATA_PTR);
     if (!formats) return NULL;
     const struct wlr_drm_format *fmt = wyo_drm_format_set_get(formats, DRM_FORMAT_ARGB8888);
     if (!fmt) fmt = wyo_drm_format_set_get(formats, DRM_FORMAT_XRGB8888);
     if (!fmt) return NULL;
-    struct wlr_buffer *buf = wyo_allocator_create_buffer(server->allocator, image->width, image->height, fmt);
+    /* Cursor images must be CPU-writable, so they come from the shm
+     * allocator. The server allocator is GBM on DRM/headless, and GBM
+     * buffers intentionally have no data-pointer access
+     * (begin_data_ptr_access always fails on them), which silently
+     * broke every themed cursor. */
+    static struct wlr_allocator *cursor_shm_allocator;
+    if (cursor_shm_allocator == NULL) {
+        cursor_shm_allocator = wyo_shm_allocator_create();
+        if (cursor_shm_allocator == NULL) return NULL;
+    }
+    struct wlr_buffer *buf = wyo_allocator_create_buffer(cursor_shm_allocator, image->width, image->height, fmt);
     if (!buf) return NULL;
     void *data = NULL;
     uint32_t out_fmt = 0;
@@ -3604,10 +3614,27 @@ struct wlr_buffer *input_cursor_image_to_buffer(Server *server, WyoXCursorImage 
         return NULL;
     }
     uint8_t *dst = (uint8_t *)data;
-    const uint8_t *src = image->buffer;
-    size_t row = (size_t)image->width * 4;
+    const struct wlr_pixel_format_info *info = drm_get_pixel_format_info(out_fmt);
+    if (!info) {
+        wyo_buffer_end_data_ptr_access(buf);
+        wyo_buffer_drop(buf);
+        return NULL;
+    }
     for (uint32_t y = 0; y < image->height; y++) {
-        memcpy(dst + (size_t)y * stride, src + (size_t)y * row, row);
+        uint8_t *row_dst = dst + (size_t)y * stride;
+        const uint8_t *row_src = image->buffer + (size_t)y * image->width * 4;
+        if (out_fmt == DRM_FORMAT_ARGB8888) {
+            memcpy(row_dst, row_src, (size_t)image->width * 4);
+        } else {
+            /* XRGB8888: force alpha byte opaque per pixel (xbgr layout
+             * in memory is B,G,R,x; copy RGB, set x=255). */
+            for (uint32_t x = 0; x < image->width; x++) {
+                row_dst[x * 4 + 0] = row_src[x * 4 + 0];
+                row_dst[x * 4 + 1] = row_src[x * 4 + 1];
+                row_dst[x * 4 + 2] = row_src[x * 4 + 2];
+                row_dst[x * 4 + 3] = 0xff;
+            }
+        }
     }
     wyo_buffer_end_data_ptr_access(buf);
     return buf;
