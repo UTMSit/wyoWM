@@ -1514,7 +1514,17 @@ static void wyo_output_pending_resolution(struct wyo_output *output,
 			*height = state->custom_mode.height;
 			return;
 		}
-		abort();
+		// Corrupted state (mode_type out of range): fall back to the
+		// output size instead of aborting the compositor.
+		static bool warned;
+		if (!warned) {
+			warned = true;
+			fprintf(stderr, "wyoWM: invalid mode_type %d in output state, using output size\n",
+				(int)state->mode_type);
+		}
+		*width = output->width;
+		*height = output->height;
+		return;
 	} else {
 		*width = output->width;
 		*height = output->height;
@@ -3672,6 +3682,22 @@ bool wyo_scene_output_needs_frame(struct wyo_scene_output *scene_output) {
 
 bool wyo_scene_output_commit(struct wyo_scene_output *scene_output,
 		const struct wyo_scene_output_state_options *options) {
+	// The frame setup below memsets stack structs with rep stos; make
+	// sure DF is clear (ABI requires it, but a driver/library leaving
+	// DF=1 would turn those memsets into downwards writes, leaving
+	// stale stack garbage in the output state). Log once if seen.
+	{
+		unsigned long flags;
+		asm volatile("pushf; pop %0" : "=r"(flags));
+		if (flags & 0x400) { // DF
+			static bool warned;
+			if (!warned) {
+				warned = true;
+				fprintf(stderr, "wyoWM: DF set at scene commit, clearing (driver ABI violation)\n");
+			}
+			asm volatile("cld" ::: "memory");
+		}
+	}
 	if (!wyo_scene_output_needs_frame(scene_output)) {
 		return true;
 	}

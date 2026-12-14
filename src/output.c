@@ -2553,7 +2553,17 @@ void output_pending_resolution(struct wyo_output *output,
 			*height = state->custom_mode.height;
 			return;
 		}
-		abort();
+		// Corrupted state (mode_type out of range): fall back to the
+		// output size instead of aborting the compositor.
+		static bool warned;
+		if (!warned) {
+			warned = true;
+			fprintf(stderr, "wyoWM: invalid mode_type %d in output state, using output size\n",
+				(int)state->mode_type);
+		}
+		*width = output->width;
+		*height = output->height;
+		return;
 	} else {
 		*width = output->width;
 		*height = output->height;
@@ -3278,6 +3288,10 @@ struct wlr_render_pass *wyo_output_begin_render_pass(struct wyo_output *output,
 }
 
 void wyo_output_state_init(struct wyo_output_state *state) {
+	// Guard against a stray DF=1 (ABI violation by a driver/library):
+	// the struct zeroing below compiles to rep stos, which would write
+	// downwards and leave the state holding stale stack garbage.
+	asm volatile("cld" ::: "memory");
 	*state = (struct wyo_output_state){0};
 	pixman_region32_init(&state->damage);
 }
