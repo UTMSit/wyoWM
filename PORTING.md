@@ -1191,3 +1191,19 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   + blur rule (headless); suspects are DRM/scanout-specific
   paths. The marker above makes the next occurrence diagnosable
   from the log alone.
+
+## Update 77 - crash handler stack scan
+
+- The fatal-signal handler in main.c now also emits the faulting
+  RIP, the executable text range, and a stack scan (words
+  pointing into the binary's text, as base-relative offsets).
+  Our -fno-unwind-tables build defeats backtrace() unwinding
+  (only the handler frame survives), so offsets are resolved
+  offline with addr2line against an unstripped UMK build of
+  the same source. Verified by SIGABRT injection in sandbox.
+- Context: 2026-12-14 real session crashed with SIGABRT
+  ("wyoWM: FATAL signal 6", single frame +0x61ead = handler)
+  shortly after a kitty window mapped and a 1920x1080 FBO was
+  created during HDMI swapchain testing; no glibc/assert message
+  in the log. Abort site identity is the open question the
+  stack scan will answer on the next occurrence.
