@@ -57,6 +57,15 @@ static void view_apply_corner_radius(View *view, double radius) {
     if (!view || !view->scene_tree) return;
     if (radius < 0.0) radius = 0.0;
 
+    // The border strips use the full config radius as their outer
+    // inset, so the content arc must be concentric with the border
+    // arc: content radius = outer radius - border width. Using the
+    // same radius for both left a stepped notch at every corner.
+    if (view->server) {
+        radius -= view->server->config.border_width;
+        if (radius < 0.0) radius = 0.0;
+    }
+
     float r = (float)radius;
     wyo_scene_node_for_each_buffer(&view->scene_tree->node, apply_corner_radius_buffer, &r);
 }

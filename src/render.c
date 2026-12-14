@@ -868,9 +868,56 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		return render_direct(output);
 	}
 
+	// Blur cache: the backdrop (scene without blurred windows) and
+	// its blurred copy only change when damage falls outside the
+	// blurred rects. Typing in a blurred window damages only its own
+	// rect, so on those frames skip the backdrop render + blur chain
+	// (two of the three full-screen passes) and composite from the
+	// cached textures.
+	uint64_t blur_hash = 1469598103934665603ULL;
+	{
+		uint64_t vals[4 + (size_t)num_rects * 5];
+		vals[0] = (uint64_t)(uint32_t)ow;
+		vals[1] = (uint64_t)(uint32_t)oh;
+		vals[2] = (uint64_t)(uint32_t)blur_radius;
+		vals[3] = (uint64_t)(uint32_t)num_rects;
+		for (int i = 0; i < num_rects; i++) {
+			uint32_t sbits;
+			memcpy(&sbits, &rects[i].strength, sizeof(sbits));
+			vals[4 + i * 5 + 0] = (uint64_t)(uint32_t)rects[i].x;
+			vals[4 + i * 5 + 1] = (uint64_t)(uint32_t)rects[i].y;
+			vals[4 + i * 5 + 2] = (uint64_t)(uint32_t)rects[i].w;
+			vals[4 + i * 5 + 3] = (uint64_t)(uint32_t)rects[i].h;
+			vals[4 + i * 5 + 4] = (uint64_t)sbits;
+		}
+		for (size_t i = 0; i < sizeof(vals) / sizeof(vals[0]); i++) {
+			blur_hash ^= vals[i] + 0x9e3779b97f4a7c15ULL + (blur_hash << 6) + (blur_hash >> 2);
+		}
+	}
+	bool backdrop_dirty = true;
+	if (output->scene_output) {
+		pixman_region32_t dmg;
+		pixman_region32_init(&dmg);
+		pixman_region32_copy(&dmg, &output->scene_output->pending_commit_damage);
+		for (int i = 0; i < num_rects; i++) {
+			pixman_region32_t rect;
+			pixman_region32_init_rect(&rect, rects[i].x, rects[i].y,
+				rects[i].w, rects[i].h);
+			pixman_region32_subtract(&dmg, &dmg, &rect);
+			pixman_region32_fini(&rect);
+		}
+		backdrop_dirty = !pixman_region32_empty(&dmg);
+		pixman_region32_fini(&dmg);
+	}
+	bool cache_hit = !backdrop_dirty && output->blur_tex && output->blur_sharp_tex &&
+		output->blur_tex_w == ow && output->blur_tex_h == oh &&
+		output->blur_sharp_tex_w == ow && output->blur_sharp_tex_h == oh &&
+		output->blur_cache_hash == blur_hash;
+
 	struct wlr_buffer_pass_options bpass_opts = {0};
-	struct wlr_render_pass *bpass = wyo_renderer_begin_buffer_pass(server->renderer, backdrop, &bpass_opts);
-	if (!bpass) {
+	struct wlr_render_pass *bpass = cache_hit ? NULL :
+		wyo_renderer_begin_buffer_pass(server->renderer, backdrop, &bpass_opts);
+	if (!cache_hit && !bpass) {
 		return render_direct(output);
 	}
 
@@ -878,6 +925,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 	FrameSurfaceList surfaces = {0};
 	float scale = wyo_output->scale > 0.0f ? wyo_output->scale : 1.0f;
 
+	if (!cache_hit) {
 	render_scene_tree(
 		bpass,
 		server->renderer,
@@ -914,6 +962,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		fsl_finish(&surfaces);
 		return render_direct(output);
 	}
+	} // !cache_hit: backdrop + blur
 
 	struct wlr_texture *sharp_tex = output->blur_sharp_tex;
 	if (!sharp_tex || output->blur_sharp_tex_buf != backdrop ||
@@ -945,6 +994,10 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		ftl_finish(&owned);
 		fsl_finish(&surfaces);
 		return render_direct(output);
+	}
+
+	if (!cache_hit) {
+		output->blur_cache_hash = blur_hash;
 	}
 
 	struct wyo_output_state state;

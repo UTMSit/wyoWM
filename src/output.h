@@ -54,6 +54,7 @@ typedef struct Output {
     int blur_sharp_tex_h;
     int blur_tex_w;
     int blur_tex_h;
+    uint64_t blur_cache_hash;
 } Output;
 
 Output *output_create(struct Server *server, struct wyo_output *wyo_output);
