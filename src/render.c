@@ -2398,6 +2398,12 @@ struct wyo_scene_buffer *wyo_scene_buffer_create(struct wyo_scene_tree *parent,
 	wl_list_init(&scene_buffer->buffer_release.link);
 	wl_list_init(&scene_buffer->renderer_destroy.link);
 	scene_buffer->opacity = 1;
+	// Defaults matching the surface-commit path: the named primaries
+	// and transfer-function enums have no zero value, and rendering a
+	// buffer that never went through a surface commit must not hit
+	// the converters with 0.
+	scene_buffer->primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB;
+	scene_buffer->transfer_function = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
 
 	scene_buffer_set_buffer(scene_buffer, buffer);
 	scene_node_update(&scene_buffer->node, NULL);
@@ -8101,7 +8107,8 @@ void wyo_color_primaries_from_named(struct wlr_color_primaries *out,
 		*out = COLOR_PRIMARIES_BT2020;
 		return;
 	}
-	abort();
+	// 0/unset or invalid: fall back to sRGB rather than aborting.
+	*out = COLOR_PRIMARIES_SRGB;
 }
 
 static void multiply_matrix_vector(float out[static 3], float m[static 9], const float v[static 3]) {
@@ -14740,7 +14747,7 @@ enum wlr_color_named_primaries wyo_color_manager_v1_primaries_to_wlr(enum wp_col
 	case WP_COLOR_MANAGER_V1_PRIMARIES_BT2020:
 		return WLR_COLOR_NAMED_PRIMARIES_BT2020;
 	default:
-		abort();
+		return WLR_COLOR_NAMED_PRIMARIES_SRGB;
 	}
 }
 
@@ -14757,7 +14764,7 @@ enum wlr_color_transfer_function wyo_color_manager_v1_transfer_function_to_wlr(e
 	case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_BT1886:
 		return WLR_COLOR_TRANSFER_FUNCTION_BT1886;
 	default:
-		abort();
+		return WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
 	}
 }
 
