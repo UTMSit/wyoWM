@@ -201,6 +201,11 @@ static void ipc_process_command(IPCClient *client, char *line) {
         return;
     }
 
+    if (!strcasecmp(cmd, "togfloat")) {
+        input_debug_toggle_floating(server);
+        return;
+    }
+
     if (!strncasecmp(cmd, "click ", 6)) {
         double x = 0, y = 0;
         int btn = 1;

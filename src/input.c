@@ -1330,6 +1330,15 @@ void input_debug_click(struct Server *server, double x, double y, int button) {
     handle_cursor_button(&server->cursor_button, &ev);
     fprintf(stderr, "WYODBG click at %.0f,%.0f button %u\n", x, y, ev.button);
 }
+
+/* Test-only: run the toggle-floating keybind action on the focused view. */
+void input_debug_toggle_floating(struct Server *server) {
+    if (!server) return;
+    ConfigKeybind bind = {0};
+    bind.action = ACTION_TOGGLE_FLOATING;
+    handle_keybind_action(server, &bind);
+    fprintf(stderr, "WYODBG togfloat done\n");
+}
 #endif
 
    #ifdef __NetBSD__

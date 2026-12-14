@@ -2457,8 +2457,10 @@ struct wlr_drm_layer *get_drm_layer(struct wlr_drm_backend *drm,
 
 #endif
 #define UNMATCHED ((uint32_t)-1)
-#define wlr_drm_conn_log(conn, verb, fmt, ...) fprintf(stderr, "[%s] " fmt "\n", conn->name, ##__VA_ARGS__)
-#define wlr_drm_conn_log_errno(conn, verb, fmt, ...) fprintf(stderr, "[%s] " fmt ": %s\n", conn->name, ##__VA_ARGS__, strerror(errno))
+#define wlr_drm_conn_log(conn, verb, fmt, ...) \
+	do { if ((verb) == WLR_ERROR || (verb) == WLR_INFO) fprintf(stderr, "[%s] " fmt "\n", conn->name, ##__VA_ARGS__); } while (0)
+#define wlr_drm_conn_log_errno(conn, verb, fmt, ...) \
+	do { if ((verb) == WLR_ERROR || (verb) == WLR_INFO) fprintf(stderr, "[%s] " fmt ": %s\n", conn->name, ##__VA_ARGS__, strerror(errno)); } while (0)
 struct wlr_backend *wyo_drm_backend_create(struct wlr_session *session, struct wlr_device *dev, struct wlr_backend *parent);
 bool wyo_backend_is_drm(struct wlr_backend *backend);
 bool wyo_output_is_drm(struct wyo_output *output);

@@ -119,6 +119,7 @@ void wyo_relative_pointer_send_motion(WyoRelativePointerManager *manager,
     double dx_unaccel, double dy_unaccel);
 #ifdef WYO_WS_DEBUG
 void input_debug_click(struct Server *server, double x, double y, int button);
+void input_debug_toggle_floating(struct Server *server);
 #endif
 
 struct wyo_seat;

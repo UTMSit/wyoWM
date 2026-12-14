@@ -71,6 +71,7 @@ struct WyoLayerSurface {
 
     bool configured;
     struct wl_list configure_list;
+    uint32_t last_configure_serial;
 
     struct WyoLayerSurfaceState current, pending;
 

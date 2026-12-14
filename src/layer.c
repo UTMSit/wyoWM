@@ -435,7 +435,8 @@ static void ls_handle_ack_configure(struct wl_client *client,
 		 * pending state already reflects the newer configure.
 		 * Serials are display-global and monotonic (wrap is
 		 * practically unreachable within a session). */
-		if (serial <= surface->pending.configure_serial) {
+		if (serial <= surface->pending.configure_serial ||
+				serial <= surface->last_configure_serial) {
 			return;
 		}
 		wl_resource_post_error(resource,
@@ -678,6 +679,7 @@ uint32_t wyo_layer_surface_configure(struct WyoLayerSurface *surface,
 	configure->width = width;
 	configure->height = height;
 	configure->serial = wl_display_next_serial(display);
+	surface->last_configure_serial = configure->serial;
 	zwlr_layer_surface_v1_send_configure(surface->resource,
 			configure->serial, configure->width,
 			configure->height);
