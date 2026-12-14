@@ -337,6 +337,15 @@ struct wyo_scene_output {
 	uint8_t dmabuf_feedback_debounce;
 	bool prev_scanout;
 
+	// Negative cache for failed direct-scanout atomic TEST commits:
+	// re-testing the same buffer at the same dst box on the same
+	// output size fails identically, so skip the ioctl (see
+	// scene_entry_try_direct_scanout).
+	struct wlr_buffer *scanout_failed_buffer;
+	int scanout_failed_dst_x, scanout_failed_dst_y;
+	int scanout_failed_dst_w, scanout_failed_dst_h;
+	int scanout_failed_out_w, scanout_failed_out_h;
+
 	struct wl_listener output_commit;
 	struct wl_listener output_damage;
 	struct wl_listener output_needs_frame;

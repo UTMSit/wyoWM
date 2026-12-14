@@ -3722,10 +3722,34 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 		wyo_output_state_set_signal_timeline(&pending, scene_output->out_timeline, scene_output->out_point);
 	}
 
-	if (!wyo_output_test_state(scene_output->output, &pending)) {
+	// Skip the atomic TEST ioctl when this exact buffer/dst/output
+	// combination already failed: the kernel will reject it again
+	// (e.g. amdgpu EINVAL for this buffer on this output). This runs
+	// once per frame otherwise.
+	if (scene_output->scanout_failed_buffer == wlr_buffer &&
+			scene_output->scanout_failed_dst_x == pending.buffer_dst_box.x &&
+			scene_output->scanout_failed_dst_y == pending.buffer_dst_box.y &&
+			scene_output->scanout_failed_dst_w == pending.buffer_dst_box.width &&
+			scene_output->scanout_failed_dst_h == pending.buffer_dst_box.height &&
+			scene_output->scanout_failed_out_w == scene_output->output->width &&
+			scene_output->scanout_failed_out_h == scene_output->output->height) {
 		wyo_output_state_finish(&pending);
 		return SCANOUT_CANDIDATE;
 	}
+
+	if (!wyo_output_test_state(scene_output->output, &pending)) {
+		scene_output->scanout_failed_buffer = wlr_buffer;
+		scene_output->scanout_failed_dst_x = pending.buffer_dst_box.x;
+		scene_output->scanout_failed_dst_y = pending.buffer_dst_box.y;
+		scene_output->scanout_failed_dst_w = pending.buffer_dst_box.width;
+		scene_output->scanout_failed_dst_h = pending.buffer_dst_box.height;
+		scene_output->scanout_failed_out_w = scene_output->output->width;
+		scene_output->scanout_failed_out_h = scene_output->output->height;
+		wyo_output_state_finish(&pending);
+		return SCANOUT_CANDIDATE;
+	}
+
+	scene_output->scanout_failed_buffer = NULL;
 
 	wyo_output_state_copy(state, &pending);
 	wyo_output_state_finish(&pending);
