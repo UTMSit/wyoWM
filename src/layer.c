@@ -359,6 +359,7 @@ static void ls_configure_destroy(
 static void ls_reset(struct WyoLayerSurface *surface) {
 	surface->configured = false;
 	surface->initialized = false;
+	surface->was_mapped = false;
 
 	struct wyo_xdg_popup *popup, *popup_tmp;
 	wl_list_for_each_safe(popup, popup_tmp, &surface->popups, link) {
@@ -747,7 +748,14 @@ static void ls_role_commit(struct wyo_surface *wyo_surface) {
 	 * that was initialized and is no longer mapped has just been
 	 * unmapped, which is exactly the case that needs a reset.
 	 */
-	if (!surface->surface->mapped && surface->initialized) {
+	// Only reset on a genuine unmap (the surface was mapped with a
+	// buffer before). A no-buffer commit before the first buffer
+	// commit - GLFW commits empty twice during window setup, once
+	// after acking - must not reset: discarding the acked configure
+	// made the first real buffer commit get rejected as "never
+	// been configured".
+	if (!surface->surface->mapped && surface->initialized &&
+			surface->was_mapped) {
 		ls_reset(surface);
 
 		assert(!surface->initialized);
@@ -758,6 +766,7 @@ static void ls_role_commit(struct wyo_surface *wyo_surface) {
 	}
 
 	if (wyo_surface_has_buffer(wyo_surface)) {
+		surface->was_mapped = true;
 		wyo_surface_map(wyo_surface);
 	}
 }

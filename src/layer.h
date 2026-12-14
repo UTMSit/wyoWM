@@ -77,6 +77,7 @@ struct WyoLayerSurface {
 
     bool initialized;
     bool initial_commit;
+    bool was_mapped;
 
     struct {
         struct wl_signal destroy;
