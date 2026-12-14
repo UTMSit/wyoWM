@@ -1177,6 +1177,12 @@ bool output_try_direct_scanout(Output *output) {
 		return false;
 	}
 
+	// Rounded corners are applied in the render pass; direct scanout
+	// would present square corners.
+	if (server->config.corner_radius > 0.0) {
+		return false;
+	}
+
 	View *view = output_fullscreen_view(output);
 	if (!view || !view->root_tree) {
 		return false;
