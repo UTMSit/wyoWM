@@ -37,6 +37,7 @@ typedef struct View {
     struct wyo_scene_tree *root_tree;
     struct wyo_scene_tree *scene_tree;
     struct wyo_scene_rect *border[4];
+    struct wyo_scene_rect *border_corner[4];
     struct wl_listener scene_node_destroy;
     struct wl_list link;
 

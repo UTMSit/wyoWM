@@ -81,6 +81,7 @@ static void handle_foreign_activate(struct wl_listener *listener, void *data) {
 static void handle_foreign_close(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, foreign_close);
     (void)data;
+    fprintf(stderr, "wyowm: foreign-toplevel close request for %s\n", view_app_id(view) ? view_app_id(view) : "?");
     view_close(view);
 }
 static void handle_foreign_set_fullscreen(struct wl_listener *listener, void *data) {
@@ -611,6 +612,10 @@ static void view_update_border(View *view) {
 			wyo_scene_node_set_enabled(&view->border[i]->node, enabled);
 			enabled_changed = true;
 		}
+		if (view->border_corner[i] && view->border_corner[i]->node.enabled != enabled) {
+			wyo_scene_node_set_enabled(&view->border_corner[i]->node, enabled);
+			enabled_changed = true;
+		}
 	}
 	if (!enabled) return;
 	int w = 0;
@@ -643,6 +648,28 @@ static void view_update_border(View *view) {
 		wyo_scene_rect_set_size(view->border[3], border_width, vertical_height);
 		wyo_scene_node_set_position(&view->border[3]->node, w, radius);
 	}
+	// Corner patches fill the square gaps between the inset strips.
+	// They sit below the content buffer, so only the part outside
+	// the content's rounded arc is visible - giving a smooth border
+	// arc instead of square cut-outs at the corners.
+	if (radius > 0) {
+		if (view->border_corner[0]) { // TL
+			wyo_scene_rect_set_size(view->border_corner[0], radius, radius);
+			wyo_scene_node_set_position(&view->border_corner[0]->node, -border_width, -border_width);
+		}
+		if (view->border_corner[1]) { // TR
+			wyo_scene_rect_set_size(view->border_corner[1], radius, radius);
+			wyo_scene_node_set_position(&view->border_corner[1]->node, w + border_width - radius, -border_width);
+		}
+		if (view->border_corner[2]) { // BL
+			wyo_scene_rect_set_size(view->border_corner[2], radius, radius);
+			wyo_scene_node_set_position(&view->border_corner[2]->node, -border_width, h + border_width - radius);
+		}
+		if (view->border_corner[3]) { // BR
+			wyo_scene_rect_set_size(view->border_corner[3], radius, radius);
+			wyo_scene_node_set_position(&view->border_corner[3]->node, w + border_width - radius, h + border_width - radius);
+		}
+	}
 	float t = (float)clamp01(view->border_blend.current);
 	float color[4];
 	for (int c = 0; c < 4; c++) {
@@ -651,6 +678,9 @@ static void view_update_border(View *view) {
 	for (int i = 0; i < 4; i++) {
 		if (view->border[i]) {
 			wyo_scene_rect_set_color(view->border[i], color);
+		}
+		if (view->border_corner[i]) {
+			wyo_scene_rect_set_color(view->border_corner[i], color);
 		}
 	}
 	if (enabled_changed) {
@@ -957,6 +987,11 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
         if (!view->border[i]) { wyo_scene_node_destroy(&view->root_tree->node); free(view); return NULL; }
         wyo_scene_node_set_enabled(&view->border[i]->node, false);
     }
+    for (int i = 0; i < 4; i++) {
+        view->border_corner[i] = wyo_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
+        if (!view->border_corner[i]) { wyo_scene_node_destroy(&view->root_tree->node); free(view); return NULL; }
+        wyo_scene_node_set_enabled(&view->border_corner[i]->node, false);
+    }
     animation_init(&view->opacity, 0.0);
     animation_init(&view->anim_x, 0.0);
     animation_init(&view->anim_y, 0.0);
@@ -1049,6 +1084,15 @@ View *view_create_xdg(Server *server, struct wyo_xdg_surface *xdg_surface, struc
         }
 
         wyo_scene_node_set_enabled(&view->border[i]->node, false);
+    }
+    for (int i = 0; i < 4; i++) {
+        view->border_corner[i] = wyo_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
+        if (!view->border_corner[i]) {
+            wyo_scene_node_destroy(&view->root_tree->node);
+            free(view);
+            return NULL;
+        }
+        wyo_scene_node_set_enabled(&view->border_corner[i]->node, false);
     }
 
     view->scene_tree = wyo_scene_xdg_surface_create(view->root_tree, xdg_surface);
@@ -1207,6 +1251,7 @@ void view_destroy(View *view) {
 
         for (int i = 0; i < 4; i++) {
             view->border[i] = NULL;
+            view->border_corner[i] = NULL;
         }
     }
 
@@ -1288,6 +1333,7 @@ void view_cleanup_for_shutdown(View *view) {
 
         for (int i = 0; i < 4; i++) {
             view->border[i] = NULL;
+            view->border_corner[i] = NULL;
         }
     }
 
@@ -1980,6 +2026,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 
 void view_close(View *view) {
     if (!view || !view->mapped) return;
+    fprintf(stderr, "wyowm: close requested for %s\n", view_app_id(view) ? view_app_id(view) : "?");
     if (view->type == VIEW_TYPE_XDG) {
         if (!view->xdg.xdg_surface || !view->xdg.toplevel) return;
         wyo_xdg_toplevel_send_close(view->xdg.toplevel);
@@ -2121,6 +2168,9 @@ bool view_frame_update(View *view, int64_t now_ms) {
             for (int i = 0; i < 4; i++) {
                 if (view->border[i]) {
                     wyo_scene_node_set_enabled(&view->border[i]->node, false);
+                }
+                if (view->border_corner[i]) {
+                    wyo_scene_node_set_enabled(&view->border_corner[i]->node, false);
                 }
             }
             return false;

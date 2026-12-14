@@ -333,6 +333,7 @@ static bool handle_keybind_action(Server *server, const ConfigKeybind *bind) {
 
     case ACTION_CLOSE:
         if (server->focused_view) {
+            fprintf(stderr, "wyowm: close keybind on %s\n", view_app_id(server->focused_view) ? view_app_id(server->focused_view) : "?");
             view_close(server->focused_view);
         }
         return true;
