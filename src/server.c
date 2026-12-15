@@ -6360,6 +6360,17 @@ static void read_surface_strut_partial(struct wyo_xwm *xwm,
 static void read_surface_net_wm_state(struct wyo_xwm *xwm,
 		struct wyo_xwayland_surface *xsurface,
 		xcb_get_property_reply_t *reply) {
+	bool was_fullscreen = xsurface->fullscreen;
+	bool was_maxv = xsurface->maximized_vert;
+	bool was_maxh = xsurface->maximized_horz;
+	bool was_minimized = xsurface->minimized;
+	bool was_sticky = xsurface->sticky;
+	bool was_shaded = xsurface->shaded;
+	bool was_skip_taskbar = xsurface->skip_taskbar;
+	bool was_skip_pager = xsurface->skip_pager;
+	bool was_above = xsurface->above;
+	bool was_below = xsurface->below;
+	bool was_demands = xsurface->demands_attention;
 	xsurface->fullscreen = 0;
 	const xcb_atom_t *atoms = xcb_get_property_value(reply);
 	uint32_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
@@ -6389,6 +6400,45 @@ static void read_surface_net_wm_state(struct wyo_xwm *xwm,
 		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION]) {
 			xsurface->demands_attention = true;
 		}
+	}
+
+	/* Property-driven state changes must emit the same signals
+	 * as _NET_WM_STATE client messages; otherwise state set
+	 * before map (or changed via property) races with view
+	 * listeners (e.g. skip-taskbar vs foreign creation). */
+	if (was_fullscreen != xsurface->fullscreen) {
+		wl_signal_emit_mutable(&xsurface->events.request_fullscreen, NULL);
+	}
+	if (was_maxv != xsurface->maximized_vert || was_maxh != xsurface->maximized_horz) {
+		wl_signal_emit_mutable(&xsurface->events.request_maximize, NULL);
+	}
+	if (was_minimized != xsurface->minimized) {
+		struct wyo_xwayland_minimize_event minimize_event = {
+			.surface = xsurface,
+			.minimize = xsurface->minimized,
+		};
+		wl_signal_emit_mutable(&xsurface->events.request_minimize, &minimize_event);
+	}
+	if (was_sticky != xsurface->sticky) {
+		wl_signal_emit_mutable(&xsurface->events.request_sticky, NULL);
+	}
+	if (was_shaded != xsurface->shaded) {
+		wl_signal_emit_mutable(&xsurface->events.request_shaded, NULL);
+	}
+	if (was_skip_taskbar != xsurface->skip_taskbar) {
+		wl_signal_emit_mutable(&xsurface->events.request_skip_taskbar, NULL);
+	}
+	if (was_skip_pager != xsurface->skip_pager) {
+		wl_signal_emit_mutable(&xsurface->events.request_skip_pager, NULL);
+	}
+	if (was_above != xsurface->above) {
+		wl_signal_emit_mutable(&xsurface->events.request_above, NULL);
+	}
+	if (was_below != xsurface->below) {
+		wl_signal_emit_mutable(&xsurface->events.request_below, NULL);
+	}
+	if (was_demands != xsurface->demands_attention) {
+		wl_signal_emit_mutable(&xsurface->events.request_demands_attention, NULL);
 	}
 }
 

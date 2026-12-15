@@ -1052,6 +1052,9 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	}
 
 	server_view_mapped(view->server, view);
+	if (xsurface && xsurface->fullscreen && !view->fullscreen) {
+		view_toggle_fullscreen(view);
+	}
 	if (xsurface && xwayland_surface_is_popup(xsurface)) {
 		view->server->x11_popup_view = view;
 	}

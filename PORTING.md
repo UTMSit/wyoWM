@@ -1487,3 +1487,18 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: two-window xdg client sends
   show_window_menu on the unfocused window; focused-border
   color centroid moves to it. 0 FATAL.
+
+## Update 93 - property-driven _NET_WM_STATE changes emit signals
+
+- read_surface_net_wm_state (property path: associate reads
+  and PropertyNotify) set flags silently, while only the
+  client-message path emitted request_* signals. State set
+  before map therefore raced with view listeners: e.g.
+  skip-taskbar windows intermittently appeared in foreign
+  lists depending on read/notify timing (found by flaky
+  sandbox test), and pre-map fullscreen was dropped.
+- The property path now snapshots flags and emits the same
+  request_* signals on change as the client-message path;
+  handle_xwayland_map also applies pre-map fullscreen.
+- Verified: skip-taskbar absent in 3/3 runs (was flaky),
+  fullscreen/hidden/sticky message paths unchanged. 0 FATAL.
