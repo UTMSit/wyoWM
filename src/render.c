@@ -465,6 +465,7 @@ static int collect_blur_rects(
 			for (int i = 0; i < 4; i++) {
 				blur_add_border(view->border[i]);
 			}
+			blur_add_border(view->border_backdrop);
 		}
 
 		int rx = cx;
@@ -605,6 +606,16 @@ static void render_scene_tree(
 			struct wyo_scene_rect *rect = wyo_scene_rect_from_node(child);
 
 			if (blur_mode == BLUR_MODE_ONLY && !blur_rect_is_border(rect)) {
+				continue;
+			}
+			/* ABOVE passes redraw non-blurred surfaces above the
+			 * blur composite. Blurred views' borders were
+			 * already drawn in the ONLY pass; redrawing them
+			 * here paints back windows' outlines OVER front
+			 * blurred windows' contents. */
+			if ((blur_mode == BLUR_MODE_ABOVE ||
+				 blur_mode == BLUR_MODE_ABOVE_NOBLUR) &&
+					blur_rect_is_border(rect)) {
 				continue;
 			}
 

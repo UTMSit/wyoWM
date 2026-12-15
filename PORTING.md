@@ -1527,3 +1527,22 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox nested test (outer headless wyo ->
   inner wyo with WLR_BACKENDS=wayland): inner creates
   wayland-1, connects to outer globals, serves clients.
+
+## Update 95 - blur ABOVE pass repainted back windows' outlines
+
+- User screenshot: a back floating window's border line was
+  visible ON TOP of the front window's opaque content.
+- Root cause: render_scene_tree's ABOVE/ABOVE_NOBLUR passes
+  (redrawing non-blurred surfaces above the blur composite)
+  drew ALL rects unconditionally, including blurred back
+  windows' border strips/backdrop - painting them over front
+  blurred contents drawn in the ONLY pass. Additionally the
+  backdrop ring was not in the blur-border registry at all.
+- Fix: ABOVE modes skip registered blur borders (drawn in
+  ONLY), and collect_blur_rects now also registers
+  border_backdrop so the ring is treated as a border rect
+  in every pass.
+- Verified in sandbox (two overlapping floating blurred
+  windows): back border pixel inside front window goes from
+  solid (255,0,0) to blended (161,17,68); corner/kitty
+  captures unchanged. 0 FATAL.
