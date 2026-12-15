@@ -11286,8 +11286,6 @@ static const struct zwp_tablet_tool_v2_interface tablet_tool_tab_impl = {
 static enum zwp_tablet_tool_v2_type tab_tablet_type_from_wlr_type(
 		enum wlr_tablet_tool_type wlr_type) {
 	switch(wlr_type) {
-	case WLR_TABLET_TOOL_TYPE_PEN:
-		return ZWP_TABLET_TOOL_V2_TYPE_PEN;
 	case WLR_TABLET_TOOL_TYPE_ERASER:
 		return ZWP_TABLET_TOOL_V2_TYPE_ERASER;
 	case WLR_TABLET_TOOL_TYPE_BRUSH:
@@ -11301,11 +11299,14 @@ static enum zwp_tablet_tool_v2_type tab_tablet_type_from_wlr_type(
 	case WLR_TABLET_TOOL_TYPE_LENS:
 		return ZWP_TABLET_TOOL_V2_TYPE_LENS;
 	case WLR_TABLET_TOOL_TYPE_TOTEM:
-		// missing, see:
+		// missing in the protocol, see:
 		// https://gitlab.freedesktop.org/wayland/wayland-protocols/-/issues/19
-		abort();
+		// Fall through to PEN instead of aborting the compositor.
+	case WLR_TABLET_TOOL_TYPE_PEN:
+		return ZWP_TABLET_TOOL_V2_TYPE_PEN;
+	default:
+		return ZWP_TABLET_TOOL_V2_TYPE_PEN;
 	}
-	abort(); // unreachable
 }
 
 void tab_destroy_tablet_tool_v2(struct wl_resource *resource) {

@@ -1225,3 +1225,99 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   screencopy after a debug-click at (640,360) now contains the
   cursor (40 near-white pixels + black outline at the tip)
   where previously there were none.
+
+## Update 79 - SIGABRT on kitty launch: uninitialized scene-buffer color defaults
+
+- Symptom (real session, reproduced twice): SIGABRT shortly after
+  kitty mapped its first dmabuf buffers. Stack-scan offsets
+  resolved (byte-identical local build, addr2line) to
+  wyo_color_primaries_from_named's abort() via scene_entry_render.
+- Root cause: Update 63/64's CT forwarding made scene_entry_render
+  call wyo_color_primaries_from_named(scene_buffer->primaries),
+  which aborts on anything but SRGB(1)/BT2020(2). But
+  wyo_scene_buffer_create left primaries (and transfer_function)
+  at the calloc zero, and the enums have no zero value. Directly
+  created buffers (wallpaper, wallpaper fade, closing snapshot)
+  that never passed a surface commit rendered with primaries=0.
+  Upstream initializes these defaults in its create function; the
+  port dropped them.
+- Fix: create() initializes primaries=SRGB, transfer_function=
+  GAMMA22 (matching the surface-commit defaults). Both CM
+  converters, the named-primaries converter, and later the
+  representation/from-wlr converters now fall back to
+  sRGB/GAMMA22/IDENTITY/FULL instead of abort() on unset or
+  out-of-range values (values are client-supplied).
+- An earlier DF=1 theory (f49c345) was wrong: no std instruction
+  exists in any loaded library and no DF warning ever fired in
+  the user log; the first crash's pending-resolution abort frame
+  was this same frame hitting the next uninitialized-default
+  abort downstream. The pending-resolution fallback and DF
+  guard from f49c345 remain as cheap belt-and-suspenders.
+- Verified: sandbox (headless, real kitty x3) clean, 0 FATAL;
+  user confirmed on the real DRM session ('it works').
+
+## Update 80 - layer-shell ack/reset vs GLFW (vult)
+
+- Symptom: vult (GLFW bar) disconnected at startup with
+  'wrong configure serial: 4', then (after ack leniency) with
+  'layer_surface has never been configured'.
+- Root causes: (1) a sent configure pruned by a surface reset
+  before the client acked looked bogus; (2) GLFW commits a
+  no-buffer surface twice during setup, and our role commit
+  treated the post-ack no-buffer commit as an unmap, resetting
+  the just-acked configure before the first buffer commit.
+- Fix: track last sent serial per surface and ignore acks at or
+  below it (only future serials remain fatal); only reset layer
+  state after the surface was actually mapped (was_mapped).
+- Verified in sandbox with the real vult binary: stays alive,
+  no serial/configured errors.
+
+## Update 81 - DRM log macro ignored its level argument
+
+- wlr_drm_conn_log(_errno) were macros that discarded the verb
+  argument and always fprintf'd, including WLR_DEBUG atomic
+  TEST_ONLY failure lines (671 in one short session log, plus
+  per-frame stderr writes). Macros now print only ERROR/INFO,
+  matching upstream verbosity semantics.
+
+## Update 82 - DEFUNCT togglefloating investigation (no bug found)
+
+- Win+V (togglefloating) appeared to close kitty on the real
+  session. Sandbox tests (WYO_WS_DEBUG IPC 'togfloat' hook)
+  with a shm test window and real kitty, with and without
+  animation durations: tiled->floating->tiled clean, client
+  alive throughout. Log analysis of the real session showed
+  the kitty *process* survived (second window remained); only
+  the first window closed. view_close now logs its caller
+  path (keybind / foreign-toplevel / generic) with the app id
+  so any recurrence is attributable from /tmp/wyowm.log.
+
+## Update 83 - blur backdrop cache + scanout test negative cache
+
+- render_with_blur re-rendered the backdrop scene and ran the
+  full blur chain every frame (3 fullscreen passes). Now the
+  sharp backdrop + blurred textures are cached per output,
+  keyed by a hash of blur rects/radius/size and invalidated by
+  damage outside the blur rects; frames damaging only the
+  blurred window skip backdrop+blur entirely.
+- scene_entry_try_direct_scanout issued an atomic TEST commit
+  per frame; on amdgpu/DP-1 the same buffer fails EINVAL every
+  frame. The failing (buffer, dst box, output size) key is now
+  cached per scene output and re-tests skipped until it changes.
+- Size experiments measured and rejected (byte-identical
+  results): -fno-semantic-interposition, -falign-*=1.
+- Startup (sandbox, warm): 77-87 ms exec->socket-ready.
+
+## Update 84 - rounded corners: concentric radius, blur overlay mask, border corner patches
+
+- Content corner radius is now config radius minus border width
+  (concentric with the border strips' outer radius); previously
+  identical radii left a stepped notch at every corner.
+- The blur composite overlay was drawn square-cornered (no
+  corner_radius option), peeking past the arc; it now uses the
+  content radius.
+- Border strips are inset by the radius along each edge,
+  leaving square holes at corners; four corner patch rects
+  (radius x radius, border color, below content in z-order)
+  fill them - only the part outside the content arc is visible,
+  bounded by the arc itself.
