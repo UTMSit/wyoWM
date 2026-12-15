@@ -1,4 +1,6 @@
 #include "output.h"
+#include <wlr/types/wlr_output_power_management_v1.h>
+#include "wlr-output-power-management-unstable-v1-protocol.h"
 #include "server.h"
 #include "view.h"
 #include "wallpaper.h"
@@ -6610,6 +6612,202 @@ struct wlr_screencopy_manager_v1 *wyo_screencopy_manager_v1_create(
 	wl_signal_init(&manager->events.destroy);
 
 	manager->display_destroy.notify = screencopy_handle_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
+}
+
+/* ------------------------------------------------------------------ */
+/* Output power management, ported in-tree from wlroots              */
+/* types/output_power_management_v1 (MIT licensed).                  */
+/* ------------------------------------------------------------------ */
+
+struct wyo_output_power {
+	struct wlr_output_power_v1 base;
+	enum zwlr_output_power_v1_mode mode;
+	bool mode_valid;
+};
+
+static const struct zwlr_output_power_v1_interface output_power_impl;
+
+static struct wyo_output_power *output_power_from_resource(
+		struct wl_resource *resource) {
+	if (!wl_resource_instance_of(resource,
+			&zwlr_output_power_v1_interface, &output_power_impl)) {
+		return NULL;
+	}
+	struct wlr_output_power_v1 *user_data = wl_resource_get_user_data(resource);
+	if (!user_data) {
+		return NULL;
+	}
+	struct wyo_output_power *power = (struct wyo_output_power *)user_data;
+	return wl_container_of(&power->base, power, base);
+}
+
+static void output_power_send_mode_changed(struct wyo_output_power *power,
+		enum zwlr_output_power_v1_mode mode) {
+	power->mode = mode;
+	power->mode_valid = true;
+	zwlr_output_power_v1_send_mode_changed(power->base.resource, mode);
+}
+
+static void output_power_handle_output_commit(
+		struct wl_listener *listener, void *data) {
+	struct wyo_output_power *power =
+		wl_container_of(listener, power, base.output_commit_listener);
+	struct wlr_output_event_commit *event = data;
+	(void)event;
+	struct wyo_output *output = (struct wyo_output *)power->base.output;
+	enum zwlr_output_power_v1_mode mode = output->enabled ?
+		ZWLR_OUTPUT_POWER_V1_MODE_ON : ZWLR_OUTPUT_POWER_V1_MODE_OFF;
+	if (!power->mode_valid || power->mode != mode) {
+		output_power_send_mode_changed(power, mode);
+	}
+}
+
+static void output_power_handle_output_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wyo_output_power *power =
+		wl_container_of(listener, power, base.output_destroy_listener);
+	(void)data;
+	wl_resource_destroy(power->base.resource);
+}
+
+static void output_power_handle_resource_destroy(struct wl_resource *resource) {
+	struct wyo_output_power *power = output_power_from_resource(resource);
+	if (!power) {
+		return;
+	}
+	wl_list_remove(&power->base.link);
+	wl_list_remove(&power->base.output_destroy_listener.link);
+	wl_list_remove(&power->base.output_commit_listener.link);
+	free(power);
+}
+
+static void output_power_handle_set_mode(struct wl_client *client,
+		struct wl_resource *resource, uint32_t mode) {
+	struct wyo_output_power *power = output_power_from_resource(resource);
+	struct wlr_output_power_manager_v1 *manager;
+	(void)client;
+	if (!power) {
+		return;
+	}
+	manager = power->base.manager;
+	struct wlr_output_power_v1_set_mode_event event = {
+		.output = power->base.output,
+		.mode = mode,
+	};
+	wl_signal_emit_mutable(&manager->events.set_mode, &event);
+}
+
+static void output_power_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct zwlr_output_power_v1_interface output_power_impl = {
+	.set_mode = output_power_handle_set_mode,
+	.destroy = output_power_handle_destroy,
+};
+
+static void output_power_manager_handle_get_output_power(
+		struct wl_client *client, struct wl_resource *manager_resource,
+		uint32_t id, struct wl_resource *output_resource) {
+	struct wlr_output_power_manager_v1 *manager =
+		wl_resource_get_user_data(manager_resource);
+	struct wyo_output *output = wyo_output_from_resource(output_resource);
+	struct wl_resource *resource = wl_resource_create(client,
+		&zwlr_output_power_v1_interface,
+		wl_resource_get_version(manager_resource), id);
+	if (!resource) {
+		return;
+	}
+	if (!output) {
+		wl_resource_set_implementation(resource, &output_power_impl, NULL,
+			output_power_handle_resource_destroy);
+		return;
+	}
+
+	struct wyo_output_power *power = calloc(1, sizeof(struct wyo_output_power));
+	if (!power) {
+		wl_resource_destroy(resource);
+		return;
+	}
+	power->base.resource = resource;
+	power->base.output = (struct wlr_output *)output;
+	power->base.manager = manager;
+
+	wl_resource_set_implementation(resource, &output_power_impl, &power->base,
+		output_power_handle_resource_destroy);
+
+	power->base.output_destroy_listener.notify =
+		output_power_handle_output_destroy;
+	wl_signal_add(&((struct wlr_output *)output)->events.destroy,
+		&power->base.output_destroy_listener);
+	power->base.output_commit_listener.notify =
+		output_power_handle_output_commit;
+	wl_signal_add(&((struct wlr_output *)output)->events.commit,
+		&power->base.output_commit_listener);
+
+	wl_list_insert(&manager->output_powers, &power->base.link);
+
+	output_power_send_mode_changed(power, output->enabled ?
+		ZWLR_OUTPUT_POWER_V1_MODE_ON : ZWLR_OUTPUT_POWER_V1_MODE_OFF);
+}
+
+static void output_power_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct zwlr_output_power_manager_v1_interface
+		output_power_manager_impl = {
+	.get_output_power = output_power_manager_handle_get_output_power,
+	.destroy = output_power_manager_handle_destroy,
+};
+
+static void output_power_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_output_power_manager_v1 *manager = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&zwlr_output_power_manager_v1_interface, version, id);
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_implementation(resource, &output_power_manager_impl,
+		manager, NULL);
+}
+
+static void output_power_manager_display_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wlr_output_power_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wlr_output_power_manager_v1 *wlr_output_power_manager_v1_create(
+		struct wl_display *display) {
+	struct wlr_output_power_manager_v1 *manager =
+		calloc(1, sizeof(struct wlr_output_power_manager_v1));
+	if (!manager) {
+		return NULL;
+	}
+	manager->global = wl_global_create(display,
+		&zwlr_output_power_manager_v1_interface, 1, manager,
+		output_power_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_list_init(&manager->output_powers);
+	wl_signal_init(&manager->events.set_mode);
+	wl_signal_init(&manager->events.destroy);
+
+	manager->display_destroy.notify = output_power_manager_display_destroy;
 	wl_display_add_destroy_listener(display, &manager->display_destroy);
 
 	return manager;

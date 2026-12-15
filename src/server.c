@@ -9,6 +9,7 @@
 #include "view.h"
 #include "input.h"
 #include <wlr/types/wlr_idle_notify_v1.h>
+#include <wlr/types/wlr_output_power_management_v1.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include "wallpaper.h"
 #define XWAYLAND_PATH "/usr/bin/Xwayland"
@@ -1114,6 +1115,19 @@ static void handle_new_constraint(struct wl_listener *listener, void *data) {
     }
 }
 
+static void handle_output_power_set_mode(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_output_power_v1_set_mode_event *event = data;
+    if (!event || !event->output) return;
+    struct wyo_output *output = (struct wyo_output *)event->output;
+    struct wyo_output_state state;
+    wyo_output_state_init(&state);
+    wyo_output_state_set_enabled(&state,
+        event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
+    wyo_output_commit_state(output, &state);
+    wyo_output_state_finish(&state);
+}
+
 static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data) {
     Server *server = wl_container_of(listener, server, new_virtual_keyboard);
     struct wlr_virtual_keyboard_v1 *vkbd = data;
@@ -1319,6 +1333,13 @@ if (config_default_path(config_path, sizeof(config_path))) {
     input_set_virtual_pointer_server(server);
     server->ext_data_control_manager =
         wlr_ext_data_control_manager_v1_create(server->display, 1);
+    server->output_power_manager =
+        wlr_output_power_manager_v1_create(server->display);
+    if (server->output_power_manager) {
+        server->output_power_set_mode.notify = handle_output_power_set_mode;
+        wl_signal_add(&server->output_power_manager->events.set_mode,
+            &server->output_power_set_mode);
+    }
     wlr_idle_notifier_v1_create(server->display);
     if (server->virtual_keyboard_manager) {
         server->new_virtual_keyboard.notify = handle_new_virtual_keyboard;

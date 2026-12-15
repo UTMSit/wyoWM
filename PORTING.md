@@ -1651,3 +1651,16 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: app with cursor rect (50,30,10,20)
   -> IM popup (120x60 magenta) renders at (58,58) in
   screencopy. 0 FATAL.
+
+## Update 102 - output power management protocol ported
+
+- zwlr_output_power_manager_v1 was header-only: idle
+  daemons could not blank outputs. Ported from wlroots
+  types/output_power_management_v1 (manager, per-output
+  power objects, mode_changed sync from output commits);
+  generated bindings added to src/. The compositor applies
+  set_mode via the normal output enabled-state commit
+  (which drives DPMS off/on in the DRM backend).
+- Verified in sandbox: get_output_power reports mode=1,
+  set OFF -> mode_changed(0), set ON -> mode_changed(1),
+  output survives. 0 FATAL.

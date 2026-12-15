@@ -153,6 +153,8 @@ typedef struct Server {
     struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
     struct wlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
     struct wlr_ext_data_control_manager_v1 *ext_data_control_manager;
+    struct wlr_output_power_manager_v1 *output_power_manager;
+    struct wl_listener output_power_set_mode;
     struct wl_listener new_virtual_keyboard;
     struct wyo_pointer_constraints_v1 *pointer_constraints;
     struct wl_listener new_constraint;
