@@ -1354,3 +1354,11 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox screencopy (radius 20, red border):
   diagonal ring now renders as a smooth AA band on all corners,
   background outside the outer arc, no square tips.
+
+- Follow-up: the blur-path scene renderer (render_scene_tree)
+  never set corner_radius on rect/texture options, so with a
+  blur rule active both the backdrop and the content rendered
+  square-cornered (square tip at radius 8, verified by
+  screencopy A/B blur on/off). Both branches now forward
+  corner_radius * scale; blur-on capture is pixel-identical
+  in the corner to blur-off.

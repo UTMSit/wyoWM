@@ -624,6 +624,7 @@ static void render_scene_tree(
 			opts.color.g = rect->color[1] * rect->color[3];
 			opts.color.b = rect->color[2] * rect->color[3];
 			opts.color.a = rect->color[3];
+			opts.corner_radius = rect->corner_radius * scale;
 
 			wyo_render_pass_add_rect(pass, &opts);
 			continue;
@@ -712,6 +713,7 @@ static void render_scene_tree(
 		opts.dst_box.height = (int)lround((float)dst_h * scale);
 		opts.transform = sb->transform;
 		opts.filter_mode = sb->filter_mode;
+		opts.corner_radius = sb->corner_radius * scale;
 
 		if (sb->opacity < 1.0f) {
 			opts.alpha = &sb->opacity;
