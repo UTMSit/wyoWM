@@ -1306,6 +1306,16 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   cached per scene output and re-tests skipped until it changes.
 - Size experiments measured and rejected (byte-identical
   results): -fno-semantic-interposition, -falign-*=1.
+- A/B frame-latency measurement of the blur cache (sandbox,
+  headless on radeonsi render node, animating shm client under
+  a blur rule, 300 frame-callback commits): pre-cache
+  (635425c) 2472.8/2471.2/2456.6 ms; cache build
+  2505.5/2438.7 ms (instrumented run 2444.9 ms, cache
+  150 hits / 1 miss over 151 blur calls). Distributions fully
+  overlap (~8.2 ms/frame both): the blur chain costs <0.1 ms
+  per frame at 1280x720 on this GPU, so the cache's gain is
+  unmeasurable here; kept as it removes two fullscreen passes
+  in principle at 1080p with no correctness change.
 - Startup (sandbox, warm): 77-87 ms exec->socket-ready.
 
 ## Update 84 - rounded corners: concentric radius, blur overlay mask, border corner patches
