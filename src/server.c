@@ -1152,12 +1152,13 @@ bool server_init(Server *server) {
     if (!server->display) return false;
 
     /* Create the listening socket before backend/renderer init so
-     * clients and session scripts waiting on WAYLAND_DISPLAY
-     * unblock immediately; connections queue until wl_display_run. */
+     * clients and session scripts waiting on the socket file
+     * unblock immediately; connections queue until wl_display_run.
+     * Do NOT setenv WAYLAND_DISPLAY here: nested backend
+     * autocreate still needs the parent compositor's value. */
     const char *socket_name = wl_display_add_socket_auto(server->display);
     if (!socket_name) return false;
     snprintf(server->socket_name, sizeof(server->socket_name), "%s", socket_name);
-    setenv("WAYLAND_DISPLAY", server->socket_name, 1);
 
     server->loop = wl_display_get_event_loop(server->display);
     server->backend = wyo_backend_autocreate(server->loop, &server->session);

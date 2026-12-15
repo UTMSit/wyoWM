@@ -1512,3 +1512,18 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   xsurface_set_net_wm_state). Verified: pre-map HIDDEN
   property hides the window and clearing the property
   restores it; message-driven FS/hidden/sticky unchanged.
+
+## Update 94 - socket-early broke nested wayland backend (startup failure)
+
+- Regression from Update socket-early (b953e0c): creating the
+  listening socket before backend init also setenv'd
+  WAYLAND_DISPLAY to our own socket. Nested launches then
+  had backend autocreate connect the wayland backend to
+  OUR socket (loop not running yet) instead of the parent
+  compositor - wyo died at startup ("unable to lock
+  wayland-0.lock ... Creating wayland backend" then exit).
+- Fix: create the socket early but only setenv
+  WAYLAND_DISPLAY in server_run, after autocreate.
+- Verified in sandbox nested test (outer headless wyo ->
+  inner wyo with WLR_BACKENDS=wayland): inner creates
+  wayland-1, connects to outer globals, serves clients.
