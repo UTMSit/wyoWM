@@ -1398,3 +1398,19 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   held by the popup, Xwayland's DIX also redirects the actual
   click to the grab window; verified both paths dismiss.
 - Popup views no longer get borders/backdrop ring.
+
+## Update 87 - foreign/xdg/Xwayland minimize actually implemented
+
+- The foreign-toplevel protocol advertised set_minimized and
+  emitted request_minimize, but View never listened: bars'
+  minimize buttons were dead. Same for xdg_toplevel
+  set_minimized and Xwayland _NET_WM_STATE_HIDDEN.
+- Added View.minimized + view_set_minimized(): hides the
+  root node, transfers focus to another visible view,
+  restores on activate/unminimize, respects workspace
+  show/hide, refuses focus while minimized, and syncs the
+  MINIMIZED state bit to foreign clients. Listeners wired
+  for all three protocols with matching removals.
+- Verified in sandbox with a foreign-toplevel client:
+  set_minimized hides the window (screencopy all-background),
+  activate restores it; state events track both transitions.

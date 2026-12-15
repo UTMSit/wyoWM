@@ -93,6 +93,7 @@ typedef struct View {
             struct wl_listener destroy;
          	struct wl_listener toplevel_destroy;
 			struct wl_listener request_fullscreen;
+			struct wl_listener request_minimize;
 			struct wl_listener request_move;
             struct wl_listener request_resize;
             struct wl_listener new_popup;
@@ -109,6 +110,7 @@ typedef struct View {
             struct wl_listener request_activate;
             struct wl_listener request_close;
             struct wl_listener request_fullscreen;
+            struct wl_listener request_minimize;
             struct wl_listener destroy;
             struct wl_listener map;
             struct wl_listener unmap;
@@ -122,16 +124,19 @@ typedef struct View {
     struct wl_listener decoration_destroy;
     struct wl_listener decoration_request_mode;
     AnimatedValue border_blend;
+    bool minimized;
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     struct wyo_foreign_toplevel_handle_v1 *foreign_handle;
     struct wyo_output *foreign_output;
     bool foreign_activated;
     bool foreign_maximized;
     bool foreign_fullscreen;
+    bool foreign_minimized;
     struct wl_listener foreign_activate;
     struct wl_listener foreign_close;
     struct wl_listener foreign_set_fullscreen;
     struct wl_listener foreign_set_maximized;
+    struct wl_listener foreign_set_minimized;
     struct wl_listener foreign_destroy;
 #endif
     struct wl_listener set_title;

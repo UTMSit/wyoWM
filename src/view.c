@@ -70,11 +70,15 @@ static void view_apply_corner_radius(View *view, double radius) {
     wyo_scene_node_for_each_buffer(&view->scene_tree->node, apply_corner_radius_buffer, &r);
 }
 
+void view_set_minimized(View *view, bool minimized);
+static void view_schedule_frame(View *view);
+
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
 static void handle_foreign_activate(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, foreign_activate);
     (void)data;
     if (view->server && view->mapped) {
+        if (view->minimized) view_set_minimized(view, false);
         server_focus_view(view->server, view);
     }
 }
@@ -113,6 +117,58 @@ static void handle_foreign_set_maximized(struct wl_listener *listener, void *dat
     server_arrange(view->server);
     view_foreign_sync(view);
 }
+void view_set_minimized(View *view, bool minimized) {
+    if (!view || !view->server || view->server->shutting_down) return;
+    if (view->minimized == minimized) {
+        view_foreign_sync(view);
+        return;
+    }
+    view->minimized = minimized;
+    if (minimized) {
+        if (view->server->focused_view == view && view->root_tree) {
+            View *cand = NULL, *fallback = NULL, *v;
+            wl_list_for_each(v, &view->server->views, link) {
+                if (v == view || v->minimized || !v->mapped || !v->output) continue;
+                if (v->workspace == view->workspace) { cand = v; break; }
+                if (!fallback) fallback = v;
+            }
+            server_focus_view(view->server, cand ? cand : fallback);
+        }
+        if (view->root_tree) {
+            wyo_scene_node_set_enabled(&view->root_tree->node, false);
+        }
+    } else {
+        if (view->mapped && view->output && !view->degenerate_hidden && view->root_tree) {
+            wyo_scene_node_set_enabled(&view->root_tree->node, true);
+        }
+        view_schedule_frame(view);
+    }
+    view_foreign_sync(view);
+}
+
+static void handle_foreign_set_minimized(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, foreign_set_minimized);
+    struct wyo_foreign_toplevel_handle_v1_minimized_event *event = data;
+    if (!view || !event) return;
+    view_set_minimized(view, event->minimized);
+}
+
+static void handle_xdg_request_minimize(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xdg.request_minimize);
+    (void)data;
+    if (!view || !view->mapped) return;
+    view_set_minimized(view, true);
+}
+
+#if defined(WYO_HAS_XWAYLAND)
+static void handle_xwayland_request_minimize(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xwayland.request_minimize);
+    struct wyo_xwayland_minimize_event *event = data;
+    if (!view || !event) return;
+    view_set_minimized(view, event->minimize);
+}
+#endif
+
 static void handle_foreign_destroy(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, foreign_destroy);
     (void)data;
@@ -162,10 +218,12 @@ static void view_foreign_create(View *view) {
     view->foreign_activated = false;
     view->foreign_maximized = false;
     view->foreign_fullscreen = false;
+    view->foreign_minimized = false;
     wl_list_init(&view->foreign_activate.link);
     wl_list_init(&view->foreign_close.link);
     wl_list_init(&view->foreign_set_fullscreen.link);
     wl_list_init(&view->foreign_set_maximized.link);
+    wl_list_init(&view->foreign_set_minimized.link);
     wl_list_init(&view->foreign_destroy.link);
     view->foreign_activate.notify = handle_foreign_activate;
     wl_signal_add(&handle->events.request_activate, &view->foreign_activate);
@@ -175,6 +233,8 @@ static void view_foreign_create(View *view) {
     wl_signal_add(&handle->events.request_fullscreen, &view->foreign_set_fullscreen);
     view->foreign_set_maximized.notify = handle_foreign_set_maximized;
     wl_signal_add(&handle->events.request_maximize, &view->foreign_set_maximized);
+    view->foreign_set_minimized.notify = handle_foreign_set_minimized;
+    wl_signal_add(&handle->events.request_minimize, &view->foreign_set_minimized);
     view->foreign_destroy.notify = handle_foreign_destroy;
     wl_signal_add(&handle->events.destroy, &view->foreign_destroy);
     view_foreign_sync_meta(view);
@@ -186,6 +246,7 @@ static void view_foreign_destroy(View *view) {
     listener_remove(&view->foreign_close);
     listener_remove(&view->foreign_set_fullscreen);
     listener_remove(&view->foreign_set_maximized);
+    listener_remove(&view->foreign_set_minimized);
     listener_remove(&view->foreign_destroy);
     view->foreign_handle = NULL;
     view->foreign_output = NULL;
@@ -227,6 +288,10 @@ if (view->tiled != view->foreign_maximized) {
 if (view->fullscreen != view->foreign_fullscreen) {
     wyo_foreign_toplevel_handle_v1_set_fullscreen(view->foreign_handle, view->fullscreen);
     view->foreign_fullscreen = view->fullscreen;
+}
+if (view->minimized != view->foreign_minimized) {
+    wyo_foreign_toplevel_handle_v1_set_minimized(view->foreign_handle, view->minimized);
+    view->foreign_minimized = view->minimized;
 }
 #else
     (void)view;
@@ -1018,6 +1083,7 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
     wl_list_init(&view->xwayland.request_activate.link);
     wl_list_init(&view->xwayland.request_close.link);
     wl_list_init(&view->xwayland.request_fullscreen.link);
+    wl_list_init(&view->xwayland.request_minimize.link);
     wl_list_init(&view->xwayland.destroy.link);
     wl_list_init(&view->xwayland.map.link);
     wl_list_init(&view->xwayland.unmap.link);
@@ -1040,6 +1106,8 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
 
     view->xwayland.request_fullscreen.notify = handle_xwayland_request_fullscreen;
     wl_signal_add(&xsurface->events.request_fullscreen, &view->xwayland.request_fullscreen);
+    view->xwayland.request_minimize.notify = handle_xwayland_request_minimize;
+    wl_signal_add(&xsurface->events.request_minimize, &view->xwayland.request_minimize);
 
     view->xwayland.destroy.notify = handle_xwayland_destroy;
     wl_signal_add(&xsurface->events.destroy, &view->xwayland.destroy);
@@ -1124,6 +1192,7 @@ View *view_create_xdg(Server *server, struct wyo_xdg_surface *xdg_surface, struc
     wl_list_init(&view->xdg.commit.link);
     wl_list_init(&view->xdg.toplevel_destroy.link);
 	wl_list_init(&view->xdg.request_fullscreen.link);
+	wl_list_init(&view->xdg.request_minimize.link);
 	wl_list_init(&view->xdg.request_move.link);
     wl_list_init(&view->xdg.request_resize.link);
     wl_list_init(&view->xdg.new_popup.link);
@@ -1152,6 +1221,8 @@ View *view_create_xdg(Server *server, struct wyo_xdg_surface *xdg_surface, struc
 	wl_signal_add(&toplevel->events.destroy, &view->xdg.toplevel_destroy);
 	view->xdg.request_fullscreen.notify = handle_request_fullscreen;
 	wl_signal_add(&toplevel->events.request_fullscreen, &view->xdg.request_fullscreen);
+	view->xdg.request_minimize.notify = handle_xdg_request_minimize;
+	wl_signal_add(&toplevel->events.request_minimize, &view->xdg.request_minimize);
 	view->xdg.request_move.notify = handle_request_move;
     wl_signal_add(&toplevel->events.request_move, &view->xdg.request_move);
 
@@ -1215,6 +1286,7 @@ void view_destroy(View *view) {
 		listener_remove(&view->xdg.commit);
 		listener_remove(&view->xdg.toplevel_destroy);
 		listener_remove(&view->xdg.request_fullscreen);
+		listener_remove(&view->xdg.request_minimize);
 		listener_remove(&view->xdg.request_move);
 		listener_remove(&view->xdg.request_resize);
 		listener_remove(&view->xdg.new_popup);
@@ -1230,6 +1302,7 @@ void view_destroy(View *view) {
 		listener_remove(&view->xwayland.request_activate);
 		listener_remove(&view->xwayland.request_close);
 		listener_remove(&view->xwayland.request_fullscreen);
+		listener_remove(&view->xwayland.request_minimize);
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
@@ -1297,6 +1370,7 @@ void view_cleanup_for_shutdown(View *view) {
 		listener_remove(&view->xdg.commit);
 		listener_remove(&view->xdg.toplevel_destroy);
 		listener_remove(&view->xdg.request_fullscreen);
+		listener_remove(&view->xdg.request_minimize);
 		listener_remove(&view->xdg.request_move);
 		listener_remove(&view->xdg.request_resize);
 		listener_remove(&view->xdg.new_popup);
@@ -1312,6 +1386,7 @@ void view_cleanup_for_shutdown(View *view) {
 		listener_remove(&view->xwayland.request_activate);
 		listener_remove(&view->xwayland.request_close);
 		listener_remove(&view->xwayland.request_fullscreen);
+		listener_remove(&view->xwayland.request_minimize);
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
@@ -1662,6 +1737,7 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     if (!view->xdg.listeners_initialized) return;
     listener_remove(&view->xdg.request_fullscreen);
+		listener_remove(&view->xdg.request_minimize);
 	listener_remove(&view->xdg.request_move);
 	listener_remove(&view->xdg.request_resize);
 	listener_remove(&view->xdg.toplevel_destroy);

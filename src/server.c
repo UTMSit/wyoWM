@@ -828,7 +828,7 @@ View *output_fullscreen_view(Output *output) {
 void server_focus_view(Server *server, View *view) {
     if (!server || server->shutting_down) return;
 
-    if (view && (!view->mapped || !view->output)) {
+    if (view && (!view->mapped || !view->output || view->minimized)) {
         view = NULL;
     }
 

@@ -305,7 +305,7 @@ void workspace_show(Workspace *ws, Output *out) {
 	wl_list_for_each(view, &server->views, link) {
 		if (view->workspace == ws && view->mapped && !view->sticky) {
 			view->output = out;
-			if (view->root_tree) {
+			if (view->root_tree && !view->minimized) {
 				wyo_scene_node_set_enabled(&view->root_tree->node, true);
 			}
 			if (view->fullscreen) {
