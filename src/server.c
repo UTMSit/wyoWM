@@ -1540,9 +1540,15 @@ static void spawn_exec_once(void *data) {
 }
 
 void server_run(Server *server) {
-    if (!server->socket_name[0]) exit(1);
+    if (!server->socket_name[0]) {
+        fprintf(stderr, "wyowm: no listening socket created\n");
+        exit(1);
+    }
 
-    if (!wyo_backend_start(server->backend)) exit(1);
+    if (!wyo_backend_start(server->backend)) {
+        fprintf(stderr, "wyowm: backend failed to start\n");
+        exit(1);
+    }
 
     setenv("WAYLAND_DISPLAY", server->socket_name, 1);
 

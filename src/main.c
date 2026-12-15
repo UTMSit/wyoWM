@@ -138,6 +138,7 @@ int main(void) {
 
     Server server;
     if (!server_init(&server)) {
+        fprintf(stderr, "wyowm: initialization failed (socket/backend/renderer - see earlier log lines)\n");
         return 1;
     }
     server_run(&server);
