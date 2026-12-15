@@ -1331,3 +1331,26 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   (radius x radius, border color, below content in z-order)
   fill them - only the part outside the content arc is visible,
   bounded by the arc itself.
+
+## Update 85 - rounded corners done right: backdrop rect + opaque-region inset
+
+- Update 84's square corner patches protruded past the outer arc
+  as tiny square nubs at the tips (user screenshot). Also, pixel
+  analysis showed the border ring missing along diagonals.
+- Root cause of the missing ring: scene_node_opaque_region
+  returned the content's full rectangle, so the visibility pass
+  subtracted that rect from everything below - including the
+  corner areas where the rounded content is transparent. The
+  earlier "cut-out squares" were this same mechanism.
+- Fix: opaque region is inset by the corner radius for rounded
+  buffers and rects (both opaque and alpha-region paths).
+- Corner patches removed. Instead each view has one rounded
+  backdrop rect (full window+border box, outer radius,
+  concentric with the content arc) behind the content; rect
+  rendering gained corner_radius support (pass options field,
+  quad shader SDF mask, premultiplied blending; pixman ignores
+  it). Only the ring outside the content arc is visible, bounded
+  by a true arc on both sides.
+- Verified in sandbox screencopy (radius 20, red border):
+  diagonal ring now renders as a smooth AA band on all corners,
+  background outside the outer arc, no square tips.

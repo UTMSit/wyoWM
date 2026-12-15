@@ -152,6 +152,8 @@ struct wlr_render_rect_options {
 	const pixman_region32_t *clip;
 	/* Blend mode */
 	enum wlr_render_blend_mode blend_mode;
+	/* Corner radius in pixels (wyoWM extension, cf. texture options) */
+	float corner_radius;
 };
 
 /**

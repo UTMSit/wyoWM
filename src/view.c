@@ -612,10 +612,10 @@ static void view_update_border(View *view) {
 			wyo_scene_node_set_enabled(&view->border[i]->node, enabled);
 			enabled_changed = true;
 		}
-		if (view->border_corner[i] && view->border_corner[i]->node.enabled != enabled) {
-			wyo_scene_node_set_enabled(&view->border_corner[i]->node, enabled);
-			enabled_changed = true;
-		}
+	}
+	if (view->border_backdrop && view->border_backdrop->node.enabled != enabled) {
+		wyo_scene_node_set_enabled(&view->border_backdrop->node, enabled);
+		enabled_changed = true;
 	}
 	if (!enabled) return;
 	int w = 0;
@@ -648,27 +648,17 @@ static void view_update_border(View *view) {
 		wyo_scene_rect_set_size(view->border[3], border_width, vertical_height);
 		wyo_scene_node_set_position(&view->border[3]->node, w, radius);
 	}
-	// Corner patches fill the square gaps between the inset strips.
-	// They sit below the content buffer, so only the part outside
-	// the content's rounded arc is visible - giving a smooth border
-	// arc instead of square cut-outs at the corners.
-	if (radius > 0) {
-		if (view->border_corner[0]) { // TL
-			wyo_scene_rect_set_size(view->border_corner[0], radius, radius);
-			wyo_scene_node_set_position(&view->border_corner[0]->node, -border_width, -border_width);
-		}
-		if (view->border_corner[1]) { // TR
-			wyo_scene_rect_set_size(view->border_corner[1], radius, radius);
-			wyo_scene_node_set_position(&view->border_corner[1]->node, w + border_width - radius, -border_width);
-		}
-		if (view->border_corner[2]) { // BL
-			wyo_scene_rect_set_size(view->border_corner[2], radius, radius);
-			wyo_scene_node_set_position(&view->border_corner[2]->node, -border_width, h + border_width - radius);
-		}
-		if (view->border_corner[3]) { // BR
-			wyo_scene_rect_set_size(view->border_corner[3], radius, radius);
-			wyo_scene_node_set_position(&view->border_corner[3]->node, w + border_width - radius, h + border_width - radius);
-		}
+	// Rounded backdrop behind the content: sized to the full
+	// window+border box with the outer corner radius (concentric
+	// with the content arc). Only the ring outside the content
+	// arc is visible, bounded by a true arc on both sides - no
+	// square patch corners at the tips.
+	if (view->border_backdrop) {
+		wyo_scene_rect_set_size(view->border_backdrop,
+			w + border_width * 2, h + border_width * 2);
+		wyo_scene_node_set_position(&view->border_backdrop->node,
+			-border_width, -border_width);
+		wyo_scene_rect_set_corner_radius(view->border_backdrop, (float)radius);
 	}
 	float t = (float)clamp01(view->border_blend.current);
 	float color[4];
@@ -679,9 +669,9 @@ static void view_update_border(View *view) {
 		if (view->border[i]) {
 			wyo_scene_rect_set_color(view->border[i], color);
 		}
-		if (view->border_corner[i]) {
-			wyo_scene_rect_set_color(view->border_corner[i], color);
-		}
+	}
+	if (view->border_backdrop) {
+		wyo_scene_rect_set_color(view->border_backdrop, color);
 	}
 	if (enabled_changed) {
 		view_schedule_frame(view);
@@ -987,11 +977,9 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
         if (!view->border[i]) { wyo_scene_node_destroy(&view->root_tree->node); free(view); return NULL; }
         wyo_scene_node_set_enabled(&view->border[i]->node, false);
     }
-    for (int i = 0; i < 4; i++) {
-        view->border_corner[i] = wyo_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
-        if (!view->border_corner[i]) { wyo_scene_node_destroy(&view->root_tree->node); free(view); return NULL; }
-        wyo_scene_node_set_enabled(&view->border_corner[i]->node, false);
-    }
+    view->border_backdrop = wyo_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
+    if (!view->border_backdrop) { wyo_scene_node_destroy(&view->root_tree->node); free(view); return NULL; }
+    wyo_scene_node_set_enabled(&view->border_backdrop->node, false);
     animation_init(&view->opacity, 0.0);
     animation_init(&view->anim_x, 0.0);
     animation_init(&view->anim_y, 0.0);
@@ -1085,15 +1073,13 @@ View *view_create_xdg(Server *server, struct wyo_xdg_surface *xdg_surface, struc
 
         wyo_scene_node_set_enabled(&view->border[i]->node, false);
     }
-    for (int i = 0; i < 4; i++) {
-        view->border_corner[i] = wyo_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
-        if (!view->border_corner[i]) {
-            wyo_scene_node_destroy(&view->root_tree->node);
-            free(view);
-            return NULL;
-        }
-        wyo_scene_node_set_enabled(&view->border_corner[i]->node, false);
+    view->border_backdrop = wyo_scene_rect_create(view->root_tree, 0, 0, server->config.border_color_unfocused);
+    if (!view->border_backdrop) {
+        wyo_scene_node_destroy(&view->root_tree->node);
+        free(view);
+        return NULL;
     }
+    wyo_scene_node_set_enabled(&view->border_backdrop->node, false);
 
     view->scene_tree = wyo_scene_xdg_surface_create(view->root_tree, xdg_surface);
     if (!view->scene_tree) {
@@ -1251,8 +1237,8 @@ void view_destroy(View *view) {
 
         for (int i = 0; i < 4; i++) {
             view->border[i] = NULL;
-            view->border_corner[i] = NULL;
         }
+        view->border_backdrop = NULL;
     }
 
     if (view->type == VIEW_TYPE_XDG && view->xdg.xdg_surface) {
@@ -1333,8 +1319,8 @@ void view_cleanup_for_shutdown(View *view) {
 
         for (int i = 0; i < 4; i++) {
             view->border[i] = NULL;
-            view->border_corner[i] = NULL;
         }
+        view->border_backdrop = NULL;
     }
 
     if (view->type == VIEW_TYPE_XDG && view->xdg.xdg_surface) {
@@ -2169,9 +2155,9 @@ bool view_frame_update(View *view, int64_t now_ms) {
                 if (view->border[i]) {
                     wyo_scene_node_set_enabled(&view->border[i]->node, false);
                 }
-                if (view->border_corner[i]) {
-                    wyo_scene_node_set_enabled(&view->border_corner[i]->node, false);
-                }
+            }
+            if (view->border_backdrop) {
+                wyo_scene_node_set_enabled(&view->border_backdrop->node, false);
             }
             return false;
         }
