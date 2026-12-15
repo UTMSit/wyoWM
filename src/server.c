@@ -17720,18 +17720,18 @@ bool create_fb_damage_clips_blob(struct wlr_drm_backend *drm,
 
 static uint8_t convert_cta861_eotf_drmat(enum wlr_color_transfer_function tf) {
 	switch (tf) {
-	case WLR_COLOR_TRANSFER_FUNCTION_SRGB:
-		abort(); // unsupported
 	case WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ:
 		return 2;
+	case WLR_COLOR_TRANSFER_FUNCTION_SRGB:
 	case WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR:
-		abort(); // unsupported
 	case WLR_COLOR_TRANSFER_FUNCTION_GAMMA22:
-		abort(); // unsupported
 	case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
-		abort(); // unsupported
+	default:
+		// CTA-861 EOTF 0 = traditional SDR gamma. The transfer
+		// function is client-supplied via the CM protocol, so
+		// never abort on it.
+		return 0;
 	}
-	abort(); // unreachable
 }
 
 static uint16_t convert_cta861_color_coord_drmat(double v) {
@@ -17789,12 +17789,14 @@ static bool create_hdr_output_metadata_blob_drmat(struct wlr_drm_backend *drm,
 
 static uint64_t convert_primaries_to_colorspace_drmat(uint32_t primaries) {
 	switch (primaries) {
-	case 0:
-		return 0; // Default
 	case WLR_COLOR_NAMED_PRIMARIES_BT2020:
 		return 9; // BT2020_RGB
+	case 0:
+	default:
+		// sRGB and any client-supplied unknown value: DEFAULT.
+		// Never abort on a CM-protocol enum.
+		return 0;
 	}
-	abort(); // unreachable
 }
 
 static uint64_t max_bpc_for_format_drmat(uint32_t format) {
@@ -23200,9 +23202,10 @@ static enum wlr_tablet_tool_type tablet_type_to_wlr_type_wlt(
 	case ZWP_TABLET_TOOL_V2_TYPE_FINGER:
 		// unused, see:
 		// https://gitlab.freedesktop.org/wayland/wayland-protocols/-/issues/18
-		abort();
+		// Fall through to PEN instead of aborting the compositor.
+	default:
+		return WLR_TABLET_TOOL_TYPE_PEN;
 	}
-	abort(); // unreachable
 }
 
 static void handle_tablet_tool_type_wlt(void *data,
