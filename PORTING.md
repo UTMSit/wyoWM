@@ -1453,3 +1453,16 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   HIDDEN/STICKY client messages: hidden capture is
   all-background; sticky window remains visible after
   switching to another workspace. 0 FATAL.
+
+## Update 91 - X11 skip-taskbar/skip-pager hide from foreign list
+
+- _NET_WM_STATE_SKIP_TASKBAR/SKIP_PAPER requests were emitted
+  but unhandled: such windows (tooltips, helpers, some dialogs)
+  still appeared in foreign-toplevel lists/bars.
+- view_foreign_create now skips views whose xsurface has
+  either flag; request_skip_taskbar/request_skip_pager
+  listeners destroy/recreate the handle on change (with a
+  state re-sync on recreate).
+- Verified in sandbox: X11 client with two windows, one with
+  SKIP_TASKBAR set pre-map - foreign client lists only the
+  normal window.

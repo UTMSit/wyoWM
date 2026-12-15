@@ -71,6 +71,8 @@ static void view_apply_corner_radius(View *view, double radius) {
 }
 
 void view_set_minimized(View *view, bool minimized);
+static void view_foreign_create(View *view);
+static void view_foreign_destroy(View *view);
 static void view_schedule_frame(View *view);
 
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
@@ -217,6 +219,32 @@ static void handle_xwayland_request_below(struct wl_listener *listener, void *da
         wyo_scene_node_lower_to_bottom(&view->root_tree->node);
     }
 }
+
+static void handle_xwayland_request_skip(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xwayland.request_skip_taskbar);
+    (void)data;
+    if (!view || !view->xwayland.xsurface) return;
+    if (view->xwayland.xsurface->skip_taskbar ||
+        view->xwayland.xsurface->skip_pager) {
+        view_foreign_destroy(view);
+    } else {
+        view_foreign_create(view);
+        view_foreign_sync(view);
+    }
+}
+
+static void handle_xwayland_request_skip_pager(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xwayland.request_skip_pager);
+    (void)data;
+    if (!view || !view->xwayland.xsurface) return;
+    if (view->xwayland.xsurface->skip_taskbar ||
+        view->xwayland.xsurface->skip_pager) {
+        view_foreign_destroy(view);
+    } else {
+        view_foreign_create(view);
+        view_foreign_sync(view);
+    }
+}
 #endif
 
 static void handle_foreign_destroy(struct wl_listener *listener, void *data) {
@@ -260,6 +288,13 @@ static void view_foreign_create(View *view) {
     Server *server = view->server;
     if (!server || view->foreign_handle) return;
     if (!server->foreign_toplevel_manager) return;
+#if defined(WYO_HAS_XWAYLAND)
+    if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface &&
+        (view->xwayland.xsurface->skip_taskbar ||
+         view->xwayland.xsurface->skip_pager)) {
+        return;
+    }
+#endif
     struct wyo_foreign_toplevel_handle_v1 *handle =
         wyo_foreign_toplevel_handle_v1_create(server->foreign_toplevel_manager);
     if (!handle) return;
@@ -1137,6 +1172,8 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
     wl_list_init(&view->xwayland.request_sticky.link);
     wl_list_init(&view->xwayland.request_above.link);
     wl_list_init(&view->xwayland.request_below.link);
+    wl_list_init(&view->xwayland.request_skip_taskbar.link);
+    wl_list_init(&view->xwayland.request_skip_pager.link);
     wl_list_init(&view->xwayland.destroy.link);
     wl_list_init(&view->xwayland.map.link);
     wl_list_init(&view->xwayland.unmap.link);
@@ -1167,6 +1204,10 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
     wl_signal_add(&xsurface->events.request_above, &view->xwayland.request_above);
     view->xwayland.request_below.notify = handle_xwayland_request_below;
     wl_signal_add(&xsurface->events.request_below, &view->xwayland.request_below);
+    view->xwayland.request_skip_taskbar.notify = handle_xwayland_request_skip;
+    wl_signal_add(&xsurface->events.request_skip_taskbar, &view->xwayland.request_skip_taskbar);
+    view->xwayland.request_skip_pager.notify = handle_xwayland_request_skip_pager;
+    wl_signal_add(&xsurface->events.request_skip_pager, &view->xwayland.request_skip_pager);
 
     view->xwayland.destroy.notify = handle_xwayland_destroy;
     wl_signal_add(&xsurface->events.destroy, &view->xwayland.destroy);
@@ -1365,6 +1406,8 @@ void view_destroy(View *view) {
 		listener_remove(&view->xwayland.request_sticky);
 		listener_remove(&view->xwayland.request_above);
 		listener_remove(&view->xwayland.request_below);
+		listener_remove(&view->xwayland.request_skip_taskbar);
+		listener_remove(&view->xwayland.request_skip_pager);
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
@@ -1452,6 +1495,8 @@ void view_cleanup_for_shutdown(View *view) {
 		listener_remove(&view->xwayland.request_sticky);
 		listener_remove(&view->xwayland.request_above);
 		listener_remove(&view->xwayland.request_below);
+		listener_remove(&view->xwayland.request_skip_taskbar);
+		listener_remove(&view->xwayland.request_skip_pager);
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);

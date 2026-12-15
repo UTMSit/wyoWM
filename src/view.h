@@ -114,6 +114,8 @@ typedef struct View {
             struct wl_listener request_sticky;
             struct wl_listener request_above;
             struct wl_listener request_below;
+            struct wl_listener request_skip_taskbar;
+            struct wl_listener request_skip_pager;
             struct wl_listener destroy;
             struct wl_listener map;
             struct wl_listener unmap;
