@@ -331,6 +331,7 @@ void workspace_show(Workspace *ws, Output *out) {
 
 void server_switch_workspace(Server *server, Output *output, int id) {
 	if (!server || server->shutting_down || !output) return;
+	if (server->locked) return;
 
 	Workspace *target = NULL;
 	Workspace *current = output->active_workspace;

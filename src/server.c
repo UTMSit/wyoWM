@@ -12,6 +12,8 @@
 #include <wlr/types/wlr_output_power_management_v1.h>
 #include <wlr/types/wlr_content_type_v1.h>
 #include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
+#include <wlr/types/wlr_session_lock_v1.h>
+#include "ext-session-lock-v1-protocol.h"
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include "wallpaper.h"
 #define XWAYLAND_PATH "/usr/bin/Xwayland"
@@ -834,6 +836,10 @@ View *output_fullscreen_view(Output *output) {
 void server_focus_view(Server *server, View *view) {
     if (!server || server->shutting_down) return;
 
+    if (server->locked && view) {
+        view = NULL;
+    }
+
     /* Focusing a view on a hidden workspace (bar click, xdg
      * activation) must switch to that workspace first;
      * otherwise view->output is NULL and focus silently drops. */
@@ -1137,6 +1143,8 @@ static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data
     input_handle_virtual_keyboard(server, &vkbd->keyboard.base);
 }
 
+static void handle_session_lock_new_lock(struct wl_listener *listener, void *data);
+
 bool server_init(Server *server) {
     memset(server, 0, sizeof(Server));
     server->shutting_down = false;
@@ -1272,9 +1280,11 @@ bool server_init(Server *server) {
     server->floating_tree = wyo_scene_tree_create(server->view_tree);
     server->layer_tree = wyo_scene_tree_create(server->scene_tree);
     server->fullscreen_tree = wyo_scene_tree_create(server->scene_tree);
+    server->lock_tree = wyo_scene_tree_create(server->scene_tree);
+    wl_list_init(&server->lock_scene_surfaces);
 
     if (!server->view_tree || !server->tiled_tree || !server->floating_tree ||
-        !server->layer_tree || !server->fullscreen_tree) return false;
+        !server->layer_tree || !server->fullscreen_tree || !server->lock_tree) return false;
 
     wyo_scene_node_raise_to_top(&server->floating_tree->node);
 
@@ -1337,6 +1347,13 @@ if (config_default_path(config_path, sizeof(config_path))) {
         wlr_ext_data_control_manager_v1_create(server->display, 1);
     server->output_power_manager =
         wlr_output_power_manager_v1_create(server->display);
+    server->session_lock_manager =
+        wlr_session_lock_manager_v1_create(server->display);
+    if (server->session_lock_manager) {
+        server->session_lock_new_lock.notify = handle_session_lock_new_lock;
+        wl_signal_add(&server->session_lock_manager->events.new_lock,
+            &server->session_lock_new_lock);
+    }
     wlr_content_type_manager_v1_create(server->display, 1);
     wlr_keyboard_shortcuts_inhibit_v1_create(server->display);
     if (server->output_power_manager) {
@@ -26165,3 +26182,530 @@ wyo_color_manager_v1_primaries_list_from_renderer(struct wlr_renderer *renderer,
 }
 
 #pragma GCC diagnostic pop
+
+/* ------------------------------------------------------------------ */
+/* Session lock protocol + compositor integration, ported in-tree   */
+/* from wlroots types/session_lock_v1 (MIT licensed).               */
+/* ------------------------------------------------------------------ */
+
+static void session_lock_surface_role_commit(struct wyo_surface *surface);
+static void session_lock_surface_role_destroy(struct wyo_surface *surface);
+
+static const struct wyo_surface_role session_lock_surface_role = {
+	.name = "ext_session_lock_surface_v1",
+	.commit = session_lock_surface_role_commit,
+	.destroy = session_lock_surface_role_destroy,
+};
+
+static const struct ext_session_lock_surface_v1_interface session_lock_surface_impl;
+
+static struct wlr_session_lock_surface_v1 *
+session_lock_surface_from_resource(struct wl_resource *resource) {
+	if (!wl_resource_instance_of(resource,
+			&ext_session_lock_surface_v1_interface,
+			&session_lock_surface_impl)) {
+		return NULL;
+	}
+	return wl_resource_get_user_data(resource);
+}
+
+struct wlr_session_lock_surface_v1 *
+wlr_session_lock_surface_v1_try_from_wlr_surface(
+		struct wlr_surface *surface_) {
+	struct wyo_surface *surface = (struct wyo_surface *)surface_;
+	if (!surface || surface->role != &session_lock_surface_role ||
+			surface->role_resource == NULL) {
+		return NULL;
+	}
+	return session_lock_surface_from_resource(surface->role_resource);
+}
+
+static void session_lock_surface_ack_configure(struct wl_client *client,
+		struct wl_resource *resource, uint32_t serial) {
+	struct wlr_session_lock_surface_v1 *surface =
+		session_lock_surface_from_resource(resource);
+	(void)client;
+	if (!surface) {
+		return;
+	}
+	struct wlr_session_lock_surface_v1_configure *configure;
+	bool found = false;
+	wl_list_for_each(configure, &surface->configure_list, link) {
+		if (configure->serial == serial) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		return;
+	}
+	surface->current.width = configure->width;
+	surface->current.height = configure->height;
+	surface->current.configure_serial = serial;
+	surface->pending = surface->current;
+	struct wlr_session_lock_surface_v1_configure *tmp;
+	wl_list_for_each_safe(configure, tmp, &surface->configure_list, link) {
+		bool last = configure->serial == serial;
+		wl_list_remove(&configure->link);
+		free(configure);
+		if (last) {
+			break;
+		}
+	}
+	surface->configured = true;
+}
+
+static void session_lock_surface_request_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_session_lock_surface_v1_interface
+		session_lock_surface_impl = {
+	.destroy = session_lock_surface_request_destroy,
+	.ack_configure = session_lock_surface_ack_configure,
+};
+
+static void session_lock_surface_output_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wlr_session_lock_surface_v1 *surface =
+		wl_container_of(listener, surface, output_destroy);
+	(void)data;
+	wl_resource_destroy(surface->resource);
+}
+
+static void session_lock_surface_resource_destroy(
+		struct wl_resource *resource) {
+	struct wlr_session_lock_surface_v1 *surface =
+		session_lock_surface_from_resource(resource);
+	if (!surface) {
+		return;
+	}
+	wl_signal_emit_mutable(&surface->events.destroy, surface);
+	wl_list_remove(&surface->link);
+	wl_list_remove(&surface->output_destroy.link);
+	struct wlr_session_lock_surface_v1_configure *configure, *tmp;
+	wl_list_for_each_safe(configure, tmp, &surface->configure_list, link) {
+		wl_list_remove(&configure->link);
+		free(configure);
+	}
+	free(surface);
+}
+
+static void session_lock_surface_role_commit(struct wyo_surface *surface) {
+	if (!surface->mapped && wyo_surface_has_buffer(surface)) {
+		wyo_surface_map(surface);
+	}
+}
+
+static void session_lock_surface_role_destroy(struct wyo_surface *surface) {
+	struct wlr_session_lock_surface_v1 *lock_surface =
+		wlr_session_lock_surface_v1_try_from_wlr_surface((struct wlr_surface *)surface);
+	if (!lock_surface) {
+		return;
+	}
+	wl_resource_destroy(lock_surface->resource);
+}
+
+uint32_t wlr_session_lock_surface_v1_configure(
+		struct wlr_session_lock_surface_v1 *surface,
+		uint32_t width, uint32_t height) {
+	struct wlr_session_lock_surface_v1_configure *configure =
+		calloc(1, sizeof(struct wlr_session_lock_surface_v1_configure));
+	if (!configure) {
+		return 0;
+	}
+	configure->serial = ++surface->pending.configure_serial;
+	configure->width = width;
+	configure->height = height;
+	surface->pending.width = width;
+	surface->pending.height = height;
+	wl_list_insert(&surface->configure_list, &configure->link);
+	ext_session_lock_surface_v1_send_configure(surface->resource,
+		configure->serial, width, height);
+	return configure->serial;
+}
+
+static void session_lock_handle_get_lock_surface(struct wl_client *client,
+		struct wl_resource *lock_resource, uint32_t id,
+		struct wl_resource *surface_resource,
+		struct wl_resource *output_resource) {
+	struct wlr_session_lock_v1 *lock =
+		wl_resource_get_user_data(lock_resource);
+	struct wyo_surface *surface =
+		wyo_surface_from_resource(surface_resource);
+	struct wyo_output *output =
+		output_resource ? wyo_output_from_resource(output_resource) : NULL;
+	struct wl_resource *resource = wl_resource_create(client,
+		&ext_session_lock_surface_v1_interface,
+		wl_resource_get_version(lock_resource), id);
+	if (!resource) {
+		return;
+	}
+	if (!lock || !surface || !output) {
+		wl_resource_set_implementation(resource,
+			&session_lock_surface_impl, NULL,
+			session_lock_surface_resource_destroy);
+		return;
+	}
+
+	struct wlr_session_lock_surface_v1 *lock_surface =
+		calloc(1, sizeof(struct wlr_session_lock_surface_v1));
+	if (!lock_surface) {
+		wl_resource_destroy(resource);
+		return;
+	}
+	lock_surface->resource = resource;
+	lock_surface->output = (struct wlr_output *)output;
+	lock_surface->surface = (struct wlr_surface *)surface;
+
+	if (!wyo_surface_set_role(surface, &session_lock_surface_role,
+			resource, EXT_SESSION_LOCK_V1_ERROR_ROLE)) {
+		free(lock_surface);
+		wl_resource_destroy(resource);
+		return;
+	}
+	wyo_surface_set_role_object(surface, resource);
+
+	wl_resource_set_implementation(resource, &session_lock_surface_impl,
+		lock_surface, session_lock_surface_resource_destroy);
+
+	lock_surface->output_destroy.notify =
+		session_lock_surface_output_destroy;
+	wl_signal_add(&output->events.destroy,
+		&lock_surface->output_destroy);
+
+	wl_list_init(&lock_surface->configure_list);
+	wl_signal_init(&lock_surface->events.destroy);
+	wl_list_insert(&lock->surfaces, &lock_surface->link);
+
+	wl_signal_emit_mutable(&lock->events.new_surface, lock_surface);
+}
+
+static void session_lock_handle_unlock_and_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wlr_session_lock_v1 *lock = wl_resource_get_user_data(resource);
+	(void)client;
+	if (!lock) {
+		return;
+	}
+	wl_signal_emit_mutable(&lock->events.unlock, lock);
+}
+
+static void session_lock_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_session_lock_v1_interface session_lock_impl = {
+	.destroy = session_lock_handle_destroy,
+	.get_lock_surface = session_lock_handle_get_lock_surface,
+	.unlock_and_destroy = session_lock_handle_unlock_and_destroy,
+};
+
+static void session_lock_resource_destroy(struct wl_resource *resource) {
+	struct wlr_session_lock_v1 *lock = wl_resource_get_user_data(resource);
+	if (!lock) {
+		return;
+	}
+	struct wlr_session_lock_surface_v1 *surface, *tmp;
+	/* Do not wl_resource_destroy() the surfaces here: when this
+	 * runs during client teardown, libwayland is already walking
+	 * the client's resources and a nested destroy re-enters the
+	 * surface destroy callback on freed memory. Detach instead;
+	 * libwayland destroys the resources itself right after. */
+	wl_list_for_each_safe(surface, tmp, &lock->surfaces, link) {
+		wl_resource_set_user_data(surface->resource, NULL);
+		wl_list_remove(&surface->link);
+		wl_list_remove(&surface->output_destroy.link);
+		/* Let scene entries clean up (removes their map listener,
+		 * required by surface destroy assertions). */
+		wl_signal_emit_mutable(&surface->events.destroy, surface);
+		free(surface);
+	}
+	wl_signal_emit_mutable(&lock->events.destroy, lock);
+	free(lock);
+}
+
+void wlr_session_lock_v1_send_locked(struct wlr_session_lock_v1 *lock) {
+	if (lock->locked_sent) {
+		return;
+	}
+	lock->locked_sent = true;
+	ext_session_lock_v1_send_locked(lock->resource);
+}
+
+void wlr_session_lock_v1_destroy(struct wlr_session_lock_v1 *lock) {
+	if (!lock || !lock->resource) {
+		return;
+	}
+	ext_session_lock_v1_send_finished(lock->resource);
+	wl_resource_destroy(lock->resource);
+}
+
+static void session_lock_manager_handle_lock(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id) {
+	struct wlr_session_lock_manager_v1 *manager =
+		wl_resource_get_user_data(manager_resource);
+	struct wlr_session_lock_v1 *lock =
+		calloc(1, sizeof(struct wlr_session_lock_v1));
+	if (!lock) {
+		return;
+	}
+	struct wl_resource *resource = wl_resource_create(client,
+		&ext_session_lock_v1_interface,
+		wl_resource_get_version(manager_resource), id);
+	if (!resource) {
+		free(lock);
+		return;
+	}
+	lock->resource = resource;
+	wl_list_init(&lock->surfaces);
+	wl_signal_init(&lock->events.new_surface);
+	wl_signal_init(&lock->events.unlock);
+	wl_signal_init(&lock->events.destroy);
+	wl_resource_set_implementation(resource, &session_lock_impl, lock,
+		session_lock_resource_destroy);
+	wl_signal_emit_mutable(&manager->events.new_lock, lock);
+}
+
+static void session_lock_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_session_lock_manager_v1_interface
+		session_lock_manager_impl = {
+	.destroy = session_lock_manager_handle_destroy,
+	.lock = session_lock_manager_handle_lock,
+};
+
+static void session_lock_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_session_lock_manager_v1 *manager = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&ext_session_lock_manager_v1_interface, version, id);
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_implementation(resource, &session_lock_manager_impl,
+		manager, NULL);
+}
+
+static void session_lock_manager_display_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wlr_session_lock_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wlr_session_lock_manager_v1 *wlr_session_lock_manager_v1_create(
+		struct wl_display *display) {
+	struct wlr_session_lock_manager_v1 *manager =
+		calloc(1, sizeof(struct wlr_session_lock_manager_v1));
+	if (!manager) {
+		return NULL;
+	}
+	manager->global = wl_global_create(display,
+		&ext_session_lock_manager_v1_interface, 1, manager,
+		session_lock_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_signal_init(&manager->events.new_lock);
+	wl_signal_init(&manager->events.destroy);
+
+	manager->display_destroy.notify = session_lock_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
+}
+
+/* --- compositor integration --- */
+
+struct session_lock_scene_surface {
+	struct wlr_session_lock_surface_v1 *lock_surface;
+	struct wyo_scene_tree *tree;
+	struct wl_listener destroy;
+	struct wl_listener map;
+	struct wl_list link;
+};
+
+static void session_lock_scene_surface_destroy(
+		struct wl_listener *listener, void *data) {
+	struct session_lock_scene_surface *entry =
+		wl_container_of(listener, entry, destroy);
+	(void)data;
+	wl_list_remove(&entry->link);
+	wl_list_remove(&entry->destroy.link);
+	wl_list_remove(&entry->map.link);
+	if (entry->tree) {
+		wyo_scene_node_destroy(&entry->tree->node);
+	}
+	free(entry);
+}
+
+static void session_lock_scene_surface_map(
+		struct wl_listener *listener, void *data) {
+	struct session_lock_scene_surface *entry =
+		wl_container_of(listener, entry, map);
+	(void)data;
+	Server *server = entry->lock_surface->data;
+	if (!server || !entry->lock_surface->surface) {
+		return;
+	}
+	server_focus_surface(server, (struct wyo_surface *)entry->lock_surface->surface);
+	if (server->seat && !server->active_keyboard) {
+		static const struct wlr_keyboard_modifiers empty_mods = {0};
+		wyo_seat_keyboard_notify_enter(server->seat,
+			(struct wyo_surface *)entry->lock_surface->surface, NULL, 0, &empty_mods);
+	}
+}
+
+static void session_lock_check_locked(Server *server) {
+	if (!server->session_lock || server->session_lock->locked_sent) {
+		return;
+	}
+	struct Output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		bool found = false;
+		struct wlr_session_lock_surface_v1 *surface;
+		wl_list_for_each(surface, &server->session_lock->surfaces, link) {
+			if (surface->output == (struct wlr_output *)output->wyo_output) {
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			return;
+		}
+	}
+	wlr_session_lock_v1_send_locked(server->session_lock);
+}
+
+static void session_lock_teardown(Server *server, bool destroy_lock_obj) {
+	struct session_lock_scene_surface *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &server->lock_scene_surfaces, link) {
+		if (entry->tree) {
+			wyo_scene_node_destroy(&entry->tree->node);
+			entry->tree = NULL;
+		}
+	}
+	server->locked = false;
+	struct wlr_session_lock_v1 *lock = server->session_lock;
+	server->session_lock = NULL;
+	if (server->prev_focused_view && server->prev_focused_view->mapped) {
+		server_focus_view(server, server->prev_focused_view);
+	} else {
+		server_focus_view(server, NULL);
+	}
+	server->prev_focused_view = NULL;
+	/* Destroyed lock trees must damage their full area, or the
+	 * headless/DRM swapchain keeps stale lock pixels in regions
+	 * no other content covers. Use the scene-output damage API so
+	 * pending_commit_damage (not just the ring) is updated. */
+	Output *out;
+	wl_list_for_each(out, &server->outputs, link) {
+		if (out->scene_output) {
+			wyo_scene_output_damage_whole(out->scene_output);
+		}
+	}
+	server_arrange(server);
+	(void)destroy_lock_obj;
+	if (lock) {
+		wlr_session_lock_v1_destroy(lock);
+	}
+}
+
+static void handle_session_lock_new_surface(
+		struct wl_listener *listener, void *data) {
+	Server *server = wl_container_of(listener, server, session_lock_new_surface);
+	struct wlr_session_lock_surface_v1 *lock_surface = data;
+	if (!server || !lock_surface || !lock_surface->surface) {
+		return;
+	}
+	struct session_lock_scene_surface *entry =
+		calloc(1, sizeof(struct session_lock_scene_surface));
+	if (!entry) {
+		return;
+	}
+	entry->lock_surface = lock_surface;
+	lock_surface->data = server;
+	entry->tree = wyo_scene_subsurface_tree_create(server->lock_tree,
+		(struct wyo_surface *)lock_surface->surface);
+	if (!entry->tree) {
+		free(entry);
+		return;
+	}
+	struct wyo_output *out = (struct wyo_output *)lock_surface->output;
+	if (out) {
+		struct wlr_box box = {0};
+		wyo_output_layout_get_box(server->output_layout, out, &box);
+		wyo_scene_node_set_position(&entry->tree->node, box.x, box.y);
+		wlr_session_lock_surface_v1_configure(lock_surface,
+			(uint32_t)(box.width > 0 ? box.width : 1280),
+			(uint32_t)(box.height > 0 ? box.height : 720));
+	}
+	entry->destroy.notify = session_lock_scene_surface_destroy;
+	wl_signal_add(&lock_surface->events.destroy, &entry->destroy);
+	entry->map.notify = session_lock_scene_surface_map;
+	wl_signal_add(&lock_surface->surface->events.map, &entry->map);
+	wl_list_insert(&server->lock_scene_surfaces, &entry->link);
+	if (lock_surface->surface->mapped) {
+		session_lock_scene_surface_map(&entry->map, NULL);
+	}
+	session_lock_check_locked(server);
+}
+
+static void handle_session_lock_unlock(
+		struct wl_listener *listener, void *data) {
+	Server *server = wl_container_of(listener, server, session_lock_unlock);
+	struct wlr_session_lock_v1 *lock = data;
+	(void)lock;
+	if (server->session_lock) {
+		session_lock_teardown(server, true);
+	}
+}
+
+static void handle_session_lock_destroy(
+		struct wl_listener *listener, void *data) {
+	Server *server = wl_container_of(listener, server, session_lock_destroy);
+	struct wlr_session_lock_v1 *lock = data;
+	(void)lock;
+	/* Lock client died without unlocking: STAY locked (blank
+	 * outputs). A new locker can take over and unlock. */
+	if (server->session_lock == lock) {
+		server->session_lock = NULL;
+	}
+}
+
+static void handle_session_lock_new_lock(
+		struct wl_listener *listener, void *data) {
+	Server *server = wl_container_of(listener, server, session_lock_new_lock);
+	struct wlr_session_lock_v1 *lock = data;
+	if (!server || !lock) {
+		return;
+	}
+	if (server->session_lock && server->session_lock != lock) {
+		/* Previous locker died; take over with the new lock. */
+		server->session_lock = lock;
+	} else {
+		server->session_lock = lock;
+		server->prev_focused_view = server->focused_view;
+		server->locked = true;
+	}
+	server->session_lock_new_surface.notify = handle_session_lock_new_surface;
+	wl_signal_add(&lock->events.new_surface, &server->session_lock_new_surface);
+	server->session_lock_unlock.notify = handle_session_lock_unlock;
+	wl_signal_add(&lock->events.unlock, &server->session_lock_unlock);
+	server->session_lock_destroy.notify = handle_session_lock_destroy;
+	wl_signal_add(&lock->events.destroy, &server->session_lock_destroy);
+	lock->data = server;
+	session_lock_check_locked(server);
+}

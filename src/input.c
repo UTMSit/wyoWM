@@ -453,6 +453,7 @@ static bool handle_keybind_action(Server *server, const ConfigKeybind *bind) {
 static bool handle_keybind_event(Server *server, uint32_t modifiers,
                                  uint32_t keycode,
                                  const xkb_keysym_t *syms, int nsyms) {
+    if (server->locked) return false;
     ConfigKeybind *bind;
 
     wl_list_for_each(bind, &server->config.keybinds, link) {

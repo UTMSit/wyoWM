@@ -154,6 +154,16 @@ typedef struct Server {
     struct wlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
     struct wlr_ext_data_control_manager_v1 *ext_data_control_manager;
     struct wlr_output_power_manager_v1 *output_power_manager;
+    struct wlr_session_lock_manager_v1 *session_lock_manager;
+    struct wlr_session_lock_v1 *session_lock;
+    struct wyo_scene_tree *lock_tree;
+    struct wl_list lock_scene_surfaces;
+    bool locked;
+    View *prev_focused_view;
+    struct wl_listener session_lock_new_lock;
+    struct wl_listener session_lock_new_surface;
+    struct wl_listener session_lock_unlock;
+    struct wl_listener session_lock_destroy;
     struct wl_listener output_power_set_mode;
     struct wl_listener new_virtual_keyboard;
     struct wyo_pointer_constraints_v1 *pointer_constraints;

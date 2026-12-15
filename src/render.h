@@ -431,6 +431,7 @@ void wyo_scene_buffer_set_filter_mode(struct wyo_scene_buffer *scene_buffer, enu
 void wyo_scene_buffer_send_frame_done(struct wyo_scene_buffer *scene_buffer, struct wyo_scene_frame_done_event *event);
 struct wyo_scene_output *wyo_scene_output_create(struct wyo_scene *scene, struct wyo_output *output);
 void wyo_scene_output_destroy(struct wyo_scene_output *scene_output);
+void wyo_scene_output_damage_whole(struct wyo_scene_output *scene_output);
 void wyo_scene_output_set_position(struct wyo_scene_output *scene_output, int lx, int ly);
 bool wyo_scene_output_needs_frame(struct wyo_scene_output *scene_output);
 bool wyo_scene_output_commit(struct wyo_scene_output *scene_output, const struct wyo_scene_output_state_options *options);

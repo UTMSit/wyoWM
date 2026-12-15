@@ -1859,6 +1859,28 @@ static void scene_node_opaque_region(struct wyo_scene_node *node, int x, int y,
 			return;
 		}
 		inset = (int)lround(scene_rect->corner_radius);
+		if (scene_rect->inner_inset > 0.0f) {
+			/* Ring rect (border backdrop): only the frame between
+			 * the outer box and the inner box is opaque; the centre
+			 * is discarded by the shader. Reporting the full box
+			 * makes the visibility/background-cull passes treat
+			 * the centre as covered, leaving stale pixels there
+			 * when nothing below repaints it. */
+			int inner = (int)lround(scene_rect->inner_inset);
+			int ow = width - 2 * inset, oh = height - 2 * inset;
+			int iw = width - 2 * inner, ih = height - 2 * inner;
+			pixman_region32_fini(opaque);
+			pixman_region32_init_rect(opaque,
+				ow > 0 ? x + inset : x, oh > 0 ? y + inset : y,
+				ow > 0 ? ow : width, oh > 0 ? oh : height);
+			if (iw > 0 && ih > 0) {
+				pixman_region32_t hole;
+				pixman_region32_init_rect(&hole, x + inner, y + inner, iw, ih);
+				pixman_region32_subtract(opaque, opaque, &hole);
+				pixman_region32_fini(&hole);
+			}
+			return;
+		}
 	} else if (node->type == WYO_SCENE_NODE_BUFFER) {
 		struct wyo_scene_buffer *scene_buffer = wyo_scene_buffer_from_node(node);
 
@@ -2003,6 +2025,14 @@ static void scene_output_damage_whole(struct wyo_scene_output *scene_output) {
 	pixman_region32_init_rect(&damage, 0, 0, output->width, output->height);
 	scene_output_damage(scene_output, &damage);
 	pixman_region32_fini(&damage);
+}
+
+/* Public whole-output damage: updates both the damage ring and
+ * pending_commit_damage (the region wyo_scene_output_commit actually
+ * repaints) and schedules a frame. Damaging only the ring is not
+ * enough: needs_frame() keys off pending_commit_damage. */
+void wyo_scene_output_damage_whole(struct wyo_scene_output *scene_output) {
+	scene_output_damage_whole(scene_output);
 }
 
 static void scene_damage_outputs(struct wyo_scene *scene, const pixman_region32_t *damage) {

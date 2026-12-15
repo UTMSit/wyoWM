@@ -1690,3 +1690,31 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   on it yet.
 - Verified in sandbox: bind manager, get object for a
   window surface, set GAME, destroy cleanly. 0 FATAL.
+
+## Update 105 - ext-session-lock-v1 protocol ported
+
+- Full session lock: manager/lock/surface protocol objects
+  (generated bindings in-tree), configure/ack state machine,
+  lock surfaces rendered in a topmost lock_tree above all
+  normal content, keyboard focus forced to the lock surface.
+- While locked: keybinds and workspace switching are inert,
+  normal views cannot take focus; unlock only via
+  unlock_and_destroy. If the locker client dies without
+  unlocking, the session STAYS locked (blank outputs) and a
+  new locker can take over, per protocol.
+- Two porting bugs fixed along the way: lock destroy must not
+  wl_resource_destroy() child surfaces during client teardown
+  (libwayland is mid-walk; detach + emit destroy instead), and
+  ring (border backdrop) rects must report only their frame as
+  opaque in scene_node_opaque_region - reporting the full box
+  made the background-cull pass skip the ring's transparent
+  centre, leaving stale pixels after unlock (and on any
+  repaint where nothing below covered the centre).
+  Teardown now damages via wyo_scene_output_damage_whole()
+  (ring + pending_commit_damage), not the ring alone.
+- Verified in sandbox: lock -> LOCKED_EVENT -> fullscreen
+  lock surface pixels -> virtual-keyboard key delivered to
+  lock surface (keybinds suppressed) -> unlock_and_destroy
+  -> FINISHED_EVENT, normal window restored with 0 stale
+  magenta pixels, 0 FATAL. Corner/anim regression spot-checks
+  clean, timing at parity (2447 ms/300 anim frames).
