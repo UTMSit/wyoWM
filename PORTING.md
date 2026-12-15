@@ -1466,3 +1466,15 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: X11 client with two windows, one with
   SKIP_TASKBAR set pre-map - foreign client lists only the
   normal window.
+
+## Update 91 - X11 demands-attention pulses the border
+
+- _NET_WM_STATE_DEMANDS_ATTENTION was emitted but unhandled.
+  Now the view pulses its border toward red (350 ms swing
+  driven by border_blend) until focused or the request is
+  withdrawn; focusing clears it.
+- Verified in sandbox: X11 client with 3 windows demands
+  attention on an unfocused one - screencopy catches 5288
+  red-ish border pixels at pulse peak (0 at trough).
+- request_shaded remains intentionally unhandled: wyo has
+  no titlebar/shading model.

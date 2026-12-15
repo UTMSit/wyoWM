@@ -116,6 +116,7 @@ typedef struct View {
             struct wl_listener request_below;
             struct wl_listener request_skip_taskbar;
             struct wl_listener request_skip_pager;
+            struct wl_listener request_demands_attention;
             struct wl_listener destroy;
             struct wl_listener map;
             struct wl_listener unmap;
@@ -130,6 +131,7 @@ typedef struct View {
     struct wl_listener decoration_request_mode;
     AnimatedValue border_blend;
     bool minimized;
+    bool demands_attention;
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     struct wyo_foreign_toplevel_handle_v1 *foreign_handle;
     struct wyo_output *foreign_output;

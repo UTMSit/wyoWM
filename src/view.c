@@ -247,6 +247,26 @@ static void handle_xwayland_request_skip_pager(struct wl_listener *listener, voi
 }
 #endif
 
+static void handle_xwayland_request_demands_attention(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xwayland.request_demands_attention);
+    (void)data;
+    if (!view || !view->server || view->server->shutting_down) return;
+    if (!view->xwayland.xsurface) return;
+    bool want = view->xwayland.xsurface->demands_attention;
+    if (want && view->server->focused_view == view) {
+        want = false;
+    }
+    view->demands_attention = want;
+    if (want) {
+        animation_set_target(&view->border_blend,
+            view->border_blend.current > 0.5 ? 0.0 : 1.0,
+            350, EASING_LINEAR, NULL);
+        view_schedule_frame(view);
+    } else {
+        view_refresh_decorations(view);
+    }
+}
+
 static void handle_foreign_destroy(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, foreign_destroy);
     (void)data;
@@ -830,6 +850,12 @@ static void view_update_border(View *view) {
 	for (int c = 0; c < 4; c++) {
 		color[c] = unfocused_color[c] + (focused_color[c] - unfocused_color[c]) * t;
 	}
+	if (view->demands_attention) {
+		float p = t * 0.8f;
+		color[0] = color[0] * (1.0f - p) + 1.0f * p;
+		color[1] *= (1.0f - p);
+		color[2] *= (1.0f - p);
+	}
 	for (int i = 0; i < 4; i++) {
 		if (view->border[i]) {
 			wyo_scene_rect_set_color(view->border[i], color);
@@ -1174,6 +1200,7 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
     wl_list_init(&view->xwayland.request_below.link);
     wl_list_init(&view->xwayland.request_skip_taskbar.link);
     wl_list_init(&view->xwayland.request_skip_pager.link);
+    wl_list_init(&view->xwayland.request_demands_attention.link);
     wl_list_init(&view->xwayland.destroy.link);
     wl_list_init(&view->xwayland.map.link);
     wl_list_init(&view->xwayland.unmap.link);
@@ -1208,6 +1235,8 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
     wl_signal_add(&xsurface->events.request_skip_taskbar, &view->xwayland.request_skip_taskbar);
     view->xwayland.request_skip_pager.notify = handle_xwayland_request_skip_pager;
     wl_signal_add(&xsurface->events.request_skip_pager, &view->xwayland.request_skip_pager);
+    view->xwayland.request_demands_attention.notify = handle_xwayland_request_demands_attention;
+    wl_signal_add(&xsurface->events.request_demands_attention, &view->xwayland.request_demands_attention);
 
     view->xwayland.destroy.notify = handle_xwayland_destroy;
     wl_signal_add(&xsurface->events.destroy, &view->xwayland.destroy);
@@ -1408,6 +1437,7 @@ void view_destroy(View *view) {
 		listener_remove(&view->xwayland.request_below);
 		listener_remove(&view->xwayland.request_skip_taskbar);
 		listener_remove(&view->xwayland.request_skip_pager);
+		listener_remove(&view->xwayland.request_demands_attention);
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
@@ -1497,6 +1527,7 @@ void view_cleanup_for_shutdown(View *view) {
 		listener_remove(&view->xwayland.request_below);
 		listener_remove(&view->xwayland.request_skip_taskbar);
 		listener_remove(&view->xwayland.request_skip_pager);
+		listener_remove(&view->xwayland.request_demands_attention);
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
@@ -1752,6 +1783,11 @@ void view_set_opacity(View *view, double opacity) {
 
 void view_focus(View *view) {
     if (!view) return;
+
+    if (view->demands_attention) {
+        view->demands_attention = false;
+        view_update_border(view);
+    }
 
     if (view->root_tree) {
         wyo_scene_node_raise_to_top(&view->root_tree->node);
@@ -2388,6 +2424,12 @@ bool view_frame_update(View *view, int64_t now_ms) {
         animation_update(&view->border_blend, now_ms);
         view_update_border(view);
         active = true;
+        if (view->demands_attention && !view->border_blend.active) {
+            animation_set_target(&view->border_blend,
+                view->border_blend.current > 0.5 ? 0.0 : 1.0,
+                350, EASING_LINEAR, NULL);
+            active = true;
+        }
     }
     if (view->closing && view->closing_scene) {
         int vw = 0;
