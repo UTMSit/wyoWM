@@ -1439,3 +1439,17 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   FULLSCREEN ADD/REMOVE and with foreign-toplevel
   set/unset_fullscreen: 0 border pixels in fullscreen,
   border restored after.
+
+## Update 90 - X11 sticky/above/below requests handled
+
+- request_sticky, request_above and request_below were
+  emitted by the XWayland layer but had no View listeners
+  (same dead-signal pattern as minimize in Update 87).
+- Sticky now mirrors the existing window-rule sticky action
+  (float, leave workspace/layout) and unsticky rejoins the
+  active workspace floating. Above/below raise/lower the
+  root node in its tree.
+- Verified with an X11 client sending _NET_WM_STATE
+  HIDDEN/STICKY client messages: hidden capture is
+  all-background; sticky window remains visible after
+  switching to another workspace. 0 FATAL.

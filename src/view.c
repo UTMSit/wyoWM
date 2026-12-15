@@ -169,6 +169,56 @@ static void handle_xwayland_request_minimize(struct wl_listener *listener, void 
 }
 #endif
 
+#if defined(WYO_HAS_XWAYLAND)
+static void handle_xwayland_request_sticky(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xwayland.request_sticky);
+    (void)data;
+    if (!view || !view->server || view->server->shutting_down) return;
+    if (!view->xwayland.xsurface) return;
+    bool want = view->xwayland.xsurface->sticky;
+    if (want && !view->sticky) {
+        view->sticky = true;
+        view->floating = true;
+        if (view->tiled && view->workspace) {
+            dwindle_remove_view(&view->workspace->layout, view);
+            view->tiled = false;
+        }
+        if (view->workspace) {
+            workspace_remove_view(view->workspace, view);
+            view->workspace = NULL;
+        }
+        view_update_scene_parent(view);
+    } else if (!want && view->sticky) {
+        view->sticky = false;
+        Output *out = view->output ? view->output : view->server->active_output;
+        if (out && out->active_workspace) {
+            workspace_add_view(out->active_workspace, view);
+            view->floating = true;
+            view_update_scene_parent(view);
+            server_arrange(view->server);
+        }
+    }
+}
+
+static void handle_xwayland_request_above(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xwayland.request_above);
+    (void)data;
+    if (!view || !view->xwayland.xsurface || !view->root_tree) return;
+    if (view->xwayland.xsurface->above) {
+        wyo_scene_node_raise_to_top(&view->root_tree->node);
+    }
+}
+
+static void handle_xwayland_request_below(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xwayland.request_below);
+    (void)data;
+    if (!view || !view->xwayland.xsurface || !view->root_tree) return;
+    if (view->xwayland.xsurface->below) {
+        wyo_scene_node_lower_to_bottom(&view->root_tree->node);
+    }
+}
+#endif
+
 static void handle_foreign_destroy(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, foreign_destroy);
     (void)data;
@@ -1084,6 +1134,9 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
     wl_list_init(&view->xwayland.request_close.link);
     wl_list_init(&view->xwayland.request_fullscreen.link);
     wl_list_init(&view->xwayland.request_minimize.link);
+    wl_list_init(&view->xwayland.request_sticky.link);
+    wl_list_init(&view->xwayland.request_above.link);
+    wl_list_init(&view->xwayland.request_below.link);
     wl_list_init(&view->xwayland.destroy.link);
     wl_list_init(&view->xwayland.map.link);
     wl_list_init(&view->xwayland.unmap.link);
@@ -1108,6 +1161,12 @@ View *view_create_xwayland(Server *server, struct wyo_xwayland_surface *xsurface
     wl_signal_add(&xsurface->events.request_fullscreen, &view->xwayland.request_fullscreen);
     view->xwayland.request_minimize.notify = handle_xwayland_request_minimize;
     wl_signal_add(&xsurface->events.request_minimize, &view->xwayland.request_minimize);
+    view->xwayland.request_sticky.notify = handle_xwayland_request_sticky;
+    wl_signal_add(&xsurface->events.request_sticky, &view->xwayland.request_sticky);
+    view->xwayland.request_above.notify = handle_xwayland_request_above;
+    wl_signal_add(&xsurface->events.request_above, &view->xwayland.request_above);
+    view->xwayland.request_below.notify = handle_xwayland_request_below;
+    wl_signal_add(&xsurface->events.request_below, &view->xwayland.request_below);
 
     view->xwayland.destroy.notify = handle_xwayland_destroy;
     wl_signal_add(&xsurface->events.destroy, &view->xwayland.destroy);
@@ -1303,6 +1362,9 @@ void view_destroy(View *view) {
 		listener_remove(&view->xwayland.request_close);
 		listener_remove(&view->xwayland.request_fullscreen);
 		listener_remove(&view->xwayland.request_minimize);
+		listener_remove(&view->xwayland.request_sticky);
+		listener_remove(&view->xwayland.request_above);
+		listener_remove(&view->xwayland.request_below);
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
@@ -1387,6 +1449,9 @@ void view_cleanup_for_shutdown(View *view) {
 		listener_remove(&view->xwayland.request_close);
 		listener_remove(&view->xwayland.request_fullscreen);
 		listener_remove(&view->xwayland.request_minimize);
+		listener_remove(&view->xwayland.request_sticky);
+		listener_remove(&view->xwayland.request_above);
+		listener_remove(&view->xwayland.request_below);
 		listener_remove(&view->xwayland.destroy);
 		listener_remove(&view->xwayland.map);
 		listener_remove(&view->xwayland.unmap);
