@@ -151,6 +151,7 @@ typedef struct Server {
     struct WyoRelativePointerManager *relative_pointer_manager;
     struct wlr_tablet_manager_v2 *tablet_manager;
     struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
+    struct wlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
     struct wl_listener new_virtual_keyboard;
     struct wyo_pointer_constraints_v1 *pointer_constraints;
     struct wl_listener new_constraint;

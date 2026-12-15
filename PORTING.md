@@ -1573,3 +1573,16 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   receive returns the text; virtual keyboard client sends
   keymap + a/A keys and its window receives them with
   correct keysyms. 0 FATAL.
+
+## Update 97 - virtual pointer protocol ported
+
+- zwlr_virtual_pointer_v1 was header-only. Ported from
+  wlroots types/virtual-pointer-v1 (manager, motion via
+  cursor warp+process_cursor, motion_absolute via output
+  layout extents, button via the cursor button handler,
+  axis accumulated until frame), generated bindings added
+  to src/. New pointers feed the normal backend new_input
+  path so cursor attach works like physical devices.
+- Verified in sandbox: client warps to (640,360), clicks
+  BTN_LEFT, scrolls axis 15 - its window receives
+  enter/button/axis with correct coordinates. 0 FATAL.

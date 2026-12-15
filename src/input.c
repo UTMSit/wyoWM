@@ -6,6 +6,8 @@
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_tablet_v2.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include <wlr/types/wlr_virtual_pointer_v1.h>
+#include "virtual-pointer-unstable-v1-protocol.h"
 #include "virtual-keyboard-unstable-v1-protocol.h"
 #include "ext-workspace-v1-protocol.h"
 #include <sys/mman.h>
@@ -13291,4 +13293,285 @@ struct wlr_virtual_keyboard_manager_v1 *wlr_virtual_keyboard_manager_v1_create(
 
 void input_handle_virtual_keyboard(Server *server, struct wlr_input_device *device) {
 	keyboard_create(server, device);
+}
+
+/* ------------------------------------------------------------------ */
+/* Virtual pointer protocol (zwlr_virtual_pointer_v1), ported      */
+/* in-tree from wlroots types/virtual-pointer-v1 (MIT licensed).   */
+/* ------------------------------------------------------------------ */
+
+static const struct wlr_pointer_impl virtual_pointer_impl = {
+	.name = "Virtual Pointer",
+};
+
+static const struct zwlr_virtual_pointer_v1_interface virtual_pointer_impl_vptr;
+static Server *virtual_pointer_server;
+
+static struct wlr_virtual_pointer_v1 *virtual_pointer_from_resource(
+		struct wl_resource *resource) {
+	if (!wl_resource_instance_of(resource,
+			&zwlr_virtual_pointer_v1_interface, &virtual_pointer_impl_vptr)) {
+		return NULL;
+	}
+	return wl_resource_get_user_data(resource);
+}
+
+static void virtual_pointer_motion(struct wl_client *client,
+		struct wl_resource *resource, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+	struct wlr_virtual_pointer_v1 *pointer =
+		virtual_pointer_from_resource(resource);
+	(void)client;
+	if (!pointer) {
+		return;
+	}
+	struct wlr_virtual_pointer_manager_v1 *manager =
+		wl_resource_get_user_data(pointer->resource);
+	(void)manager;
+	Server *server = virtual_pointer_server;
+	if (!server || !server->cursor) {
+		return;
+	}
+	wyo_cursor_warp(server->cursor, NULL,
+		wl_fixed_to_double(x), wl_fixed_to_double(y));
+	process_cursor(server, time);
+}
+
+static void virtual_pointer_motion_absolute(struct wl_client *client,
+		struct wl_resource *resource, uint32_t time, uint32_t x, uint32_t y,
+		uint32_t x_extent, uint32_t y_extent) {
+	struct wlr_virtual_pointer_v1 *pointer =
+		virtual_pointer_from_resource(resource);
+	(void)client;
+	if (!pointer) {
+		return;
+	}
+	Server *server = virtual_pointer_server;
+	if (!server || !server->cursor || !server->output_layout) {
+		return;
+	}
+	struct wlr_box extents;
+	wyo_output_layout_get_box(server->output_layout, NULL, &extents);
+	double lx = extents.x, ly = extents.y;
+	if (x_extent > 0) {
+		lx += (double)x / (double)x_extent * (double)extents.width;
+	}
+	if (y_extent > 0) {
+		ly += (double)y / (double)y_extent * (double)extents.height;
+	}
+	wyo_cursor_warp(server->cursor, NULL, lx, ly);
+	process_cursor(server, time);
+}
+
+static void virtual_pointer_button(struct wl_client *client,
+		struct wl_resource *resource, uint32_t time, uint32_t button,
+		uint32_t state) {
+	struct wlr_virtual_pointer_v1 *pointer =
+		virtual_pointer_from_resource(resource);
+	(void)client;
+	if (!pointer) {
+		return;
+	}
+	Server *server = virtual_pointer_server;
+	if (!server) {
+		return;
+	}
+	struct wlr_pointer_button_event event = {
+		.pointer = &pointer->pointer,
+		.time_msec = time,
+		.button = button,
+		.state = state,
+	};
+	handle_cursor_button(&server->cursor_button, &event);
+}
+
+static void virtual_pointer_axis(struct wl_client *client,
+		struct wl_resource *resource, uint32_t time, uint32_t axis,
+		wl_fixed_t value) {
+	struct wlr_virtual_pointer_v1 *pointer =
+		virtual_pointer_from_resource(resource);
+	(void)client;
+	if (!pointer || axis > 1) {
+		return;
+	}
+	pointer->axis_event[axis].pointer = &pointer->pointer;
+	pointer->axis_event[axis].time_msec = time;
+	pointer->axis_event[axis].orientation = axis;
+	pointer->axis_event[axis].relative_direction =
+		WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL;
+	pointer->axis_event[axis].delta = wl_fixed_to_double(value);
+	pointer->axis_event[axis].delta_discrete = 0;
+	pointer->axis_valid[axis] = true;
+}
+
+static void virtual_pointer_axis_source(struct wl_client *client,
+		struct wl_resource *resource, uint32_t axis_source) {
+	struct wlr_virtual_pointer_v1 *pointer =
+		virtual_pointer_from_resource(resource);
+	(void)client;
+	if (!pointer) {
+		return;
+	}
+	pointer->axis_event[0].source = axis_source;
+	pointer->axis_event[1].source = axis_source;
+}
+
+static void virtual_pointer_frame(struct wl_client *client,
+		struct wl_resource *resource) {
+	struct wlr_virtual_pointer_v1 *pointer =
+		virtual_pointer_from_resource(resource);
+	(void)client;
+	if (!pointer) {
+		return;
+	}
+	Server *server = virtual_pointer_server;
+	if (!server) {
+		return;
+	}
+	for (int i = 0; i < 2; i++) {
+		if (pointer->axis_valid[i]) {
+			handle_cursor_axis(&server->cursor_axis,
+				&pointer->axis_event[i]);
+			pointer->axis_valid[i] = false;
+		}
+	}
+}
+
+static void virtual_pointer_request_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct zwlr_virtual_pointer_v1_interface virtual_pointer_impl_vptr = {
+	.motion = virtual_pointer_motion,
+	.motion_absolute = virtual_pointer_motion_absolute,
+	.button = virtual_pointer_button,
+	.axis = virtual_pointer_axis,
+	.axis_source = virtual_pointer_axis_source,
+	.frame = virtual_pointer_frame,
+	.destroy = virtual_pointer_request_destroy,
+};
+
+static void virtual_pointer_resource_destroy(struct wl_resource *resource) {
+	struct wlr_virtual_pointer_v1 *pointer =
+		virtual_pointer_from_resource(resource);
+	if (!pointer) {
+		return;
+	}
+	wl_list_remove(&pointer->link);
+	wyo_pointer_finish(&pointer->pointer);
+	free(pointer);
+}
+
+static void virtual_pointer_manager_create_virtual_pointer(
+		struct wl_client *client, struct wl_resource *manager_resource,
+		uint32_t id, struct wl_resource *seat_resource) {
+	struct wlr_virtual_pointer_manager_v1 *manager =
+		wl_resource_get_user_data(manager_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+	struct wl_resource *resource = wl_resource_create(client,
+		&zwlr_virtual_pointer_v1_interface,
+		wl_resource_get_version(manager_resource), id);
+	if (!resource) {
+		return;
+	}
+
+	if (!seat_client || !seat_client->seat) {
+		wl_resource_set_implementation(resource, &virtual_pointer_impl_vptr,
+			NULL, virtual_pointer_resource_destroy);
+		return;
+	}
+
+	struct wlr_virtual_pointer_v1 *pointer =
+		calloc(1, sizeof(struct wlr_virtual_pointer_v1));
+	if (!pointer) {
+		wl_resource_destroy(resource);
+		return;
+	}
+	pointer->resource = resource;
+	pointer->axis_event[0].source = WL_POINTER_AXIS_SOURCE_WHEEL;
+	pointer->axis_event[1].source = WL_POINTER_AXIS_SOURCE_WHEEL;
+
+	wl_resource_set_implementation(resource, &virtual_pointer_impl_vptr,
+		pointer, virtual_pointer_resource_destroy);
+
+	wyo_pointer_init(&pointer->pointer, &virtual_pointer_impl,
+		"Virtual Pointer");
+
+	wl_list_insert(&manager->virtual_pointers, &pointer->link);
+
+	struct wlr_virtual_pointer_v1_new_pointer_event event = {
+		.new_pointer = pointer,
+		.suggested_seat = (struct wlr_seat *)seat_client->seat,
+		.suggested_output = NULL,
+	};
+	wl_signal_emit_mutable(&manager->events.new_virtual_pointer, &event);
+
+	Server *server = virtual_pointer_server;
+	if (server && server->backend) {
+		wl_signal_emit_mutable(&server->backend->events.new_input,
+			&pointer->pointer.base);
+	}
+}
+
+static void virtual_pointer_manager_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct zwlr_virtual_pointer_manager_v1_interface
+		virtual_pointer_manager_impl = {
+	.create_virtual_pointer = virtual_pointer_manager_create_virtual_pointer,
+	.destroy = virtual_pointer_manager_destroy,
+};
+
+static void virtual_pointer_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_virtual_pointer_manager_v1 *manager = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&zwlr_virtual_pointer_manager_v1_interface, version, id);
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_implementation(resource, &virtual_pointer_manager_impl,
+		manager, NULL);
+}
+
+static void virtual_pointer_manager_display_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wlr_virtual_pointer_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wlr_virtual_pointer_manager_v1 *wlr_virtual_pointer_manager_v1_create(
+		struct wl_display *display) {
+	struct wlr_virtual_pointer_manager_v1 *manager =
+		calloc(1, sizeof(struct wlr_virtual_pointer_manager_v1));
+	if (!manager) {
+		return NULL;
+	}
+	manager->global = wl_global_create(display,
+		&zwlr_virtual_pointer_manager_v1_interface, 1, manager,
+		virtual_pointer_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_list_init(&manager->virtual_pointers);
+	wl_signal_init(&manager->events.new_virtual_pointer);
+	wl_signal_init(&manager->events.destroy);
+
+	manager->display_destroy.notify = virtual_pointer_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
+}
+
+void input_set_virtual_pointer_server(Server *server) {
+	virtual_pointer_server = server;
 }
