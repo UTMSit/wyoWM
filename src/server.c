@@ -6371,7 +6371,21 @@ static void read_surface_net_wm_state(struct wyo_xwm *xwm,
 	bool was_above = xsurface->above;
 	bool was_below = xsurface->below;
 	bool was_demands = xsurface->demands_attention;
-	xsurface->fullscreen = 0;
+	/* The property is authoritative: reset every flag before
+	 * applying the listed atoms, so clearing the property
+	 * also clears state (previously only fullscreen reset). */
+	xsurface->fullscreen = false;
+	xsurface->maximized_vert = false;
+	xsurface->maximized_horz = false;
+	xsurface->minimized = false;
+	xsurface->sticky = false;
+	xsurface->shaded = false;
+	xsurface->skip_taskbar = false;
+	xsurface->skip_pager = false;
+	xsurface->above = false;
+	xsurface->below = false;
+	xsurface->demands_attention = false;
+	xsurface->modal = false;
 	const xcb_atom_t *atoms = xcb_get_property_value(reply);
 	uint32_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
 	for (uint32_t i = 0; i < atoms_len; i++) {

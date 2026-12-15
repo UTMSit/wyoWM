@@ -1502,3 +1502,13 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   handle_xwayland_map also applies pre-map fullscreen.
 - Verified: skip-taskbar absent in 3/3 runs (was flaky),
   fullscreen/hidden/sticky message paths unchanged. 0 FATAL.
+
+- Follow-up: read_surface_net_wm_state only ever set flags
+  (except fullscreen, which it reset). Clearing the
+  _NET_WM_STATE property therefore never cleared
+  minimized/sticky/skip/etc. All flags now reset from the
+  property on each read (it is authoritative; the
+  client-message path writes it back via
+  xsurface_set_net_wm_state). Verified: pre-map HIDDEN
+  property hides the window and clearing the property
+  restores it; message-driven FS/hidden/sticky unchanged.
