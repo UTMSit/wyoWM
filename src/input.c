@@ -8,6 +8,8 @@
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
+#include "ext-idle-notify-v1-protocol.h"
 #include "ext-data-control-v1-protocol.h"
 #include "virtual-pointer-unstable-v1-protocol.h"
 #include "virtual-keyboard-unstable-v1-protocol.h"
@@ -602,7 +604,10 @@ static void cursor_try_restore(Server *server, int64_t now) {
 	cursor_show_default(server);
 }
 
+static void ext_idle_activity(struct wyo_seat *seat);
+
 static void process_cursor(Server *server, uint64_t time_msec) {
+	ext_idle_activity(server->seat);
     if (server->shutting_down) return;
 
     if (server->seat->pointer_state.button_count > 0) {
@@ -1388,6 +1393,7 @@ static void handle_key(struct wl_listener *listener, void *data) {
 
     if (server->shutting_down) return;
 
+    ext_idle_activity(server->seat);
     struct wlr_keyboard_key_event *event = data;
 
     server->active_keyboard = keyboard->wlr_keyboard;
@@ -4898,11 +4904,14 @@ static void idle_inhibit_bind(struct wl_client *wl_client, void *data,
 		manager, NULL);
 }
 
+static struct wyo_idle_inhibit_manager_v1 *idle_inhibit_manager_instance;
+
 struct wyo_idle_inhibit_manager_v1 *wlr_idle_inhibit_v1_create(struct wl_display *display) {
 	struct wyo_idle_inhibit_manager_v1 *manager = calloc(1, sizeof(*manager));
 	if (!manager) {
 		return NULL;
 	}
+	idle_inhibit_manager_instance = manager;
 
 	wl_list_init(&manager->inhibitors);
 
@@ -6799,6 +6808,7 @@ struct wyo_touch_point *wyo_seat_touch_get_point(
 uint32_t wyo_seat_touch_notify_down(struct wyo_seat *seat,
 		struct wyo_surface *surface, uint32_t time, int32_t touch_id, double sx,
 		double sy) {
+	ext_idle_activity(seat);
 	struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
 	struct wyo_touch_point *point =
 		touch_point_create(seat, touch_id, surface, sx, sy);
@@ -6838,6 +6848,7 @@ uint32_t wyo_seat_touch_notify_up(struct wyo_seat *seat, uint32_t time,
 
 void wyo_seat_touch_notify_motion(struct wyo_seat *seat, uint32_t time,
 		int32_t touch_id, double sx, double sy) {
+	ext_idle_activity(seat);
 	struct wyo_seat_touch_grab *grab = seat->touch_state.grab;
 	struct wyo_touch_point *point = wyo_seat_touch_get_point(seat, touch_id);
 	if (!point) {
@@ -14034,4 +14045,242 @@ struct wlr_ext_data_control_manager_v1 *wlr_ext_data_control_manager_v1_create(
 	wl_display_add_destroy_listener(display, &manager->display_destroy);
 
 	return manager;
+}
+
+/* ------------------------------------------------------------------ */
+/* ext-idle-notify protocol, ported in-tree from wlroots           */
+/* types/idle_notify_v1 (MIT licensed).                             */
+/* ------------------------------------------------------------------ */
+
+struct ext_idle_notification {
+	struct wl_resource *resource;
+	struct wyo_seat *seat;
+	uint32_t timeout_ms;
+	bool ignore_inhibitors;
+	bool idled;
+	struct wl_event_source *timer;
+	struct wl_listener seat_destroy;
+	struct wl_list link; // wlr_idle_notifier_v1.notifications
+};
+
+static struct wlr_idle_notifier_v1 *idle_notifier_instance;
+static struct wl_event_loop *idle_notifier_loop;
+static int64_t idle_last_activity_ms;
+
+static bool idle_inhibitors_active(void) {
+	if (!idle_inhibit_manager_instance) {
+		return false;
+	}
+	struct wyo_idle_inhibitor_v1 *inhibitor;
+	wl_list_for_each(inhibitor, &idle_inhibit_manager_instance->inhibitors, link) {
+		if (inhibitor->surface && inhibitor->surface->mapped) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static int ext_idle_notification_timer(void *data) {
+	struct ext_idle_notification *notification = data;
+	struct wlr_idle_notifier_v1 *notifier = idle_notifier_instance;
+	if (!notifier || notification->idled) {
+		return 0;
+	}
+	if (!notification->ignore_inhibitors &&
+			(notifier->inhibited || idle_inhibitors_active())) {
+		return 250; // poll again while inhibited
+	}
+	int64_t now = get_current_time_msec();
+	int64_t elapsed = now - idle_last_activity_ms;
+	if (elapsed >= (int64_t)notification->timeout_ms) {
+		notification->idled = true;
+		ext_idle_notification_v1_send_idled(notification->resource);
+		return 0;
+	}
+	return (int)(notification->timeout_ms - elapsed);
+}
+
+void wlr_idle_notifier_v1_notify_activity(struct wlr_idle_notifier_v1 *notifier,
+		struct wlr_seat *seat) {
+	if (!notifier) {
+		return;
+	}
+	idle_last_activity_ms = get_current_time_msec();
+	struct ext_idle_notification *notification;
+	wl_list_for_each(notification, &notifier->notifications, link) {
+		if (notification->seat != (struct wyo_seat *)seat) {
+			continue;
+		}
+		if (notification->idled) {
+			notification->idled = false;
+			ext_idle_notification_v1_send_resumed(notification->resource);
+			wl_event_source_timer_update(notification->timer,
+				notification->timeout_ms);
+		}
+	}
+}
+
+static void ext_idle_activity(struct wyo_seat *seat) {
+	if (idle_notifier_instance) {
+		wlr_idle_notifier_v1_notify_activity(idle_notifier_instance,
+			(struct wlr_seat *)seat);
+	}
+}
+
+void wlr_idle_notifier_v1_set_inhibited(struct wlr_idle_notifier_v1 *notifier,
+		bool inhibited) {
+	if (!notifier) {
+		return;
+	}
+	notifier->inhibited = inhibited;
+}
+
+static void ext_idle_notification_seat_destroy(struct wl_listener *listener, void *data) {
+	struct ext_idle_notification *notification =
+		wl_container_of(listener, notification, seat_destroy);
+	(void)data;
+	wl_resource_set_user_data(notification->resource, NULL);
+}
+
+static void ext_idle_notification_destroy(struct wl_resource *resource) {
+	struct ext_idle_notification *notification =
+		wl_resource_get_user_data(resource);
+	if (!notification) {
+		return;
+	}
+	wl_list_remove(&notification->link);
+	wl_list_remove(&notification->seat_destroy.link);
+	wl_event_source_remove(notification->timer);
+	free(notification);
+}
+
+static void ext_idle_notification_request_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_idle_notification_v1_interface ext_idle_notification_impl = {
+	.destroy = ext_idle_notification_request_destroy,
+};
+
+static void ext_idle_create_notification(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id,
+		uint32_t timeout, struct wl_resource *seat_resource,
+		bool ignore_inhibitors) {
+	struct wlr_idle_notifier_v1 *notifier =
+		wl_resource_get_user_data(manager_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+	struct wl_resource *resource = wl_resource_create(client,
+		&ext_idle_notification_v1_interface,
+		wl_resource_get_version(manager_resource), id);
+	if (!resource) {
+		return;
+	}
+	if (!seat_client || !seat_client->seat) {
+		wl_resource_set_implementation(resource,
+			&ext_idle_notification_impl, NULL,
+			ext_idle_notification_destroy);
+		return;
+	}
+
+	struct ext_idle_notification *notification =
+		calloc(1, sizeof(struct ext_idle_notification));
+	if (!notification) {
+		wl_resource_destroy(resource);
+		return;
+	}
+	notification->resource = resource;
+	notification->seat = seat_client->seat;
+	notification->timeout_ms = timeout;
+	notification->ignore_inhibitors = ignore_inhibitors;
+
+	wl_resource_set_implementation(resource, &ext_idle_notification_impl,
+		notification, ext_idle_notification_destroy);
+
+	notification->timer = wl_event_loop_add_timer(idle_notifier_loop,
+		ext_idle_notification_timer, notification);
+	if (!notification->timer) {
+		wl_resource_destroy(resource);
+		return;
+	}
+	wl_event_source_timer_update(notification->timer, timeout);
+
+	notification->seat_destroy.notify = ext_idle_notification_seat_destroy;
+	wl_signal_add(&seat_client->seat->events.destroy,
+		&notification->seat_destroy);
+
+	wl_list_insert(&notifier->notifications, &notification->link);
+}
+
+static void ext_idle_get_notification(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id,
+		uint32_t timeout, struct wl_resource *seat_resource) {
+	ext_idle_create_notification(client, manager_resource, id, timeout,
+		seat_resource, false);
+}
+
+static void ext_idle_get_input_notification(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id,
+		uint32_t timeout, struct wl_resource *seat_resource) {
+	ext_idle_create_notification(client, manager_resource, id, timeout,
+		seat_resource, true);
+}
+
+static void ext_idle_notifier_destroy_req(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_idle_notifier_v1_interface ext_idle_notifier_impl = {
+	.destroy = ext_idle_notifier_destroy_req,
+	.get_idle_notification = ext_idle_get_notification,
+	.get_input_idle_notification = ext_idle_get_input_notification,
+};
+
+static void ext_idle_notifier_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_idle_notifier_v1 *notifier = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&ext_idle_notifier_v1_interface, version, id);
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_implementation(resource, &ext_idle_notifier_impl,
+		notifier, NULL);
+}
+
+static void ext_idle_notifier_display_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_idle_notifier_v1 *notifier =
+		wl_container_of(listener, notifier, display_destroy);
+	(void)data;
+	wl_global_destroy(notifier->global);
+	free(notifier);
+}
+
+struct wlr_idle_notifier_v1 *wlr_idle_notifier_v1_create(
+		struct wl_display *display) {
+	struct wlr_idle_notifier_v1 *notifier =
+		calloc(1, sizeof(struct wlr_idle_notifier_v1));
+	if (!notifier) {
+		return NULL;
+	}
+	notifier->global = wl_global_create(display,
+		&ext_idle_notifier_v1_interface, 2, notifier,
+		ext_idle_notifier_bind);
+	if (!notifier->global) {
+		free(notifier);
+		return NULL;
+	}
+	wl_list_init(&notifier->notifications);
+	idle_notifier_loop = wl_display_get_event_loop(display);
+	idle_last_activity_ms = get_current_time_msec();
+
+	notifier->display_destroy.notify = ext_idle_notifier_display_destroy;
+	wl_display_add_destroy_listener(display, &notifier->display_destroy);
+
+	idle_notifier_instance = notifier;
+	return notifier;
 }

@@ -1606,3 +1606,15 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: control client sets selection +
   primary; second control client receives both offers and
   reads back ctrl-hello / prim-hello. 0 FATAL.
+
+## Update 99 - ext-idle-notify protocol ported
+
+- ext_idle_notifier_v1 was header-only: idle daemons
+  (swayidle-style) had no way to know when the user went
+  idle. Ported from wlroots types/idle_notify_v1: per-
+  notification timers, inhibitor-aware (get_idle_notification)
+  and input-only (get_input_idle_notification) variants,
+  activity hooks in process_cursor/handle_key/touch.
+- Verified in sandbox: notifications fire idled at the
+  configured 1.2s, a virtual-keyboard key sends resumed,
+  then idles again after another timeout. 0 FATAL.
