@@ -1362,3 +1362,13 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   screencopy A/B blur on/off). Both branches now forward
   corner_radius * scale; blur-on capture is pixel-identical
   in the corner to blur-off.
+
+- Follow-up: the solid backdrop showed through transparent
+  clients (e.g. kitty with background opacity for blur) as a
+  window-wide green wash that changed with focus. The backdrop
+  is now a ring: quad shader subtracts the inner rounded box
+  (inset = border width, inner radius = content radius), via
+  new inner_inset/inner_radius rect options threaded through
+  scene_entry_render and render_scene_tree. Verified with a
+  transparent (alpha 0x80) sandbox client, blur on and off:
+  window center shows client-over-background, ring unchanged.

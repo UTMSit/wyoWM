@@ -154,6 +154,10 @@ struct wlr_render_rect_options {
 	enum wlr_render_blend_mode blend_mode;
 	/* Corner radius in pixels (wyoWM extension, cf. texture options) */
 	float corner_radius;
+	/* Inner cut-out for ring shapes: inset in pixels and its
+	 * corner radius; 0 inset = solid rounded rect (wyoWM ext.) */
+	float inner_inset;
+	float inner_radius;
 };
 
 /**

@@ -625,6 +625,8 @@ static void render_scene_tree(
 			opts.color.b = rect->color[2] * rect->color[3];
 			opts.color.a = rect->color[3];
 			opts.corner_radius = rect->corner_radius * scale;
+			opts.inner_inset = rect->inner_inset * scale;
+			opts.inner_radius = rect->inner_radius * scale;
 
 			wyo_render_pass_add_rect(pass, &opts);
 			continue;
@@ -2408,6 +2410,21 @@ void wyo_scene_rect_set_corner_radius(struct wyo_scene_rect *rect, float radius)
 	scene_node_update(&rect->node, NULL);
 }
 
+void wyo_scene_rect_set_inner(struct wyo_scene_rect *rect, float inset, float inner_radius) {
+	if (inset < 0.0f) {
+		inset = 0.0f;
+	}
+	if (inner_radius < 0.0f) {
+		inner_radius = 0.0f;
+	}
+	if (rect->inner_inset == inset && rect->inner_radius == inner_radius) {
+		return;
+	}
+	rect->inner_inset = inset;
+	rect->inner_radius = inner_radius;
+	scene_node_update(&rect->node, NULL);
+}
+
 static void scene_buffer_handle_buffer_release(struct wl_listener *listener,
 		void *data) {
 	struct wyo_scene_buffer *scene_buffer =
@@ -3139,6 +3156,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			},
 			.clip = &render_region,
 			.corner_radius = scene_rect->corner_radius,
+			.inner_inset = scene_rect->inner_inset,
+			.inner_radius = scene_rect->inner_radius,
 		});
 		break;
 	case WYO_SCENE_NODE_BUFFER:;
@@ -10767,6 +10786,8 @@ static const char quad_frag_src[] =
 "uniform vec4 color;\n"
 "uniform float corner_radius;\n"
 "uniform vec2 dst_size;\n"
+"uniform float inner_inset;\n"
+"uniform float inner_radius;\n"
 "\n"
 "float corner_mask(vec2 uv) {\n"
 "\tvec2 p = uv * dst_size;\n"
@@ -10776,8 +10797,15 @@ static const char quad_frag_src[] =
 "}\n"
 "\n"
 "void main() {\n"
-"\tif (corner_radius > 0.0) {\n"
-"\t\tfloat m = corner_mask(v_uv);\n"
+"\tif (corner_radius > 0.0 || inner_inset > 0.0) {\n"
+"\t\tfloat m = corner_radius > 0.0 ? corner_mask(v_uv) : 1.0;\n"
+"\t\tif (inner_inset > 0.0) {\n"
+"\t\t\tvec2 ip = v_uv * dst_size - inner_inset;\n"
+"\t\t\tvec2 isz = dst_size - inner_inset * 2.0;\n"
+"\t\t\tvec2 q = abs(ip - isz * 0.5) - (isz * 0.5 - inner_radius);\n"
+"\t\t\tfloat d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - inner_radius;\n"
+"\t\t\tm *= 1.0 - smoothstep(0.5, -0.5, d);\n"
+"\t\t}\n"
 "\t\tgl_FragColor = vec4(color.rgb * color.a * m, color.a * m);\n"
 "\t} else {\n"
 "\t\tgl_FragColor = color;\n"
@@ -11407,6 +11435,8 @@ struct wlr_renderer *wyo_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.quad.color = glGetUniformLocation(prog, "color");
 	renderer->shaders.quad.corner_radius = glGetUniformLocation(prog, "corner_radius");
 	renderer->shaders.quad.dst_size = glGetUniformLocation(prog, "dst_size");
+	renderer->shaders.quad.inner_inset = glGetUniformLocation(prog, "inner_inset");
+	renderer->shaders.quad.inner_radius = glGetUniformLocation(prog, "inner_radius");
 	renderer->shaders.quad.pos_attrib = glGetAttribLocation(prog, "pos");
 
 	renderer->shaders.tex_rgba.program = prog =
@@ -12411,18 +12441,29 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
 	wlr_render_rect_options_get_box(options, wlr_buffer, &box);
 
 	float corner_radius = options->corner_radius;
-	if (corner_radius > 0.0f) {
-		float max_radius = (box.width < box.height ? box.width : box.height) * 0.5f;
-		if (corner_radius > max_radius) {
-			corner_radius = max_radius;
-		}
+	float inner_inset = options->inner_inset;
+	float inner_radius = options->inner_radius;
+	float min_dim = box.width < box.height ? (float)box.width : (float)box.height;
+	if (corner_radius > 0.0f && corner_radius > min_dim * 0.5f) {
+		corner_radius = min_dim * 0.5f;
 	}
+	if (inner_inset < 0.0f || 2.0f * inner_inset >= min_dim) {
+		inner_inset = 0.0f;
+		inner_radius = 0.0f;
+	}
+	if (inner_radius < 0.0f) {
+		inner_radius = 0.0f;
+	}
+	if (inner_radius > (min_dim * 0.5f - inner_inset)) {
+		inner_radius = min_dim * 0.5f - inner_inset;
+	}
+	bool rounded = corner_radius > 0.0f || inner_inset > 0.0f;
 
 	push_gles2_debug(renderer);
-	enum wlr_render_blend_mode blend_mode = corner_radius > 0.0f ?
+	enum wlr_render_blend_mode blend_mode = rounded ?
 		WLR_RENDER_BLEND_MODE_PREMULTIPLIED :
 		(color->a == 1.0 ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
-	if (corner_radius == 0.0f &&
+	if (!rounded &&
 			blend_mode == WLR_RENDER_BLEND_MODE_NONE &&
 			options->clip == NULL &&
 			box.x == 0 && box.y == 0 &&
@@ -12437,6 +12478,8 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
 		glUniform4f(renderer->shaders.quad.color, color->r, color->g, color->b, color->a);
 		glUniform1f(renderer->shaders.quad.corner_radius, corner_radius);
 		glUniform2f(renderer->shaders.quad.dst_size, box.width, box.height);
+		glUniform1f(renderer->shaders.quad.inner_inset, inner_inset);
+		glUniform1f(renderer->shaders.quad.inner_radius, inner_radius);
 		render(&box, options->clip, renderer->shaders.quad.pos_attrib);
 	}
 

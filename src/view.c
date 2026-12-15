@@ -659,6 +659,12 @@ static void view_update_border(View *view) {
 		wyo_scene_node_set_position(&view->border_backdrop->node,
 			-border_width, -border_width);
 		wyo_scene_rect_set_corner_radius(view->border_backdrop, (float)radius);
+		// Ring, not a solid rect: transparent clients must not
+		// see the backdrop color through the whole window.
+		int inner_radius = radius - border_width;
+		if (inner_radius < 0) inner_radius = 0;
+		wyo_scene_rect_set_inner(view->border_backdrop,
+			(float)border_width, (float)inner_radius);
 	}
 	float t = (float)clamp01(view->border_blend.current);
 	float color[4];

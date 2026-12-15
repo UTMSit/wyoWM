@@ -251,6 +251,8 @@ struct wyo_scene_rect {
 	int width, height;
 	float color[4];
 	float corner_radius;
+	float inner_inset;
+	float inner_radius;
 };
 
 struct wyo_scene_outputs_update_event {
@@ -409,6 +411,7 @@ struct wyo_scene_rect *wyo_scene_rect_create(struct wyo_scene_tree *parent, int 
 void wyo_scene_rect_set_size(struct wyo_scene_rect *rect, int width, int height);
 void wyo_scene_rect_set_color(struct wyo_scene_rect *rect, const float color[static 4]);
 void wyo_scene_rect_set_corner_radius(struct wyo_scene_rect *rect, float radius);
+void wyo_scene_rect_set_inner(struct wyo_scene_rect *rect, float inset, float inner_radius);
 struct wyo_scene_buffer *wyo_scene_buffer_create(struct wyo_scene_tree *parent, struct wlr_buffer *buffer);
 void wyo_scene_buffer_set_buffer(struct wyo_scene_buffer *scene_buffer, struct wlr_buffer *buffer);
 void wyo_scene_buffer_set_buffer_with_damage(struct wyo_scene_buffer *scene_buffer, struct wlr_buffer *buffer, const pixman_region32_t *region);
@@ -1019,6 +1022,8 @@ struct wyo_gles2_renderer {
 			GLint color;
 			GLint corner_radius;
 			GLint dst_size;
+			GLint inner_inset;
+			GLint inner_radius;
 			GLint pos_attrib;
 		} quad;
 		struct wyo_gles2_tex_shader tex_rgba;
