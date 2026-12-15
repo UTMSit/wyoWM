@@ -9438,6 +9438,14 @@ static void text_input_manager_get_text_input(struct wl_client *client,
 	wl_list_insert(&manager->text_inputs, &text_input->link);
 
 	wl_signal_emit_mutable(&manager->events.new_text_input, text_input);
+
+	/* If the client's surface already has keyboard focus, send
+	 * enter now (apps creating their text input on demand after
+	 * focus would otherwise never receive it). */
+	struct wyo_surface *focused = wyo_seat->keyboard_state.focused_surface;
+	if (focused && wl_resource_get_client(focused->resource) == client) {
+		wyo_text_input_v3_send_enter(text_input, focused);
+	}
 }
 
 static const struct zwp_text_input_manager_v3_interface
@@ -14283,4 +14291,384 @@ struct wlr_idle_notifier_v1 *wlr_idle_notifier_v1_create(
 
 	idle_notifier_instance = notifier;
 	return notifier;
+}
+
+/* ------------------------------------------------------------------ */
+/* Input-method <-> text-input bridge. The IM and text-input_v3     */
+/* protocol implementations above are independent (wlroots leaves   */
+/* bridging to the compositor); this wires them together: focus/    */
+/* enable state drives IM activate/deactivate, IM commits are       */
+/* forwarded to the focused text input, and IM keyboard grabs take  */
+/* over the seat keyboard.                                          */
+/* ------------------------------------------------------------------ */
+
+static struct wyo_text_input_manager_v3 *im_bridge_ti_manager;
+static struct wl_list im_bridges_list;
+static bool im_bridges_initialized;
+
+struct im_bridge {
+	struct wyo_input_method_v2 *im;
+	struct wyo_text_input_v3 *active_ti;
+	struct wl_listener im_commit;
+	struct wl_listener im_destroy;
+	struct wl_listener im_grab_keyboard;
+	struct wl_listener seat_focus_change;
+	struct wl_list link;
+};
+
+struct im_ti_listener {
+	struct wl_listener enable;
+	struct wl_listener disable;
+	struct wl_listener destroy;
+	struct wyo_text_input_v3 *ti;
+};
+
+static struct wyo_text_input_v3 *im_bridge_focused_text_input(struct wyo_seat *seat);
+
+static struct im_bridge *im_bridge_for_seat(struct wyo_seat *seat) {
+	struct im_bridge *bridge;
+	wl_list_for_each(bridge, &im_bridges_list, link) {
+		if (bridge->im->seat == seat) {
+			return bridge;
+		}
+	}
+	return NULL;
+}
+
+static struct wyo_text_input_v3 *im_bridge_focused_text_input(struct wyo_seat *seat) {
+	if (!im_bridge_ti_manager || !seat) {
+		return NULL;
+	}
+	struct wyo_surface *focused = seat->keyboard_state.focused_surface;
+	if (!focused) {
+		return NULL;
+	}
+	struct wyo_text_input_v3 *ti;
+	wl_list_for_each(ti, &im_bridge_ti_manager->text_inputs, link) {
+		if (ti->seat == seat && ti->focused_surface == focused) {
+			return ti;
+		}
+	}
+	return NULL;
+}
+
+static void im_bridge_activate(struct im_bridge *bridge,
+		struct wyo_text_input_v3 *ti) {
+	struct wyo_input_method_v2 *im = bridge->im;
+	if (bridge->active_ti == ti && im->active) {
+		return;
+	}
+	bridge->active_ti = ti;
+	wyo_input_method_v2_send_activate(im);
+	wyo_input_method_v2_send_surrounding_text(im,
+		ti->current.surrounding.text,
+		ti->current.surrounding.cursor,
+		ti->current.surrounding.anchor);
+	wyo_input_method_v2_send_text_change_cause(im, ti->current.text_change_cause);
+	wyo_input_method_v2_send_content_type(im,
+		ti->current.content_type.hint, ti->current.content_type.purpose);
+	wyo_input_method_v2_send_done(im);
+}
+
+static void im_bridge_deactivate(struct im_bridge *bridge) {
+	if (!bridge->active_ti) {
+		return;
+	}
+	bridge->active_ti = NULL;
+	if (bridge->im->active) {
+		wyo_input_method_v2_send_deactivate(bridge->im);
+	}
+}
+
+static void im_bridge_handle_commit(struct wl_listener *listener, void *data) {
+	struct im_bridge *bridge = wl_container_of(listener, bridge, im_commit);
+	(void)data;
+	struct wyo_input_method_v2 *im = bridge->im;
+	struct wyo_text_input_v3 *ti = im_bridge_focused_text_input(im->seat);
+	if (!ti || !ti->current_enabled) {
+		return;
+	}
+	struct wyo_input_method_v2_state *state = &im->current;
+	if (state->delete.before_length > 0 || state->delete.after_length > 0) {
+		wyo_text_input_v3_send_delete_surrounding_text(ti,
+			state->delete.before_length, state->delete.after_length);
+	}
+	if (state->commit_text) {
+		wyo_text_input_v3_send_commit_string(ti, state->commit_text);
+	}
+	if (state->preedit.text) {
+		wyo_text_input_v3_send_preedit_string(ti, state->preedit.text,
+			state->preedit.cursor_begin, state->preedit.cursor_end);
+	}
+	wyo_text_input_v3_send_done(ti);
+}
+
+/* --- IM keyboard grab --- */
+
+struct im_grab_bridge {
+	struct wyo_seat_keyboard_grab seat_grab;
+	struct wyo_input_method_keyboard_grab_v2 *im_grab;
+	struct wl_listener grab_destroy;
+};
+
+static void im_grab_seat_enter(struct wyo_seat_keyboard_grab *grab,
+		struct wyo_surface *surface, const uint32_t keycodes[],
+		size_t num_keycodes, const struct wlr_keyboard_modifiers *modifiers) {
+	struct im_grab_bridge *bridge = grab->data;
+	struct wlr_keyboard *keyboard = bridge->im_grab->keyboard;
+	(void)surface; (void)keycodes; (void)num_keycodes;
+	if (!keyboard || !keyboard->keymap_string) {
+		return;
+	}
+	FILE *tmp = tmpfile();
+	if (!tmp) {
+		return;
+	}
+	int fd = fileno(tmp);
+	if (write(fd, keyboard->keymap_string, keyboard->keymap_size) < 0) {
+		close(fd);
+		return;
+	}
+	zwp_input_method_keyboard_grab_v2_send_keymap(bridge->im_grab->resource,
+		1, fd, keyboard->keymap_size);
+	fclose(tmp);
+	zwp_input_method_keyboard_grab_v2_send_repeat_info(
+		bridge->im_grab->resource,
+		keyboard->repeat_info.rate, keyboard->repeat_info.delay);
+	struct wyo_seat_client *seat_client = bridge->im_grab->input_method->seat_client;
+	zwp_input_method_keyboard_grab_v2_send_modifiers(
+		bridge->im_grab->resource,
+		seat_client ? wyo_seat_client_next_serial(seat_client) : 0,
+		modifiers->depressed, modifiers->latched, modifiers->locked,
+		modifiers->group);
+}
+
+static void im_grab_seat_key(struct wyo_seat_keyboard_grab *grab,
+		uint32_t time_msec, uint32_t key, uint32_t state) {
+	struct im_grab_bridge *bridge = grab->data;
+	struct wyo_seat_client *seat_client = bridge->im_grab->input_method->seat_client;
+	zwp_input_method_keyboard_grab_v2_send_key(bridge->im_grab->resource,
+		seat_client ? wyo_seat_client_next_serial(seat_client) : 0,
+		time_msec, key, state);
+}
+
+static void im_grab_seat_modifiers(struct wyo_seat_keyboard_grab *grab,
+		const struct wlr_keyboard_modifiers *modifiers) {
+	struct im_grab_bridge *bridge = grab->data;
+	struct wyo_seat_client *seat_client = bridge->im_grab->input_method->seat_client;
+	zwp_input_method_keyboard_grab_v2_send_modifiers(
+		bridge->im_grab->resource,
+		seat_client ? wyo_seat_client_next_serial(seat_client) : 0,
+		modifiers->depressed, modifiers->latched, modifiers->locked,
+		modifiers->group);
+}
+
+static void im_grab_seat_end(struct im_grab_bridge *bridge) {
+	struct wyo_seat *seat = bridge->im_grab->input_method->seat;
+	if (seat && seat->keyboard_state.grab == &bridge->seat_grab) {
+		wyo_seat_keyboard_end_grab(seat);
+	}
+}
+
+static void im_grab_seat_clear_focus(struct wyo_seat_keyboard_grab *grab) {
+	im_grab_seat_end(grab->data);
+}
+
+static void im_grab_seat_cancel(struct wyo_seat_keyboard_grab *grab) {
+	(void)grab;
+}
+
+static const struct wyo_keyboard_grab_interface im_grab_interface = {
+	.enter = im_grab_seat_enter,
+	.clear_focus = im_grab_seat_clear_focus,
+	.key = im_grab_seat_key,
+	.modifiers = im_grab_seat_modifiers,
+	.cancel = im_grab_seat_cancel,
+};
+
+static void im_grab_bridge_destroy(struct wl_listener *listener, void *data) {
+	struct im_grab_bridge *bridge =
+		wl_container_of(listener, bridge, grab_destroy);
+	(void)data;
+	im_grab_seat_end(bridge);
+	free(bridge);
+}
+
+static void im_bridge_handle_grab_keyboard(struct wl_listener *listener, void *data) {
+	struct im_bridge *bridge = wl_container_of(listener, bridge, im_grab_keyboard);
+	struct wyo_input_method_keyboard_grab_v2 *im_grab = data;
+	struct wyo_seat *seat = bridge->im->seat;
+	if (!im_grab || !seat || seat->keyboard_state.grab != seat->keyboard_state.default_grab) {
+		return;
+	}
+	struct im_grab_bridge *grab_bridge = calloc(1, sizeof(struct im_grab_bridge));
+	if (!grab_bridge) {
+		return;
+	}
+	grab_bridge->im_grab = im_grab;
+	grab_bridge->seat_grab.interface = &im_grab_interface;
+	grab_bridge->seat_grab.data = grab_bridge;
+	grab_bridge->grab_destroy.notify = im_grab_bridge_destroy;
+	wl_signal_add(&im_grab->events.destroy, &grab_bridge->grab_destroy);
+	wyo_seat_keyboard_start_grab(seat, &grab_bridge->seat_grab);
+	/* Enter the currently focused surface with the IM grab. */
+	if (seat->keyboard_state.focused_surface) {
+		struct wlr_keyboard *keyboard = seat->keyboard_state.keyboard;
+		static const uint32_t no_keys[] = {0};
+		static const struct wlr_keyboard_modifiers no_mods = {0};
+		im_grab_interface.enter(&grab_bridge->seat_grab,
+			seat->keyboard_state.focused_surface,
+			keyboard ? keyboard->keycodes : no_keys,
+			keyboard ? keyboard->num_keycodes : 0,
+			keyboard ? &keyboard->modifiers : &no_mods);
+	}
+}
+
+static void im_bridge_handle_destroy(struct wl_listener *listener, void *data) {
+	struct im_bridge *bridge = wl_container_of(listener, bridge, im_destroy);
+	(void)data;
+	wl_list_remove(&bridge->link);
+	wl_list_remove(&bridge->im_destroy.link);
+	wl_list_remove(&bridge->im_commit.link);
+	wl_list_remove(&bridge->im_grab_keyboard.link);
+	wl_list_remove(&bridge->seat_focus_change.link);
+	free(bridge);
+}
+
+static void im_bridge_handle_focus_change(struct wl_listener *listener, void *data) {
+	struct im_bridge *bridge = wl_container_of(listener, bridge, seat_focus_change);
+	struct wyo_seat_keyboard_focus_change_event *event = data;
+	struct wyo_text_input_v3 *ti = im_bridge_focused_text_input(bridge->im->seat);
+	if (ti != bridge->active_ti) {
+		im_bridge_deactivate(bridge);
+	}
+	if (ti && ti->current_enabled) {
+		im_bridge_activate(bridge, ti);
+	}
+	(void)event;
+}
+
+static void im_bridge_handle_new_input_method(struct wl_listener *listener, void *data) {
+	(void)listener;
+	struct wyo_input_method_v2 *im = data;
+	struct im_bridge *bridge = calloc(1, sizeof(struct im_bridge));
+	if (!bridge) {
+		return;
+	}
+	bridge->im = im;
+	bridge->im_commit.notify = im_bridge_handle_commit;
+	wl_signal_add(&im->events.commit, &bridge->im_commit);
+	bridge->im_destroy.notify = im_bridge_handle_destroy;
+	wl_signal_add(&im->events.destroy, &bridge->im_destroy);
+	bridge->im_grab_keyboard.notify = im_bridge_handle_grab_keyboard;
+	wl_signal_add(&im->events.grab_keyboard, &bridge->im_grab_keyboard);
+	bridge->seat_focus_change.notify = im_bridge_handle_focus_change;
+	wl_signal_add(&im->seat->keyboard_state.events.focus_change,
+		&bridge->seat_focus_change);
+	wl_list_insert(&im_bridges_list, &bridge->link);
+
+	struct wyo_text_input_v3 *ti = im_bridge_focused_text_input(im->seat);
+	if (ti && ti->current_enabled) {
+		im_bridge_activate(bridge, ti);
+	}
+}
+
+/* per-text-input enable/disable listeners */
+static void im_ti_handle_enable(struct wl_listener *listener, void *data) {
+	struct im_ti_listener *l = wl_container_of(listener, l, enable);
+	struct wyo_text_input_v3 *ti = l->ti;
+	(void)data;
+	struct im_bridge *bridge = im_bridge_for_seat(ti->seat);
+	if (bridge && im_bridge_focused_text_input(ti->seat) == ti) {
+		im_bridge_activate(bridge, ti);
+	}
+}
+
+static void im_ti_handle_disable(struct wl_listener *listener, void *data) {
+	struct im_ti_listener *l = wl_container_of(listener, l, disable);
+	struct wyo_text_input_v3 *ti = l->ti;
+	(void)data;
+	struct im_bridge *bridge = im_bridge_for_seat(ti->seat);
+	if (bridge && bridge->active_ti == ti) {
+		im_bridge_deactivate(bridge);
+	}
+}
+
+static void im_ti_handle_destroy(struct wl_listener *listener, void *data) {
+	struct im_ti_listener *l = wl_container_of(listener, l, destroy);
+	(void)data;
+	wl_list_remove(&l->enable.link);
+	wl_list_remove(&l->disable.link);
+	wl_list_remove(&l->destroy.link);
+	free(l);
+}
+
+static void im_bridge_handle_new_text_input(struct wl_listener *listener, void *data) {
+	(void)listener;
+	struct wyo_text_input_v3 *ti = data;
+	struct im_ti_listener *l = calloc(1, sizeof(struct im_ti_listener));
+	if (!l) {
+		return;
+	}
+	l->ti = ti;
+	l->enable.notify = im_ti_handle_enable;
+	wl_signal_add(&ti->events.enable, &l->enable);
+	l->disable.notify = im_ti_handle_disable;
+	wl_signal_add(&ti->events.disable, &l->disable);
+	l->destroy.notify = im_ti_handle_destroy;
+	wl_signal_add(&ti->events.destroy, &l->destroy);
+}
+
+static struct wl_listener im_bridge_new_im_listener;
+static struct wl_listener im_bridge_new_ti_listener;
+static struct wl_listener im_bridge_display_destroy;
+static struct wyo_input_method_manager_v2 *im_bridge_im_manager;
+static struct wyo_text_input_manager_v3 *im_bridge_ti_manager_saved;
+
+/* Runs before the managers' own display-destroy handlers
+ * (added later = emitted earlier via list head insert),
+ * detaching bridge listeners so their destroy-time
+ * empty-list assertions hold. */
+static void im_bridge_handle_display_destroy(struct wl_listener *listener, void *data) {
+	(void)listener; (void)data;
+	if (im_bridge_im_manager) {
+		wl_list_remove(&im_bridge_new_im_listener.link);
+		wl_list_init(&im_bridge_new_im_listener.link);
+	}
+	if (im_bridge_ti_manager_saved) {
+		wl_list_remove(&im_bridge_new_ti_listener.link);
+		wl_list_init(&im_bridge_new_ti_listener.link);
+	}
+}
+
+/* Phase 1 (before either manager exists): register the display
+ * destroy listener FIRST so it runs before the managers' own
+ * destroy handlers (FIFO) and detaches bridge listeners in
+ * time for their empty-list assertions. */
+void input_method_bridge_init(struct wl_display *display) {
+	if (!display || im_bridges_initialized) {
+		return;
+	}
+	im_bridges_initialized = true;
+	wl_list_init(&im_bridges_list);
+	im_bridge_display_destroy.notify = im_bridge_handle_display_destroy;
+	wl_display_add_destroy_listener(display, &im_bridge_display_destroy);
+}
+
+/* Phase 2 (after both managers exist): attach to their signals. */
+void input_method_bridge_set_managers(
+		struct wyo_input_method_manager_v2 *im_manager,
+		struct wyo_text_input_manager_v3 *ti_manager) {
+	if (!im_manager || !ti_manager) {
+		return;
+	}
+	im_bridge_ti_manager = ti_manager;
+	im_bridge_im_manager = im_manager;
+	im_bridge_ti_manager_saved = ti_manager;
+	im_bridge_new_im_listener.notify = im_bridge_handle_new_input_method;
+	wl_signal_add(&im_manager->events.new_input_method,
+		&im_bridge_new_im_listener);
+	im_bridge_new_ti_listener.notify = im_bridge_handle_new_text_input;
+	wl_signal_add(&ti_manager->events.new_text_input,
+		&im_bridge_new_ti_listener);
 }

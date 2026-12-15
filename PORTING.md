@@ -1618,3 +1618,24 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: notifications fire idled at the
   configured 1.2s, a virtual-keyboard key sends resumed,
   then idles again after another timeout. 0 FATAL.
+
+## Update 100 - input-method <-> text-input bridge; TI enter on create
+
+- wyo_input_method_manager_v2_create was never called and
+  nothing bridged IM to text-input: IM clients (fcitx/IBus)
+  could not connect at all. Manager now created at init.
+- Bridge (compositor-side, as in wlroots examples): focus/
+  enable changes drive IM activate/deactivate + surrounding
+  text + content type + done; IM commits forward
+  delete/commit/preedit to the focused text input; IM
+  keyboard grabs take over the seat keyboard (keymap/repeat/
+  modifiers forwarded). Popup surfaces are not positioned
+  by the compositor (candidate windows need a follow-up).
+- Also fixed: text input created while its surface already
+  has keyboard focus never received `enter` (apps creating
+  the object on demand). Get_text_input now sends enter for
+  an already-focused client surface.
+- Verified in sandbox: app enables TI with surrounding
+  "hello" -> IM activates with surroundings; IM preedit
+  "ka" + delete + commit "HELLO" arrive at the app.
+  Clean shutdown, 0 FATAL.
