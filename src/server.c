@@ -10,6 +10,7 @@
 #include "input.h"
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_output_power_management_v1.h>
+#include <wlr/types/wlr_content_type_v1.h>
 #include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include "wallpaper.h"
@@ -1336,6 +1337,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
         wlr_ext_data_control_manager_v1_create(server->display, 1);
     server->output_power_manager =
         wlr_output_power_manager_v1_create(server->display);
+    wlr_content_type_manager_v1_create(server->display, 1);
     wlr_keyboard_shortcuts_inhibit_v1_create(server->display);
     if (server->output_power_manager) {
         server->output_power_set_mode.notify = handle_output_power_set_mode;

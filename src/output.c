@@ -1,5 +1,7 @@
 #include "output.h"
 #include <wlr/types/wlr_output_power_management_v1.h>
+#include <wlr/types/wlr_content_type_v1.h>
+#include "content-type-v1-protocol.h"
 #include "wlr-output-power-management-unstable-v1-protocol.h"
 #include "server.h"
 #include "view.h"
@@ -6808,6 +6810,177 @@ struct wlr_output_power_manager_v1 *wlr_output_power_manager_v1_create(
 	wl_signal_init(&manager->events.destroy);
 
 	manager->display_destroy.notify = output_power_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
+}
+
+/* ------------------------------------------------------------------ */
+/* Content type protocol, ported in-tree from wlroots                */
+/* types/content_type_v1 (MIT licensed).                             */
+/* ------------------------------------------------------------------ */
+
+struct wyo_content_type_entry {
+	struct wyo_surface *surface;
+	enum wp_content_type_v1_type type;
+	struct wl_listener surface_destroy;
+	struct wl_list link; // manager entries (local list)
+};
+
+static struct wl_list wyo_content_type_entries;
+
+static void wyo_content_type_entry_destroy(
+		struct wyo_content_type_entry *entry) {
+	wl_list_remove(&entry->link);
+	wl_list_remove(&entry->surface_destroy.link);
+	free(entry);
+}
+
+static void wyo_content_type_surface_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wyo_content_type_entry *entry =
+		wl_container_of(listener, entry, surface_destroy);
+	(void)data;
+	wyo_content_type_entry_destroy(entry);
+}
+
+static struct wyo_content_type_entry *wyo_content_type_find(
+		struct wyo_surface *surface) {
+	struct wyo_content_type_entry *entry;
+	wl_list_for_each(entry, &wyo_content_type_entries, link) {
+		if (entry->surface == surface) {
+			return entry;
+		}
+	}
+	return NULL;
+}
+
+enum wp_content_type_v1_type wlr_surface_get_content_type_v1(
+		struct wlr_content_type_manager_v1 *manager,
+		struct wlr_surface *surface) {
+	(void)manager;
+	struct wyo_content_type_entry *entry =
+		wyo_content_type_find((struct wyo_surface *)surface);
+	return entry ? entry->type : WP_CONTENT_TYPE_V1_TYPE_NONE;
+}
+
+static void content_type_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static void content_type_handle_set_content_type(struct wl_client *client,
+		struct wl_resource *resource, uint32_t type) {
+	struct wyo_content_type_entry *entry =
+		wl_resource_get_user_data(resource);
+	(void)client;
+	if (!entry) {
+		return;
+	}
+	entry->type = type;
+}
+
+static const struct wp_content_type_v1_interface content_type_impl = {
+	.destroy = content_type_handle_destroy,
+	.set_content_type = content_type_handle_set_content_type,
+};
+
+static void content_type_resource_destroy(struct wl_resource *resource) {
+	(void)resource;
+	/* Entries are keyed by surface, not by protocol object: multiple
+	 * objects for one surface share the entry, and the entry is
+	 * removed on surface destroy. Nothing to free here. */
+}
+
+static void content_type_manager_handle_get_surface_content_type(
+		struct wl_client *client, struct wl_resource *manager_resource,
+		uint32_t id, struct wl_resource *surface_resource) {
+	struct wyo_surface *surface =
+		surface_resource ? wyo_surface_from_resource(surface_resource) : NULL;
+	struct wl_resource *resource = wl_resource_create(client,
+		&wp_content_type_v1_interface,
+		wl_resource_get_version(manager_resource), id);
+	if (!resource) {
+		return;
+	}
+	struct wyo_content_type_entry *entry = surface ?
+		wyo_content_type_find(surface) : NULL;
+	if (entry) {
+		wl_resource_post_error(manager_resource,
+			WP_CONTENT_TYPE_MANAGER_V1_ERROR_ALREADY_CONSTRUCTED,
+			"content type object already exists for this surface");
+		wl_resource_destroy(resource);
+		return;
+	}
+	if (!entry && surface) {
+		entry = calloc(1, sizeof(struct wyo_content_type_entry));
+		if (!entry) {
+			wl_resource_destroy(resource);
+			return;
+		}
+		entry->surface = surface;
+		entry->type = WP_CONTENT_TYPE_V1_TYPE_NONE;
+		entry->surface_destroy.notify = wyo_content_type_surface_destroy;
+		wl_signal_add(&surface->events.destroy, &entry->surface_destroy);
+		wl_list_insert(&wyo_content_type_entries, &entry->link);
+	}
+	wl_resource_set_implementation(resource, &content_type_impl, entry,
+		content_type_resource_destroy);
+}
+
+static void content_type_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct wp_content_type_manager_v1_interface
+		content_type_manager_impl = {
+	.destroy = content_type_manager_handle_destroy,
+	.get_surface_content_type =
+		content_type_manager_handle_get_surface_content_type,
+};
+
+static void content_type_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_content_type_manager_v1 *manager = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&wp_content_type_manager_v1_interface, version, id);
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_implementation(resource, &content_type_manager_impl,
+		manager, NULL);
+}
+
+static void content_type_manager_display_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wlr_content_type_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wlr_content_type_manager_v1 *wlr_content_type_manager_v1_create(
+		struct wl_display *display, uint32_t version) {
+	struct wlr_content_type_manager_v1 *manager =
+		calloc(1, sizeof(struct wlr_content_type_manager_v1));
+	if (!manager) {
+		return NULL;
+	}
+	manager->global = wl_global_create(display,
+		&wp_content_type_manager_v1_interface, version, manager,
+		content_type_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_signal_init(&manager->events.destroy);
+	wl_list_init(&wyo_content_type_entries);
+
+	manager->display_destroy.notify = content_type_manager_display_destroy;
 	wl_display_add_destroy_listener(display, &manager->display_destroy);
 
 	return manager;

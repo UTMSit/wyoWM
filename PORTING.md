@@ -1678,3 +1678,15 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   the window and the configured exec keybind does not run;
   after destroying the inhibitor the same keys execute the
   keybind. 0 FATAL.
+
+## Update 104 - content-type protocol ported
+
+- wp_content_type_manager_v1 was header-only. Games/video
+  clients can now tag surfaces (photo/video/game); the
+  compositor query API wlr_surface_get_content_type_v1
+  returns the stored type per surface (entries keyed by
+  surface, duplicate get raises already_constructed per
+  protocol). Advisory for now - no backend behavior keyed
+  on it yet.
+- Verified in sandbox: bind manager, get object for a
+  window surface, set GAME, destroy cleanly. 0 FATAL.
