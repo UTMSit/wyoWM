@@ -1426,3 +1426,16 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   unminimizes. Verified in sandbox: foreign activate of a
   kitty window on ws2 while on ws1 switches to ws2 and shows
   kitty (IPC workspaces active=2, screencopy changed).
+
+## Update 89 - fullscreen entry/exit refreshes border state
+
+- view_toggle_fullscreen never called view_update_border, so
+  border strips/backdrop stayed enabled (at stale geometry)
+  in fullscreen until some animation tick happened to
+  refresh them. Visible as red strips inside fullscreen
+  X11 windows.
+- Both branches now call view_update_border explicitly.
+  Verified with an X11 client sending _NET_WM_STATE
+  FULLSCREEN ADD/REMOVE and with foreign-toplevel
+  set/unset_fullscreen: 0 border pixels in fullscreen,
+  border restored after.

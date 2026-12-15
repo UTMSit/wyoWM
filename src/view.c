@@ -2147,6 +2147,7 @@ void view_toggle_fullscreen(View *view) {
 		}
 
 		view_update_scene_parent(view);
+		view_update_border(view);
 		if (view->root_tree) {
 			wyo_scene_node_raise_to_top(&view->root_tree->node);
 		}
@@ -2173,6 +2174,7 @@ void view_toggle_fullscreen(View *view) {
 	}
 
 	view_set_geometry(view, 0, 0, output->width, output->height);
+	view_update_border(view);
 
 	if (view->root_tree && server->fullscreen_tree) {
 		wyo_scene_node_reparent(&view->root_tree->node, server->fullscreen_tree);
