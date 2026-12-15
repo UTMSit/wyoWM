@@ -1270,8 +1270,12 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         x11_popup->xwayland.xsurface &&
         x11_popup->xwayland.xsurface->surface) {
         struct wyo_surface *under = server->seat->pointer_state.focused_surface;
-        if (!under || !wyo_xwayland_surface_try_from_surface((struct wyo_surface *)(struct wlr_surface *)under)) {
-            struct wyo_surface *popup_surface = (struct wyo_surface *)x11_popup->xwayland.xsurface->surface;
+        struct wyo_surface *popup_surface = (struct wyo_surface *)x11_popup->xwayland.xsurface->surface;
+        /* Fire unless the click is on the popup itself. The old
+         * non-X11-only condition missed clicks on the client's own
+         * main window (also Xwayland): the menu grab never saw the
+         * click, so menus stayed open forever (Ardour). */
+        if (under != popup_surface) {
             double px = server->cursor->x - x11_popup->x;
             double py = server->cursor->y - x11_popup->y;
             wyo_seat_pointer_notify_enter(server->seat, popup_surface, px, py);

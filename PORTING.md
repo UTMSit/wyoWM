@@ -1372,3 +1372,23 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   scene_entry_render and render_scene_tree. Verified with a
   transparent (alpha 0x80) sandbox client, blur on and off:
   window center shows client-over-background, ring unchanged.
+
+## Update 86 - X11 popup menus (Ardour) never dismiss
+
+- Symptom: X11 menus opened as floating bordered windows and
+  never closed; cascades accumulated.
+- Reproduced in sandbox with a minimal xcb client (main window
+  + override-redirect popup with POPUP_MENU type and pointer
+  grab): clicking the client's own main window never reached
+  the popup. Two faults: the synthetic dismiss click in
+  handle_cursor_button only fired when the click landed on a
+  non-Xwayland surface, but the main window is Xwayland too;
+  and popup tracking required a menu window type, missing
+  transient OR popups without one.
+- Fix: synthetic press+release is delivered to the tracked
+  popup whenever the click is not on the popup surface itself;
+  tracking now covers override-redirect windows that are menus
+  or transient (xwayland_surface_is_popup). With a real X grab
+  held by the popup, Xwayland's DIX also redirects the actual
+  click to the grab window; verified both paths dismiss.
+- Popup views no longer get borders/backdrop ring.

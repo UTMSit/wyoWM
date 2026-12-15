@@ -588,6 +588,8 @@ static void view_update_xdg_tiled_state(View *view) {
 	wyo_xdg_toplevel_set_tiled(view->xdg.toplevel, edges);
 }
 
+static bool xwayland_surface_is_popup(struct wyo_xwayland_surface *xsurface);
+
 static void view_update_border(View *view) {
 	if (!view) return;
 	if (view->mapped) {
@@ -606,6 +608,13 @@ static void view_update_border(View *view) {
                    !view->fullscreen &&
                    view->width > 0 &&
                    view->height > 0;
+    /* X11 popup menus are not windows: no border/highlight ring. */
+#if defined(WYO_HAS_XWAYLAND)
+    if (enabled && view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface &&
+        xwayland_surface_is_popup(view->xwayland.xsurface)) {
+        enabled = false;
+    }
+#endif
 	bool enabled_changed = false;
 	for (int i = 0; i < 4; i++) {
 		if (view->border[i] && view->border[i]->node.enabled != enabled) {
@@ -806,6 +815,11 @@ static bool xwayland_surface_is_menu(struct wyo_xwayland_surface *xsurface) {
            wyo_xwayland_surface_has_window_type(xsurface, WYO_XWAYLAND_NET_WM_WINDOW_TYPE_DND);
 }
 
+static bool xwayland_surface_is_popup(struct wyo_xwayland_surface *xsurface) {
+    if (!xsurface || !xsurface->override_redirect) return false;
+    return xwayland_surface_is_menu(xsurface) || xsurface->parent != NULL;
+}
+
 static void x11_popup_forget(Server *server, View *view) {
     if (!server || server->x11_popup_view != view) return;
     server->x11_popup_view = NULL;
@@ -813,8 +827,7 @@ static void x11_popup_forget(Server *server, View *view) {
     View *v;
     wl_list_for_each(v, &server->views, link) {
         if (v == view || !v->mapped || v->type != VIEW_TYPE_XWAYLAND) continue;
-        if (v->xwayland.xsurface && v->xwayland.xsurface->override_redirect &&
-            xwayland_surface_is_menu(v->xwayland.xsurface)) {
+        if (v->xwayland.xsurface && xwayland_surface_is_popup(v->xwayland.xsurface)) {
             server->x11_popup_view = v;
             break;
         }
@@ -852,8 +865,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
 	}
 
 	server_view_mapped(view->server, view);
-	if (xsurface && xsurface->override_redirect &&
-	    xwayland_surface_is_menu(xsurface)) {
+	if (xsurface && xwayland_surface_is_popup(xsurface)) {
 		view->server->x11_popup_view = view;
 	}
 	view_foreign_create(view);
