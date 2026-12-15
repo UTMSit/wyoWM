@@ -155,6 +155,17 @@ static void handle_foreign_set_minimized(struct wl_listener *listener, void *dat
     view_set_minimized(view, event->minimized);
 }
 
+static void handle_xdg_request_show_window_menu(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xdg.request_show_window_menu);
+    (void)data;
+    /* wyo has no window-menu UI; the useful response to a
+     * show-window-menu request is to activate the window. */
+    if (!view || !view->server || view->server->shutting_down) return;
+    if (!view->mapped) return;
+    if (view->minimized) view_set_minimized(view, false);
+    server_focus_view(view->server, view);
+}
+
 static void handle_xdg_request_minimize(struct wl_listener *listener, void *data) {
     View *view = wl_container_of(listener, view, xdg.request_minimize);
     (void)data;
@@ -1322,6 +1333,7 @@ View *view_create_xdg(Server *server, struct wyo_xdg_surface *xdg_surface, struc
     wl_list_init(&view->xdg.toplevel_destroy.link);
 	wl_list_init(&view->xdg.request_fullscreen.link);
 	wl_list_init(&view->xdg.request_minimize.link);
+	wl_list_init(&view->xdg.request_show_window_menu.link);
 	wl_list_init(&view->xdg.request_move.link);
     wl_list_init(&view->xdg.request_resize.link);
     wl_list_init(&view->xdg.new_popup.link);
@@ -1352,6 +1364,8 @@ View *view_create_xdg(Server *server, struct wyo_xdg_surface *xdg_surface, struc
 	wl_signal_add(&toplevel->events.request_fullscreen, &view->xdg.request_fullscreen);
 	view->xdg.request_minimize.notify = handle_xdg_request_minimize;
 	wl_signal_add(&toplevel->events.request_minimize, &view->xdg.request_minimize);
+	view->xdg.request_show_window_menu.notify = handle_xdg_request_show_window_menu;
+	wl_signal_add(&toplevel->events.request_show_window_menu, &view->xdg.request_show_window_menu);
 	view->xdg.request_move.notify = handle_request_move;
     wl_signal_add(&toplevel->events.request_move, &view->xdg.request_move);
 
@@ -1416,6 +1430,7 @@ void view_destroy(View *view) {
 		listener_remove(&view->xdg.toplevel_destroy);
 		listener_remove(&view->xdg.request_fullscreen);
 		listener_remove(&view->xdg.request_minimize);
+		listener_remove(&view->xdg.request_show_window_menu);
 		listener_remove(&view->xdg.request_move);
 		listener_remove(&view->xdg.request_resize);
 		listener_remove(&view->xdg.new_popup);
@@ -1506,6 +1521,7 @@ void view_cleanup_for_shutdown(View *view) {
 		listener_remove(&view->xdg.toplevel_destroy);
 		listener_remove(&view->xdg.request_fullscreen);
 		listener_remove(&view->xdg.request_minimize);
+		listener_remove(&view->xdg.request_show_window_menu);
 		listener_remove(&view->xdg.request_move);
 		listener_remove(&view->xdg.request_resize);
 		listener_remove(&view->xdg.new_popup);
@@ -1884,6 +1900,7 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     if (!view->xdg.listeners_initialized) return;
     listener_remove(&view->xdg.request_fullscreen);
 		listener_remove(&view->xdg.request_minimize);
+		listener_remove(&view->xdg.request_show_window_menu);
 	listener_remove(&view->xdg.request_move);
 	listener_remove(&view->xdg.request_resize);
 	listener_remove(&view->xdg.toplevel_destroy);

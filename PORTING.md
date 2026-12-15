@@ -1478,3 +1478,12 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   red-ish border pixels at pulse peak (0 at trough).
 - request_shaded remains intentionally unhandled: wyo has
   no titlebar/shading model.
+
+## Update 92 - xdg show_window_menu activates the window
+
+- request_show_window_menu was emitted but unhandled.
+  wyo has no window-menu UI, so the handler activates the
+  window (unminimizing first) - the useful core response.
+- Verified in sandbox: two-window xdg client sends
+  show_window_menu on the unfocused window; focused-border
+  color centroid moves to it. 0 FATAL.

@@ -94,6 +94,7 @@ typedef struct View {
          	struct wl_listener toplevel_destroy;
 			struct wl_listener request_fullscreen;
 			struct wl_listener request_minimize;
+			struct wl_listener request_show_window_menu;
 			struct wl_listener request_move;
             struct wl_listener request_resize;
             struct wl_listener new_popup;
