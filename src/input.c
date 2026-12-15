@@ -14312,6 +14312,7 @@ struct im_bridge {
 	struct wl_listener im_commit;
 	struct wl_listener im_destroy;
 	struct wl_listener im_grab_keyboard;
+	struct wl_listener im_new_popup;
 	struct wl_listener seat_focus_change;
 	struct wl_list link;
 };
@@ -14380,6 +14381,132 @@ static void im_bridge_deactivate(struct im_bridge *bridge) {
 	}
 }
 
+static Server *im_bridge_server;
+void scene_node_get_size(struct wyo_scene_node *node, int *width, int *height);
+static struct wl_list im_bridge_popups;
+
+struct im_bridge_popup {
+	struct wlr_input_popup_surface_v2 *popup;
+	struct wyo_scene_tree *tree;
+	struct wl_listener destroy;
+	struct im_bridge *bridge;
+	struct wl_list link;
+};
+
+static View *im_bridge_view_from_surface(struct wyo_surface *surface) {
+	if (!im_bridge_server || !surface) {
+		return NULL;
+	}
+	struct wyo_surface *root = wyo_surface_get_root_surface(surface);
+	if (!root) {
+		root = surface;
+	}
+	View *view;
+	wl_list_for_each(view, &im_bridge_server->views, link) {
+		if (view->type == VIEW_TYPE_XDG && view->xdg.xdg_surface &&
+				view->xdg.xdg_surface->surface == root) {
+			return view;
+		}
+#if defined(WYO_HAS_XWAYLAND)
+		if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface &&
+				view->xwayland.xsurface->surface == root) {
+			return view;
+		}
+#endif
+	}
+	return NULL;
+}
+
+static void im_bridge_update_popup(struct im_bridge_popup *bp) {
+	if (!bp->tree || !im_bridge_server) {
+		return;
+	}
+	struct wyo_text_input_v3 *ti =
+		im_bridge_focused_text_input(bp->bridge->im->seat);
+	if (!ti || !ti->focused_surface) {
+		return;
+	}
+	View *view = im_bridge_view_from_surface(ti->focused_surface);
+	if (!view) {
+		return;
+	}
+	struct wyo_scene_tree *parent = view->scene_tree ? view->scene_tree :
+		view->root_tree;
+	if (!parent) {
+		return;
+	}
+	if (bp->tree->node.parent != parent) {
+		wyo_scene_node_reparent(&bp->tree->node, parent);
+	}
+	int pw = 0, ph = 0;
+	scene_node_get_size(&bp->tree->node, &pw, &ph);
+	int x = ti->current.cursor_rectangle.x;
+	int y = ti->current.cursor_rectangle.y + ti->current.cursor_rectangle.height;
+	if (view->width > 0 && pw > 0) {
+		if (x > view->width - pw) x = view->width - pw;
+		if (x < 0) x = 0;
+	}
+	if (view->height > 0 && ph > 0) {
+		if (y > view->height - ph) y = view->height - ph;
+		if (y < 0) y = 0;
+	}
+	wyo_scene_node_set_position(&bp->tree->node, x, y);
+	wyo_scene_node_raise_to_top(&bp->tree->node);
+}
+
+static void im_bridge_update_popups(struct im_bridge *bridge) {
+	struct im_bridge_popup *bp;
+	wl_list_for_each(bp, &im_bridge_popups, link) {
+		if (bp->bridge == bridge) {
+			im_bridge_update_popup(bp);
+		}
+	}
+}
+
+static void im_bridge_popup_destroy(struct wl_listener *listener, void *data) {
+	struct im_bridge_popup *bp =
+		wl_container_of(listener, bp, destroy);
+	(void)data;
+	wl_list_remove(&bp->link);
+	wl_list_remove(&bp->destroy.link);
+	if (bp->tree) {
+		wyo_scene_node_destroy(&bp->tree->node);
+	}
+	free(bp);
+}
+
+static void im_bridge_handle_new_popup(struct wl_listener *listener, void *data) {
+	struct im_bridge *bridge = wl_container_of(listener, bridge, im_new_popup);
+	struct wlr_input_popup_surface_v2 *popup = data;
+	if (!im_bridge_server || !popup || !popup->surface) {
+		return;
+	}
+	struct wyo_text_input_v3 *ti =
+		im_bridge_focused_text_input(bridge->im->seat);
+	View *view = ti ? im_bridge_view_from_surface(ti->focused_surface) : NULL;
+	struct wyo_scene_tree *parent = view ?
+		(view->scene_tree ? view->scene_tree : view->root_tree) :
+		im_bridge_server->scene_tree;
+	if (!parent) {
+		return;
+	}
+	struct im_bridge_popup *bp = calloc(1, sizeof(struct im_bridge_popup));
+	if (!bp) {
+		return;
+	}
+	bp->bridge = bridge;
+	bp->popup = popup;
+	bp->tree = wyo_scene_subsurface_tree_create(parent, popup->surface);
+	if (!bp->tree) {
+		free(bp);
+		return;
+	}
+	bp->destroy.notify = im_bridge_popup_destroy;
+	wl_signal_add(&popup->events.destroy, &bp->destroy);
+	wl_list_insert(&im_bridge_popups, &bp->link);
+	im_bridge_update_popup(bp);
+}
+
 static void im_bridge_handle_commit(struct wl_listener *listener, void *data) {
 	struct im_bridge *bridge = wl_container_of(listener, bridge, im_commit);
 	(void)data;
@@ -14401,6 +14528,7 @@ static void im_bridge_handle_commit(struct wl_listener *listener, void *data) {
 			state->preedit.cursor_begin, state->preedit.cursor_end);
 	}
 	wyo_text_input_v3_send_done(ti);
+	im_bridge_update_popups(bridge);
 }
 
 /* --- IM keyboard grab --- */
@@ -14531,6 +14659,7 @@ static void im_bridge_handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&bridge->im_destroy.link);
 	wl_list_remove(&bridge->im_commit.link);
 	wl_list_remove(&bridge->im_grab_keyboard.link);
+	wl_list_remove(&bridge->im_new_popup.link);
 	wl_list_remove(&bridge->seat_focus_change.link);
 	free(bridge);
 }
@@ -14545,6 +14674,7 @@ static void im_bridge_handle_focus_change(struct wl_listener *listener, void *da
 	if (ti && ti->current_enabled) {
 		im_bridge_activate(bridge, ti);
 	}
+	im_bridge_update_popups(bridge);
 	(void)event;
 }
 
@@ -14562,6 +14692,8 @@ static void im_bridge_handle_new_input_method(struct wl_listener *listener, void
 	wl_signal_add(&im->events.destroy, &bridge->im_destroy);
 	bridge->im_grab_keyboard.notify = im_bridge_handle_grab_keyboard;
 	wl_signal_add(&im->events.grab_keyboard, &bridge->im_grab_keyboard);
+	bridge->im_new_popup.notify = im_bridge_handle_new_popup;
+	wl_signal_add(&im->events.new_popup_surface, &bridge->im_new_popup);
 	bridge->seat_focus_change.notify = im_bridge_handle_focus_change;
 	wl_signal_add(&im->seat->keyboard_state.events.focus_change,
 		&bridge->seat_focus_change);
@@ -14645,12 +14777,15 @@ static void im_bridge_handle_display_destroy(struct wl_listener *listener, void 
  * destroy listener FIRST so it runs before the managers' own
  * destroy handlers (FIFO) and detaches bridge listeners in
  * time for their empty-list assertions. */
-void input_method_bridge_init(struct wl_display *display) {
-	if (!display || im_bridges_initialized) {
+void input_method_bridge_init(Server *server) {
+	if (!server || im_bridges_initialized) {
 		return;
 	}
 	im_bridges_initialized = true;
+	im_bridge_server = server;
 	wl_list_init(&im_bridges_list);
+	wl_list_init(&im_bridge_popups);
+	struct wl_display *display = server->display;
 	im_bridge_display_destroy.notify = im_bridge_handle_display_destroy;
 	wl_display_add_destroy_listener(display, &im_bridge_display_destroy);
 }

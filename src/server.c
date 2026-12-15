@@ -1220,7 +1220,7 @@ bool server_init(Server *server) {
         wl_signal_add(&server->pointer_constraints->events.new_constraint, &server->new_constraint);
     }
 
-    input_method_bridge_init(server->display);
+    input_method_bridge_init(server);
     struct wyo_text_input_manager_v3 *ti_manager =
         wyo_text_input_manager_v3_create(server->display);
     struct wyo_input_method_manager_v2 *im_manager =

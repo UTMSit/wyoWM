@@ -1593,7 +1593,7 @@ struct wyo_input_method_manager_v2 {
 
 struct wyo_input_method_manager_v2 *wyo_input_method_manager_v2_create(
 	struct wl_display *display);
-void input_method_bridge_init(struct wl_display *display);
+void input_method_bridge_init(struct Server *server);
 void input_method_bridge_set_managers(
 	struct wyo_input_method_manager_v2 *im_manager,
 	struct wyo_text_input_manager_v3 *ti_manager);

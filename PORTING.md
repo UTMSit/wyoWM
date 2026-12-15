@@ -1639,3 +1639,15 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   "hello" -> IM activates with surroundings; IM preedit
   "ka" + delete + commit "HELLO" arrive at the app.
   Clean shutdown, 0 FATAL.
+
+## Update 101 - IM popup surfaces positioned at the text cursor
+
+- zwp_input_popup_surface_v2 surfaces (candidate windows)
+  were mapped by the protocol layer but never placed in the
+  scene, so they were invisible. The bridge now creates a
+  subsurface tree for each popup under the focused text
+  input's view, positioned at its cursor rectangle (clamped
+  to the view), following cursor moves and focus changes.
+- Verified in sandbox: app with cursor rect (50,30,10,20)
+  -> IM popup (120x60 magenta) renders at (58,58) in
+  screencopy. 0 FATAL.
