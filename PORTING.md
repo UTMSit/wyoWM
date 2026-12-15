@@ -1306,6 +1306,12 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   cached per scene output and re-tests skipped until it changes.
 - Size experiments measured and rejected (byte-identical
   results): -fno-semantic-interposition, -falign-*=1.
+  Later: -fvisibility=hidden stripped 742,488 B (larger than
+  738,392 baseline, 0 defined dynamic symbols either way);
+  PGO (-fprofile-generate/-use trained on the sandbox anim
+  workload) stripped 742,472 B with WM CPU identical within
+  jiffy noise over 2000-frame runs (710/720 ms vs 710/760 ms
+  baseline). Both rejected; do not retry.
 - A/B frame-latency measurement of the blur cache (sandbox,
   headless on radeonsi render node, animating shm client under
   a blur rule, 300 frame-callback commits): pre-cache
