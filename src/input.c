@@ -7,6 +7,8 @@
 #include <wlr/types/wlr_tablet_v2.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
+#include <wlr/types/wlr_ext_data_control_v1.h>
+#include "ext-data-control-v1-protocol.h"
 #include "virtual-pointer-unstable-v1-protocol.h"
 #include "virtual-keyboard-unstable-v1-protocol.h"
 #include "ext-workspace-v1-protocol.h"
@@ -7700,12 +7702,19 @@ struct wlr_client_data_source *client_data_source_create(
 #include <wlr/util/log.h>
 
 static const struct wl_data_offer_interface data_offer_impl;
+static const struct ext_data_control_offer_v1_interface ext_data_control_offer_impl;
 
 static struct wyo_data_offer *data_offer_from_resource(
 		struct wl_resource *resource) {
-	assert(wl_resource_instance_of(resource, &wl_data_offer_interface,
-		&data_offer_impl));
-	return wl_resource_get_user_data(resource);
+	if (wl_resource_instance_of(resource, &wl_data_offer_interface,
+			&data_offer_impl) ||
+			wl_resource_instance_of(resource,
+				&ext_data_control_offer_v1_interface,
+				&ext_data_control_offer_impl)) {
+		return wl_resource_get_user_data(resource);
+	}
+	assert(0 && "data_offer_from_resource: unknown resource type");
+	return NULL;
 }
 
 static uint32_t data_offer_choose_action(struct wyo_data_offer *offer) {
@@ -7925,10 +7934,15 @@ static void data_offer_handle_source_destroy(struct wl_listener *listener,
 	data_offer_destroy(offer);
 }
 
-struct wyo_data_offer *data_offer_create(struct wl_resource *device_resource,
-		struct wyo_data_source *source, enum wyo_data_offer_type type) {
-	struct wyo_seat_client *seat_client =
-		seat_client_from_data_device_resource(device_resource);
+static struct wyo_data_offer *data_offer_create_inner(
+		struct wyo_seat_client *seat_client,
+		struct wl_resource *device_resource,
+		struct wyo_data_source *source, enum wyo_data_offer_type type,
+		const struct wl_interface *offer_interface,
+		const void *offer_impl,
+		wl_resource_destroy_func_t offer_destroy_cb,
+		void (*send_data_offer)(struct wl_resource *, struct wl_resource *),
+		void (*send_mime)(struct wl_resource *, const char *)) {
 	assert(seat_client != NULL);
 	assert(source != NULL); // a NULL source means no selection
 
@@ -7942,13 +7956,13 @@ struct wyo_data_offer *data_offer_create(struct wl_resource *device_resource,
 	struct wl_client *client = wl_resource_get_client(device_resource);
 	uint32_t version = wl_resource_get_version(device_resource);
 	offer->resource =
-		wl_resource_create(client, &wl_data_offer_interface, version, 0);
+		wl_resource_create(client, offer_interface, version, 0);
 	if (offer->resource == NULL) {
 		free(offer);
 		return NULL;
 	}
-	wl_resource_set_implementation(offer->resource, &data_offer_impl, offer,
-		data_offer_handle_resource_destroy);
+	wl_resource_set_implementation(offer->resource, offer_impl, offer,
+		offer_destroy_cb);
 
 	switch (type) {
 	case WLR_DATA_OFFER_SELECTION:
@@ -7962,14 +7976,24 @@ struct wyo_data_offer *data_offer_create(struct wl_resource *device_resource,
 	offer->source_destroy.notify = data_offer_handle_source_destroy;
 	wl_signal_add(&source->events.destroy, &offer->source_destroy);
 
-	wl_data_device_send_data_offer(device_resource, offer->resource);
+	send_data_offer(device_resource, offer->resource);
 
 	char **p;
 	wl_array_for_each(p, &source->mime_types) {
-		wl_data_offer_send_offer(offer->resource, *p);
+		send_mime(offer->resource, *p);
 	}
 
 	return offer;
+}
+
+struct wyo_data_offer *data_offer_create(struct wl_resource *device_resource,
+		struct wyo_data_source *source, enum wyo_data_offer_type type) {
+	struct wyo_seat_client *seat_client =
+		seat_client_from_data_device_resource(device_resource);
+	return data_offer_create_inner(seat_client, device_resource, source, type,
+		&wl_data_offer_interface, &data_offer_impl,
+		data_offer_handle_resource_destroy,
+		wl_data_device_send_data_offer, wl_data_offer_send_offer);
 }
 
 static void drag_handle_seat_client_destroy(struct wl_listener *listener,
@@ -13574,4 +13598,440 @@ struct wlr_virtual_pointer_manager_v1 *wlr_virtual_pointer_manager_v1_create(
 
 void input_set_virtual_pointer_server(Server *server) {
 	virtual_pointer_server = server;
+}
+
+/* ------------------------------------------------------------------ */
+/* ext-data-control protocol, ported in-tree from wlroots           */
+/* types/ext_data_control_v1 (MIT licensed).                        */
+/* ------------------------------------------------------------------ */
+
+struct ext_primary_wrapper {
+	struct wyo_primary_selection_source base;
+	struct ext_data_control_source *ext;
+};
+
+struct ext_data_control_source {
+	struct wyo_data_source base;
+	struct wl_resource *resource;
+	struct ext_primary_wrapper *primary_wrapper;
+};
+
+static void ext_primary_wrapper_send(struct wyo_primary_selection_source *source,
+		const char *mime_type, int32_t fd) {
+	struct ext_primary_wrapper *wrapper =
+		wl_container_of(source, wrapper, base);
+	ext_data_control_source_v1_send_send(wrapper->ext->resource, mime_type, fd);
+}
+
+static void ext_primary_wrapper_destroy_impl(struct wyo_primary_selection_source *source) {
+	struct ext_primary_wrapper *wrapper =
+		wl_container_of(source, wrapper, base);
+	if (wrapper->ext) {
+		wrapper->ext->primary_wrapper = NULL;
+	}
+	free(wrapper);
+}
+
+static const struct wyo_primary_selection_source_impl ext_primary_wrapper_impl = {
+	.send = ext_primary_wrapper_send,
+	.destroy = ext_primary_wrapper_destroy_impl,
+};
+
+static void ext_ctrl_source_send(struct wyo_data_source *source,
+		const char *mime_type, int32_t fd) {
+	struct ext_data_control_source *ext_source =
+		wl_container_of(source, ext_source, base);
+	ext_data_control_source_v1_send_send(ext_source->resource, mime_type, fd);
+}
+
+static void ext_ctrl_source_destroy_impl(struct wyo_data_source *source) {
+	struct ext_data_control_source *ext_source =
+		wl_container_of(source, ext_source, base);
+	ext_data_control_source_v1_send_cancelled(ext_source->resource);
+	wl_resource_set_user_data(ext_source->resource, NULL);
+	free(ext_source);
+}
+
+static const struct wyo_data_source_impl ext_ctrl_source_impl = {
+	.send = ext_ctrl_source_send,
+	.destroy = ext_ctrl_source_destroy_impl,
+};
+
+static void ext_ctrl_source_offer(struct wl_client *client,
+		struct wl_resource *resource, const char *mime_type) {
+	struct ext_data_control_source *source = wl_resource_get_user_data(resource);
+	(void)client;
+	if (!source) {
+		return;
+	}
+	char **mime_type_ptr = wl_array_add(&source->base.mime_types, sizeof(*mime_type_ptr));
+	if (mime_type_ptr) {
+		*mime_type_ptr = strdup(mime_type);
+	}
+}
+
+static void ext_ctrl_source_request_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_data_control_source_v1_interface ext_ctrl_source_interface = {
+	.offer = ext_ctrl_source_offer,
+	.destroy = ext_ctrl_source_request_destroy,
+};
+
+static void ext_ctrl_source_resource_destroy(struct wl_resource *resource) {
+	struct ext_data_control_source *source = wl_resource_get_user_data(resource);
+	if (source) {
+		if (source->primary_wrapper) {
+			wyo_primary_selection_source_destroy(&source->primary_wrapper->base);
+		}
+		wyo_data_source_destroy(&source->base);
+	}
+}
+
+static void ext_offer_request_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_data_control_offer_v1_interface ext_data_control_offer_impl = {
+	.receive = data_offer_handle_receive,
+	.destroy = ext_offer_request_destroy,
+};
+
+static void ext_primary_offer_receive(struct wl_client *client,
+		struct wl_resource *resource, const char *mime_type, int32_t fd) {
+	struct wlr_ext_data_control_device_v1 *device =
+		wl_resource_get_user_data(resource);
+	(void)client;
+	if (!device || !device->seat) {
+		close(fd);
+		return;
+	}
+	struct wyo_seat *seat = (struct wyo_seat *)device->seat;
+	if (seat->primary_selection_source == NULL) {
+		close(fd);
+		return;
+	}
+	wyo_primary_selection_source_send(
+		(struct wyo_primary_selection_source *)seat->primary_selection_source,
+		mime_type, fd);
+}
+
+static void ext_primary_offer_resource_destroy(struct wl_resource *resource) {
+	struct wlr_ext_data_control_device_v1 *device =
+		wl_resource_get_user_data(resource);
+	if (device && device->primary_selection_offer_resource == resource) {
+		device->primary_selection_offer_resource = NULL;
+	}
+}
+
+static const struct ext_data_control_offer_v1_interface ext_primary_offer_impl = {
+	.receive = ext_primary_offer_receive,
+	.destroy = ext_offer_request_destroy,
+};
+
+static void ext_device_send_selection(
+		struct wlr_ext_data_control_device_v1 *device,
+		struct wyo_data_source *source, bool primary);
+
+static void ext_device_send_primary_selection(
+		struct wlr_ext_data_control_device_v1 *device,
+		struct wyo_primary_selection_source *source) {
+	if (device->primary_selection_offer_resource) {
+		wl_resource_destroy(device->primary_selection_offer_resource);
+		device->primary_selection_offer_resource = NULL;
+	}
+	if (!source) {
+		ext_data_control_device_v1_send_primary_selection(device->resource, NULL);
+		return;
+	}
+	struct wl_client *client = wl_resource_get_client(device->resource);
+	struct wl_resource *offer = wl_resource_create(client,
+		&ext_data_control_offer_v1_interface,
+		wl_resource_get_version(device->resource), 0);
+	if (!offer) {
+		ext_data_control_device_v1_send_primary_selection(device->resource, NULL);
+		return;
+	}
+	wl_resource_set_implementation(offer, &ext_primary_offer_impl, device,
+		ext_primary_offer_resource_destroy);
+	device->primary_selection_offer_resource = offer;
+
+	ext_data_control_device_v1_send_data_offer(device->resource, offer);
+	char **p;
+	wl_array_for_each(p, &source->mime_types) {
+		ext_data_control_offer_v1_send_offer(offer, *p);
+	}
+	ext_data_control_device_v1_send_primary_selection(device->resource, offer);
+}
+
+static void ext_device_send_selection(
+		struct wlr_ext_data_control_device_v1 *device,
+		struct wyo_data_source *source, bool primary) {
+	if (primary) {
+		ext_device_send_primary_selection(device,
+			(struct wyo_primary_selection_source *)source);
+		return;
+	}
+	if (device->selection_offer_resource) {
+		wl_resource_destroy(device->selection_offer_resource);
+		device->selection_offer_resource = NULL;
+	}
+	if (!source) {
+		ext_data_control_device_v1_send_selection(device->resource, NULL);
+		return;
+	}
+	struct wyo_seat *seat = (struct wyo_seat *)device->seat;
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_for_wl_client(seat,
+			wl_resource_get_client(device->resource));
+	if (!seat_client) {
+		ext_data_control_device_v1_send_selection(device->resource, NULL);
+		return;
+	}
+	struct wyo_data_offer *offer = data_offer_create_inner(seat_client,
+		device->resource, source, WLR_DATA_OFFER_SELECTION,
+		&ext_data_control_offer_v1_interface, &ext_data_control_offer_impl,
+		data_offer_handle_resource_destroy,
+		ext_data_control_device_v1_send_data_offer,
+		ext_data_control_offer_v1_send_offer);
+	if (!offer) {
+		ext_data_control_device_v1_send_selection(device->resource, NULL);
+		return;
+	}
+	device->selection_offer_resource = offer->resource;
+	ext_data_control_device_v1_send_selection(device->resource, offer->resource);
+}
+
+static void ext_device_seat_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_ext_data_control_device_v1 *device =
+		wl_container_of(listener, device, seat_destroy);
+	(void)data;
+	wl_resource_destroy(device->resource);
+}
+
+static void ext_device_seat_set_selection(struct wl_listener *listener, void *data) {
+	struct wlr_ext_data_control_device_v1 *device =
+		wl_container_of(listener, device, seat_set_selection);
+	struct wyo_seat *seat = data;
+	ext_device_send_selection(device, seat->selection_source, false);
+}
+
+static void ext_device_seat_set_primary_selection(struct wl_listener *listener, void *data) {
+	struct wlr_ext_data_control_device_v1 *device =
+		wl_container_of(listener, device, seat_set_primary_selection);
+	struct wyo_seat *seat = data;
+	ext_device_send_selection(device,
+		(struct wyo_data_source *)seat->primary_selection_source, true);
+}
+
+static void ext_device_resource_destroy(struct wl_resource *resource) {
+	struct wlr_ext_data_control_device_v1 *device =
+		wl_resource_get_user_data(resource);
+	if (!device) {
+		return;
+	}
+	wl_list_remove(&device->link);
+	wl_list_remove(&device->seat_destroy.link);
+	wl_list_remove(&device->seat_set_selection.link);
+	wl_list_remove(&device->seat_set_primary_selection.link);
+	if (device->selection_offer_resource) {
+		wl_resource_destroy(device->selection_offer_resource);
+	}
+	if (device->primary_selection_offer_resource) {
+		wl_resource_destroy(device->primary_selection_offer_resource);
+	}
+	free(device);
+}
+
+static void ext_device_set_selection(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *source_resource) {
+	struct wlr_ext_data_control_device_v1 *device =
+		wl_resource_get_user_data(resource);
+	if (!device) {
+		return;
+	}
+	struct wyo_seat *seat = (struct wyo_seat *)device->seat;
+	struct ext_data_control_source *source = source_resource ?
+		wl_resource_get_user_data(source_resource) : NULL;
+	wyo_seat_set_selection(seat, source ? &source->base : NULL,
+		wl_display_next_serial(wl_client_get_display(client)));
+}
+
+static void ext_device_set_primary_selection(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *source_resource) {
+	struct wlr_ext_data_control_device_v1 *device =
+		wl_resource_get_user_data(resource);
+	if (!device) {
+		return;
+	}
+	struct wyo_seat *seat = (struct wyo_seat *)device->seat;
+	struct ext_data_control_source *source = source_resource ?
+		wl_resource_get_user_data(source_resource) : NULL;
+	struct wyo_primary_selection_source *primary = NULL;
+	if (source) {
+		if (!source->primary_wrapper) {
+			struct ext_primary_wrapper *wrapper =
+				calloc(1, sizeof(struct ext_primary_wrapper));
+			if (!wrapper) {
+				return;
+			}
+			wrapper->ext = source;
+			wyo_primary_selection_source_init(&wrapper->base,
+				&ext_primary_wrapper_impl);
+			char **p;
+			wl_array_for_each(p, &source->base.mime_types) {
+				char **dst = wl_array_add(&wrapper->base.mime_types, sizeof(*dst));
+				if (dst) {
+					*dst = strdup(*p);
+				}
+			}
+			source->primary_wrapper = wrapper;
+		}
+		primary = &source->primary_wrapper->base;
+	}
+	wyo_seat_set_primary_selection(seat, primary,
+		wl_display_next_serial(wl_client_get_display(client)));
+}
+
+static void ext_device_request_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_data_control_device_v1_interface ext_device_impl = {
+	.set_selection = ext_device_set_selection,
+	.destroy = ext_device_request_destroy,
+	.set_primary_selection = ext_device_set_primary_selection,
+};
+
+static void ext_manager_create_data_source(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id) {
+	struct ext_data_control_source *source =
+		calloc(1, sizeof(struct ext_data_control_source));
+	if (!source) {
+		return;
+	}
+	uint32_t version = wl_resource_get_version(manager_resource);
+	source->resource = wl_resource_create(client,
+		&ext_data_control_source_v1_interface, version, id);
+	if (!source->resource) {
+		free(source);
+		return;
+	}
+	wl_resource_set_implementation(source->resource, &ext_ctrl_source_interface,
+		source, ext_ctrl_source_resource_destroy);
+	wyo_data_source_init(&source->base, &ext_ctrl_source_impl);
+}
+
+static void ext_manager_get_data_device(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id,
+		struct wl_resource *seat_resource) {
+	struct wlr_ext_data_control_manager_v1 *manager =
+		wl_resource_get_user_data(manager_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+	struct wl_resource *resource = wl_resource_create(client,
+		&ext_data_control_device_v1_interface,
+		wl_resource_get_version(manager_resource), id);
+	if (!resource) {
+		return;
+	}
+	if (!seat_client || !seat_client->seat) {
+		wl_resource_set_implementation(resource, &ext_device_impl, NULL,
+			NULL);
+		return;
+	}
+
+	struct wlr_ext_data_control_device_v1 *device = NULL;
+	{
+		device = calloc(1, sizeof(struct wlr_ext_data_control_device_v1));
+		if (!device) {
+			wl_resource_destroy(resource);
+			return;
+		}
+		device->manager = manager;
+		device->seat = (struct wlr_seat *)seat_client->seat;
+		wl_list_insert(&manager->devices, &device->link);
+
+		device->seat_destroy.notify = ext_device_seat_destroy;
+		wl_signal_add(&seat_client->seat->events.destroy,
+			&device->seat_destroy);
+		device->seat_set_selection.notify = ext_device_seat_set_selection;
+		wl_signal_add(&seat_client->seat->events.set_selection,
+			&device->seat_set_selection);
+		device->seat_set_primary_selection.notify =
+			ext_device_seat_set_primary_selection;
+		wl_signal_add(&seat_client->seat->events.set_primary_selection,
+			&device->seat_set_primary_selection);
+
+		wl_signal_emit_mutable(&manager->events.new_device, device);
+	}
+	device->resource = resource;
+	wl_resource_set_implementation(resource, &ext_device_impl, device,
+		ext_device_resource_destroy);
+
+	ext_device_send_selection(device, seat_client->seat->selection_source, false);
+	ext_device_send_selection(device,
+		(struct wyo_data_source *)seat_client->seat->primary_selection_source, true);
+}
+
+static void ext_manager_destroy_req(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_data_control_manager_v1_interface ext_manager_impl = {
+	.create_data_source = ext_manager_create_data_source,
+	.get_data_device = ext_manager_get_data_device,
+	.destroy = ext_manager_destroy_req,
+};
+
+static void ext_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_ext_data_control_manager_v1 *manager = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&ext_data_control_manager_v1_interface, version, id);
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_implementation(resource, &ext_manager_impl, manager, NULL);
+}
+
+static void ext_manager_display_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_ext_data_control_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wlr_ext_data_control_manager_v1 *wlr_ext_data_control_manager_v1_create(
+		struct wl_display *display, uint32_t version) {
+	struct wlr_ext_data_control_manager_v1 *manager =
+		calloc(1, sizeof(struct wlr_ext_data_control_manager_v1));
+	if (!manager) {
+		return NULL;
+	}
+	manager->global = wl_global_create(display,
+		&ext_data_control_manager_v1_interface, version, manager,
+		ext_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_list_init(&manager->devices);
+	wl_signal_init(&manager->events.destroy);
+	wl_signal_init(&manager->events.new_device);
+
+	manager->display_destroy.notify = ext_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
 }

@@ -1586,3 +1586,23 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: client warps to (640,360), clicks
   BTN_LEFT, scrolls axis 15 - its window receives
   enter/button/axis with correct coordinates. 0 FATAL.
+
+## Update 98 - ext-data-control protocol ported
+
+- ext_data_control_manager_v1 was header-only: clipboard
+  managers (cliphist-style daemons) had no privileged
+  selection interface. Ported from wlroots
+  types/ext_data_control_v1: manager/device/source/offer,
+  selection + primary-selection forwarding through the
+  existing seat data-device machinery.
+- data_offer_create generalized into an inner constructor
+  parameterized by interface/impl/send callbacks so both
+  wl_data_offer and ext_data_control_offer resources share
+  the same wyo_data_offer lifecycle; data_offer_from_resource
+  accepts either interface. Primary selection from control
+  clients uses a wrapper primary source forwarding send to
+  the ext source (the two source structs are layout-
+  incompatible; an early cast crashed the compositor).
+- Verified in sandbox: control client sets selection +
+  primary; second control client receives both offers and
+  reads back ctrl-hello / prim-hello. 0 FATAL.

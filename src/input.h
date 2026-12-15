@@ -109,6 +109,8 @@ void input_handle_virtual_keyboard(struct Server *server, struct wlr_input_devic
 void input_set_virtual_pointer_server(struct Server *server);
 struct wlr_virtual_pointer_manager_v1 *wlr_virtual_pointer_manager_v1_create(
 	struct wl_display *display);
+struct wlr_ext_data_control_manager_v1 *wlr_ext_data_control_manager_v1_create(
+	struct wl_display *display, uint32_t version);
 struct wlr_virtual_keyboard_manager_v1 *wlr_virtual_keyboard_manager_v1_create(
 	struct wl_display *display);
 void input_mark_cursor_output(struct Server *server);

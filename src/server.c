@@ -1311,6 +1311,8 @@ if (config_default_path(config_path, sizeof(config_path))) {
     server->virtual_pointer_manager =
         wlr_virtual_pointer_manager_v1_create(server->display);
     input_set_virtual_pointer_server(server);
+    server->ext_data_control_manager =
+        wlr_ext_data_control_manager_v1_create(server->display, 1);
     if (server->virtual_keyboard_manager) {
         server->new_virtual_keyboard.notify = handle_new_virtual_keyboard;
         wl_signal_add(&server->virtual_keyboard_manager->events.new_virtual_keyboard,
