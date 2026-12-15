@@ -105,6 +105,9 @@ void input_destroy(struct Server *server);
 void input_spawn_command(const char *command);
 void input_reload_keymaps(struct Server *server);
 void input_reload_cursor(struct Server *server);
+void input_handle_virtual_keyboard(struct Server *server, struct wlr_input_device *device);
+struct wlr_virtual_keyboard_manager_v1 *wlr_virtual_keyboard_manager_v1_create(
+	struct wl_display *display);
 void input_mark_cursor_output(struct Server *server);
 void input_refocus_pointer(struct Server *server);
 WyoXCursorManager *wyo_xcursor_manager_create(const char *name, uint32_t size);

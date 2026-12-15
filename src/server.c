@@ -8,6 +8,7 @@
 #include "xwayland-shell-v1-protocol.h"
 #include "view.h"
 #include "input.h"
+#include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include "wallpaper.h"
 #define XWAYLAND_PATH "/usr/bin/Xwayland"
 #define HAVE_XWAYLAND_LISTENFD 1
@@ -879,31 +880,33 @@ void server_focus_view(Server *server, View *view) {
         }
 
         if (server->seat &&
-            server->active_keyboard &&
             view->type == VIEW_TYPE_XDG &&
             view->xdg.xdg_surface &&
             view->xdg.xdg_surface->surface) {
+            /* Enter even with no keyboard yet (hotplug/virtual
+             * keyboards arrive later; set_keyboard re-enters). */
+            static const struct wlr_keyboard_modifiers empty_mods = {0};
             wyo_seat_set_keyboard(server->seat, server->active_keyboard);
             wyo_seat_keyboard_notify_enter(
                 server->seat,
                 view->xdg.xdg_surface->surface,
-                server->active_keyboard->keycodes,
-                server->active_keyboard->num_keycodes,
-                &server->active_keyboard->modifiers
+                server->active_keyboard ? server->active_keyboard->keycodes : NULL,
+                server->active_keyboard ? server->active_keyboard->num_keycodes : 0,
+                server->active_keyboard ? &server->active_keyboard->modifiers : &empty_mods
             );
 #if defined(WYO_HAS_XWAYLAND)
         } else if (server->seat &&
-                   server->active_keyboard &&
                    view->type == VIEW_TYPE_XWAYLAND &&
                    view->xwayland.xsurface &&
                    view->xwayland.xsurface->surface) {
+            static const struct wlr_keyboard_modifiers empty_mods = {0};
             wyo_seat_set_keyboard(server->seat, server->active_keyboard);
             wyo_seat_keyboard_notify_enter(
                 server->seat,
                 view->xwayland.xsurface->surface,
-                server->active_keyboard->keycodes,
-                server->active_keyboard->num_keycodes,
-                &server->active_keyboard->modifiers
+                server->active_keyboard ? server->active_keyboard->keycodes : NULL,
+                server->active_keyboard ? server->active_keyboard->num_keycodes : 0,
+                server->active_keyboard ? &server->active_keyboard->modifiers : &empty_mods
             );
 #endif
         }
@@ -1110,6 +1113,13 @@ static void handle_new_constraint(struct wl_listener *listener, void *data) {
     }
 }
 
+static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data) {
+    Server *server = wl_container_of(listener, server, new_virtual_keyboard);
+    struct wlr_virtual_keyboard_v1 *vkbd = data;
+    if (!server || !vkbd) return;
+    input_handle_virtual_keyboard(server, &vkbd->keyboard.base);
+}
+
 bool server_init(Server *server) {
     memset(server, 0, sizeof(Server));
     server->shutting_down = false;
@@ -1173,8 +1183,8 @@ bool server_init(Server *server) {
 
     /* zwp_linux_dmabuf_v1 is created by wyo_renderer_init_wl_display above. */
     wyo_tearing_control_manager_create(server->display, 1);
-    if (false) wlr_primary_selection_v1_device_manager_create(server->display);
-    if (false) wlr_idle_inhibit_v1_create(server->display);
+    wyo_primary_selection_v1_device_manager_create(server->display);
+    wlr_idle_inhibit_v1_create(server->display);
     wyo_gamma_control_manager_v1_create(server->display);
 
     server->compositor = wyo_compositor_create(server->display, 6, server->renderer);
@@ -1296,6 +1306,13 @@ if (config_default_path(config_path, sizeof(config_path))) {
 
     tablet_forward_server = server;
     server->tablet_manager = wyo_tablet_v2_create(server->display);
+    server->virtual_keyboard_manager =
+        wlr_virtual_keyboard_manager_v1_create(server->display);
+    if (server->virtual_keyboard_manager) {
+        server->new_virtual_keyboard.notify = handle_new_virtual_keyboard;
+        wl_signal_add(&server->virtual_keyboard_manager->events.new_virtual_keyboard,
+            &server->new_virtual_keyboard);
+    }
 #ifdef WYO_WS_DEBUG
     fake_tablet_start(server);
 #endif

@@ -5,6 +5,8 @@
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_tablet_v2.h>
+#include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include "virtual-keyboard-unstable-v1-protocol.h"
 #include "ext-workspace-v1-protocol.h"
 #include <sys/mman.h>
 #include "server.h"
@@ -5665,6 +5667,17 @@ void wyo_seat_set_keyboard(struct wyo_seat *seat,
 		}
 
 		wyo_seat_keyboard_send_modifiers(seat, &keyboard->modifiers);
+
+		/* If a surface was focused before this keyboard existed
+		 * (hotplug, virtual keyboard), re-enter it so the
+		 * client actually receives key events. */
+		if (seat->keyboard_state.focused_surface) {
+			seat->keyboard_state.grab->interface->enter(
+				seat->keyboard_state.grab,
+				seat->keyboard_state.focused_surface,
+				keyboard->keycodes, keyboard->num_keycodes,
+				&keyboard->modifiers);
+		}
 	} else {
 		seat->keyboard_state.keyboard = NULL;
 	}
@@ -13036,4 +13049,246 @@ struct wlr_xcursor *wyo_wlr_xcursor_manager_get_xcursor(struct wlr_xcursor_manag
 struct wlr_buffer *wyo_wlr_xcursor_image_get_buffer(struct wlr_xcursor_image *image) {
 	(void)image;
 	return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Virtual keyboard protocol (zwp_virtual_keyboard_v1), ported     */
+/* in-tree from wlroots types/virtual-keyboard-v1 (MIT licensed).  */
+/* ------------------------------------------------------------------ */
+
+struct wlr_virtual_keyboard_v1 *wlr_virtual_keyboard_v1_from_resource(
+		struct wl_resource *resource);
+
+static void virtual_keyboard_led_update(struct wlr_keyboard *keyboard, uint32_t leds) {
+	(void)keyboard; (void)leds;
+}
+
+static const struct wlr_keyboard_impl virtual_keyboard_kbd_impl = {
+	.name = "Virtual Keyboard",
+	.led_update = virtual_keyboard_led_update,
+};
+
+static void virtual_keyboard_keymap(struct wl_client *client, struct wl_resource *resource,
+		int32_t fd, uint32_t format, int32_t size) {
+	(void)client;
+	struct wlr_virtual_keyboard_v1 *keyboard =
+		wlr_virtual_keyboard_v1_from_resource(resource);
+	if (!keyboard) {
+		close(fd);
+		return;
+	}
+	(void)format;
+
+	void *data = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (data == MAP_FAILED) {
+		close(fd);
+		return;
+	}
+
+	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_keymap *keymap = NULL;
+	if (context) {
+		keymap = xkb_keymap_new_from_string(context, data,
+			XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+		xkb_context_unref(context);
+	}
+	munmap(data, size);
+	close(fd);
+
+	if (!keymap) {
+		return;
+	}
+
+	wyo_keyboard_set_keymap(&keyboard->keyboard, keymap);
+	xkb_keymap_unref(keymap);
+	keyboard->has_keymap = true;
+}
+
+static void virtual_keyboard_key(struct wl_client *client, struct wl_resource *resource,
+		uint32_t time, uint32_t key, uint32_t state) {
+	(void)client;
+	struct wlr_virtual_keyboard_v1 *keyboard =
+		wlr_virtual_keyboard_v1_from_resource(resource);
+	if (!keyboard) {
+		return;
+	}
+
+	struct wlr_keyboard_key_event event = {
+		.time_msec = time,
+		.keycode = key,
+		.update_state = false,
+		.state = state,
+	};
+	wyo_keyboard_notify_key(&keyboard->keyboard, &event);
+}
+
+static void virtual_keyboard_modifiers(struct wl_client *client, struct wl_resource *resource,
+		uint32_t mods_depressed, uint32_t mods_latched, uint32_t mods_locked,
+		uint32_t group) {
+	(void)client;
+	struct wlr_virtual_keyboard_v1 *keyboard =
+		wlr_virtual_keyboard_v1_from_resource(resource);
+	if (!keyboard) {
+		return;
+	}
+
+	wyo_keyboard_notify_modifiers(&keyboard->keyboard, mods_depressed,
+		mods_latched, mods_locked, group);
+}
+
+static void virtual_keyboard_request_destroy(struct wl_client *client, struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct zwp_virtual_keyboard_v1_interface virtual_keyboard_impl = {
+	.keymap = virtual_keyboard_keymap,
+	.key = virtual_keyboard_key,
+	.modifiers = virtual_keyboard_modifiers,
+	.destroy = virtual_keyboard_request_destroy,
+};
+
+struct wlr_virtual_keyboard_v1 *wlr_virtual_keyboard_v1_from_resource(
+		struct wl_resource *resource) {
+	if (!wl_resource_instance_of(resource,
+			&zwp_virtual_keyboard_v1_interface, &virtual_keyboard_impl)) {
+		return NULL;
+	}
+	return wl_resource_get_user_data(resource);
+}
+
+struct wlr_virtual_keyboard_v1 *wlr_input_device_get_virtual_keyboard(
+		struct wlr_input_device *wlr_dev) {
+	if (wlr_dev->type != WLR_INPUT_DEVICE_KEYBOARD) {
+		return NULL;
+	}
+	struct wlr_keyboard *kb = wyo_keyboard_from_input_device(wlr_dev);
+	if (!kb) {
+		return NULL;
+	}
+	return wl_container_of(kb, ((struct wlr_virtual_keyboard_v1 *)0), keyboard);
+}
+
+static void virtual_keyboard_resource_destroy(struct wl_resource *resource) {
+	struct wlr_virtual_keyboard_v1 *keyboard =
+		wlr_virtual_keyboard_v1_from_resource(resource);
+	if (!keyboard) {
+		return;
+	}
+
+	wl_list_remove(&keyboard->link);
+	wl_list_remove(&keyboard->seat_destroy.link);
+	wyo_keyboard_finish(&keyboard->keyboard);
+	free(keyboard);
+}
+
+static void virtual_keyboard_seat_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_virtual_keyboard_v1 *keyboard =
+		wl_container_of(listener, keyboard, seat_destroy);
+	(void)data;
+	wl_resource_set_user_data(keyboard->resource, NULL);
+}
+
+static void virtual_keyboard_manager_create_virtual_keyboard(
+		struct wl_client *client, struct wl_resource *manager_resource,
+		uint32_t id, struct wl_resource *seat_resource) {
+	struct wlr_virtual_keyboard_manager_v1 *manager =
+		wl_resource_get_user_data(manager_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+	struct wlr_virtual_keyboard_v1 *keyboard = NULL;
+	struct wl_resource *resource = wl_resource_create(client,
+		&zwp_virtual_keyboard_v1_interface,
+		wl_resource_get_version(manager_resource), id);
+	if (!resource) {
+		return;
+	}
+
+	if (!seat_client || !seat_client->seat) {
+		wl_resource_set_implementation(resource, &virtual_keyboard_impl, NULL,
+			virtual_keyboard_resource_destroy);
+		return;
+	}
+
+	keyboard = calloc(1, sizeof(struct wlr_virtual_keyboard_v1));
+	if (!keyboard) {
+		wl_resource_destroy(resource);
+		return;
+	}
+	keyboard->seat = (struct wlr_seat *)seat_client->seat;
+	keyboard->resource = resource;
+
+	wl_resource_set_implementation(resource, &virtual_keyboard_impl,
+		keyboard, virtual_keyboard_resource_destroy);
+
+	wyo_keyboard_init(&keyboard->keyboard, &virtual_keyboard_kbd_impl,
+		"Virtual Keyboard");
+
+	keyboard->seat_destroy.notify = virtual_keyboard_seat_destroy;
+	wl_signal_add(&seat_client->seat->events.destroy, &keyboard->seat_destroy);
+
+	wl_list_insert(&manager->virtual_keyboards, &keyboard->link);
+
+	wl_signal_emit_mutable(&manager->events.new_virtual_keyboard, keyboard);
+}
+
+static void virtual_keyboard_manager_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct zwp_virtual_keyboard_manager_v1_interface
+		virtual_keyboard_manager_impl = {
+	.create_virtual_keyboard = virtual_keyboard_manager_create_virtual_keyboard,
+	.destroy = virtual_keyboard_manager_destroy,
+};
+
+static void virtual_keyboard_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_virtual_keyboard_manager_v1 *manager = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&zwp_virtual_keyboard_manager_v1_interface, version, id);
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_implementation(resource, &virtual_keyboard_manager_impl,
+		manager, NULL);
+}
+
+static void virtual_keyboard_manager_display_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wlr_virtual_keyboard_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+struct wlr_virtual_keyboard_manager_v1 *wlr_virtual_keyboard_manager_v1_create(
+		struct wl_display *display) {
+	struct wlr_virtual_keyboard_manager_v1 *manager =
+		calloc(1, sizeof(struct wlr_virtual_keyboard_manager_v1));
+	if (!manager) {
+		return NULL;
+	}
+	manager->global = wl_global_create(display,
+		&zwp_virtual_keyboard_manager_v1_interface, 1, manager,
+		virtual_keyboard_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_list_init(&manager->virtual_keyboards);
+	wl_signal_init(&manager->events.new_virtual_keyboard);
+	wl_signal_init(&manager->events.destroy);
+
+	manager->display_destroy.notify = virtual_keyboard_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	return manager;
+}
+
+void input_handle_virtual_keyboard(Server *server, struct wlr_input_device *device) {
+	keyboard_create(server, device);
 }

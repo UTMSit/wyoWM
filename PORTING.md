@@ -1546,3 +1546,30 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   windows): back border pixel inside front window goes from
   solid (255,0,0) to blended (161,17,68); corner/kitty
   captures unchanged. 0 FATAL.
+
+## Update 96 - primary selection + idle inhibit enabled; virtual keyboard ported
+
+- zwlr_primary_selection_device_manager_v1 and
+  zwp_idle_inhibit_manager_v1 globals were created with
+  `if (false)` (implementations existed in-tree): Wayland
+  clients had no primary-selection device (middle-click
+  paste broken) and no idle-inhibit. Both enabled.
+- zwp_virtual_keyboard_v1 was not ported at all (header only).
+  Ported from wlroots types/virtual-keyboard-v1: manager,
+  keymap via memfd+xkb, key/modifiers forwarding, seat
+  destroy handling; generated protocol bindings added to
+  src/. Server creates the manager and feeds new virtual
+  keyboards through the normal keyboard_create path.
+- Seat focus tracking fixes found while testing headless:
+  view_focus now enters the focused surface even when no
+  keyboard device exists yet (empty keycodes), and
+  wyo_seat_set_keyboard re-enters the focused surface when
+  a keyboard appears - without these, hotplugged/virtual
+  keyboards never delivered events to already-focused
+  windows (and primary-selection delivery needs the same
+  focus tracking).
+- Verified in sandbox: both globals advertised; X11 PRIMARY
+  owner -> bridge -> focused Wayland client offer ->
+  receive returns the text; virtual keyboard client sends
+  keymap + a/A keys and its window receives them with
+  correct keysyms. 0 FATAL.
