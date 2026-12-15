@@ -121,6 +121,7 @@ typedef struct PopupSurface {
 
 typedef struct Server {
     struct wl_display *display;
+    char socket_name[64];
     struct wl_event_loop *loop;
     struct wlr_backend *backend;
     struct wlr_session *session;

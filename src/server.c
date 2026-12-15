@@ -1138,6 +1138,14 @@ bool server_init(Server *server) {
     server->display = wl_display_create();
     if (!server->display) return false;
 
+    /* Create the listening socket before backend/renderer init so
+     * clients and session scripts waiting on WAYLAND_DISPLAY
+     * unblock immediately; connections queue until wl_display_run. */
+    const char *socket_name = wl_display_add_socket_auto(server->display);
+    if (!socket_name) return false;
+    snprintf(server->socket_name, sizeof(server->socket_name), "%s", socket_name);
+    setenv("WAYLAND_DISPLAY", server->socket_name, 1);
+
     server->loop = wl_display_get_event_loop(server->display);
     server->backend = wyo_backend_autocreate(server->loop, &server->session);
     if (!server->backend) return false;
@@ -1518,12 +1526,11 @@ static void spawn_exec_once(void *data) {
 }
 
 void server_run(Server *server) {
-    const char *socket = wl_display_add_socket_auto(server->display);
-    if (!socket) exit(1);
+    if (!server->socket_name[0]) exit(1);
 
     if (!wyo_backend_start(server->backend)) exit(1);
 
-    setenv("WAYLAND_DISPLAY", socket, 1);
+    setenv("WAYLAND_DISPLAY", server->socket_name, 1);
 
     wl_event_loop_add_idle(server->loop, spawn_exec_once, server);
     wl_event_loop_add_idle(server->loop, spawn_session_portals, server);
