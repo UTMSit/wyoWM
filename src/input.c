@@ -9,6 +9,8 @@
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
+#include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
+#include "keyboard-shortcuts-inhibit-unstable-v1-protocol.h"
 #include "ext-idle-notify-v1-protocol.h"
 #include "ext-data-control-v1-protocol.h"
 #include "virtual-pointer-unstable-v1-protocol.h"
@@ -1387,6 +1389,8 @@ void input_debug_toggle_floating(struct Server *server) {
        }
    }
 
+static bool shortcuts_inhibited(struct Server *server);
+
 static void handle_key(struct wl_listener *listener, void *data) {
     Keyboard *keyboard = wl_container_of(listener, keyboard, key);
     Server *server = keyboard->server;
@@ -1411,7 +1415,9 @@ static void handle_key(struct wl_listener *listener, void *data) {
             nsyms = xkb_state_key_get_syms(state, event->keycode + 8, &syms);
         }
 
-        handled = handle_keybind_event(server, modifiers, event->keycode, syms, nsyms);
+        if (!shortcuts_inhibited(server)) {
+            handled = handle_keybind_event(server, modifiers, event->keycode, syms, nsyms);
+        }
 
         if (!handled) {
             if ((modifiers & BIND_MODIFIER_MASK) == (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)) {
@@ -14806,4 +14812,258 @@ void input_method_bridge_set_managers(
 	im_bridge_new_ti_listener.notify = im_bridge_handle_new_text_input;
 	wl_signal_add(&ti_manager->events.new_text_input,
 		&im_bridge_new_ti_listener);
+}
+
+/* ------------------------------------------------------------------ */
+/* Keyboard shortcuts inhibit, ported in-tree from wlroots           */
+/* types/keyboard_shortcuts_inhibit_v1 (MIT licensed).               */
+/* wyoWM honors every inhibitor (auto-activate on creation).         */
+/* ------------------------------------------------------------------ */
+
+struct wyo_shortcuts_inhibitor {
+	struct wlr_keyboard_shortcuts_inhibitor_v1 base;
+	bool allowed;
+	struct wl_listener seat_focus_change;
+};
+
+static struct wlr_keyboard_shortcuts_inhibit_manager_v1 *
+	ks_inhibit_manager_instance;
+
+static bool shortcuts_inhibited(struct Server *server) {
+	if (!ks_inhibit_manager_instance || !server || !server->seat) {
+		return false;
+	}
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+	wl_list_for_each(inhibitor,
+			&ks_inhibit_manager_instance->inhibitors, link) {
+		if (inhibitor->active &&
+				inhibitor->seat == (struct wlr_seat *)server->seat) {
+					return true;
+		}
+	}
+	return false;
+}
+
+static void shortcuts_inhibitor_update(
+		struct wyo_shortcuts_inhibitor *inhibitor) {
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *base = &inhibitor->base;
+	struct wyo_seat *seat = (struct wyo_seat *)base->seat;
+	bool want = inhibitor->allowed && base->surface && seat &&
+		seat->keyboard_state.focused_surface == (struct wyo_surface *)base->surface;
+	if (want == base->active) {
+		return;
+	}
+	base->active = want;
+	if (want) {
+		zwp_keyboard_shortcuts_inhibitor_v1_send_active(base->resource);
+	} else {
+		zwp_keyboard_shortcuts_inhibitor_v1_send_inactive(base->resource);
+	}
+}
+
+void wlr_keyboard_shortcuts_inhibitor_v1_activate(
+		struct wlr_keyboard_shortcuts_inhibitor_v1 *base) {
+	struct wyo_shortcuts_inhibitor *inhibitor =
+		wl_container_of(base, inhibitor, base);
+	inhibitor->allowed = true;
+	shortcuts_inhibitor_update(inhibitor);
+}
+
+void wlr_keyboard_shortcuts_inhibitor_v1_deactivate(
+		struct wlr_keyboard_shortcuts_inhibitor_v1 *base) {
+	struct wyo_shortcuts_inhibitor *inhibitor =
+		wl_container_of(base, inhibitor, base);
+	inhibitor->allowed = false;
+	shortcuts_inhibitor_update(inhibitor);
+}
+
+static void shortcuts_inhibitor_seat_focus_change(
+		struct wl_listener *listener, void *data) {
+	struct wyo_shortcuts_inhibitor *inhibitor =
+		wl_container_of(listener, inhibitor, seat_focus_change);
+	(void)data;
+	shortcuts_inhibitor_update(inhibitor);
+}
+
+static void shortcuts_inhibitor_seat_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wyo_shortcuts_inhibitor *inhibitor =
+		wl_container_of(listener, inhibitor, base.seat_destroy);
+	(void)data;
+	wl_resource_set_user_data(inhibitor->base.resource, NULL);
+}
+
+static void shortcuts_inhibitor_surface_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wyo_shortcuts_inhibitor *inhibitor =
+		wl_container_of(listener, inhibitor, base.surface_destroy);
+	(void)data;
+	wl_resource_destroy(inhibitor->base.resource);
+}
+
+static void shortcuts_inhibitor_resource_destroy(
+		struct wl_resource *resource) {
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *base =
+		wl_resource_get_user_data(resource);
+	if (!base) {
+		return;
+	}
+	struct wyo_shortcuts_inhibitor *inhibitor =
+		wl_container_of(base, inhibitor, base);
+	wl_signal_emit_mutable(&base->events.destroy, base);
+	wl_list_remove(&base->link);
+	wl_list_remove(&base->surface_destroy.link);
+	wl_list_remove(&base->seat_destroy.link);
+	wl_list_remove(&inhibitor->seat_focus_change.link);
+	free(inhibitor);
+}
+
+static void shortcuts_inhibitor_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct zwp_keyboard_shortcuts_inhibitor_v1_interface
+		shortcuts_inhibitor_impl = {
+	.destroy = shortcuts_inhibitor_handle_destroy,
+};
+
+static void shortcuts_manager_handle_create_inhibitor(struct wl_client *client,
+		struct wl_resource *manager_resource, uint32_t id,
+		struct wl_resource *surface_resource,
+		struct wl_resource *seat_resource) {
+	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *manager =
+		wl_resource_get_user_data(manager_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_resource(seat_resource);
+	struct wyo_surface *surface = surface_resource ?
+		wyo_surface_from_resource(surface_resource) : NULL;
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *existing;
+	wl_list_for_each(existing, &manager->inhibitors, link) {
+		if (seat_client && existing->seat == (struct wlr_seat *)seat_client->seat &&
+				existing->surface == (struct wlr_surface *)surface) {
+			wl_resource_post_error(manager_resource,
+				ZWP_KEYBOARD_SHORTCUTS_INHIBIT_MANAGER_V1_ERROR_ALREADY_INHIBITED,
+				"shortcuts already inhibited for this surface");
+			return;
+		}
+	}
+	struct wl_resource *resource = wl_resource_create(client,
+		&zwp_keyboard_shortcuts_inhibitor_v1_interface,
+		wl_resource_get_version(manager_resource), id);
+	if (!resource) {
+		return;
+	}
+	if (!seat_client || !seat_client->seat) {
+		wl_resource_set_implementation(resource, &shortcuts_inhibitor_impl,
+			NULL, shortcuts_inhibitor_resource_destroy);
+		return;
+	}
+
+	struct wyo_shortcuts_inhibitor *inhibitor =
+		calloc(1, sizeof(struct wyo_shortcuts_inhibitor));
+	if (!inhibitor) {
+		wl_resource_destroy(resource);
+		return;
+	}
+	wl_signal_init(&inhibitor->base.events.destroy);
+	inhibitor->base.resource = resource;
+	inhibitor->base.seat = (struct wlr_seat *)seat_client->seat;
+	inhibitor->base.surface =
+		surface_resource ? (struct wlr_surface *)wyo_surface_from_resource(surface_resource) : NULL;
+
+	wl_resource_set_implementation(resource, &shortcuts_inhibitor_impl,
+		&inhibitor->base, shortcuts_inhibitor_resource_destroy);
+
+	inhibitor->base.surface_destroy.notify =
+		shortcuts_inhibitor_surface_destroy;
+	if (inhibitor->base.surface) {
+		wl_signal_add(&((struct wyo_surface *)inhibitor->base.surface)->events.destroy,
+			&inhibitor->base.surface_destroy);
+	}
+	inhibitor->base.seat_destroy.notify = shortcuts_inhibitor_seat_destroy;
+	wl_signal_add(&seat_client->seat->events.destroy,
+		&inhibitor->base.seat_destroy);
+	inhibitor->seat_focus_change.notify = shortcuts_inhibitor_seat_focus_change;
+	wl_signal_add(&seat_client->seat->keyboard_state.events.focus_change,
+		&inhibitor->seat_focus_change);
+
+	wl_list_insert(&manager->inhibitors, &inhibitor->base.link);
+
+	wl_signal_emit_mutable(&manager->events.new_inhibitor, &inhibitor->base);
+}
+
+static void shortcuts_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct zwp_keyboard_shortcuts_inhibit_manager_v1_interface
+		shortcuts_manager_impl = {
+	.inhibit_shortcuts =
+		shortcuts_manager_handle_create_inhibitor,
+	.destroy = shortcuts_manager_handle_destroy,
+};
+
+static void shortcuts_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *manager = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&zwp_keyboard_shortcuts_inhibit_manager_v1_interface, version, id);
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_implementation(resource, &shortcuts_manager_impl,
+		manager, NULL);
+}
+
+static void shortcuts_manager_display_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+static void shortcuts_manager_handle_new_inhibitor(
+		struct wl_listener *listener, void *data) {
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor = data;
+	(void)listener;
+	/* wyoWM honors every inhibitor request. */
+	wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
+}
+
+static struct wl_listener shortcuts_manager_new_inhibitor_listener;
+
+struct wlr_keyboard_shortcuts_inhibit_manager_v1 *
+wlr_keyboard_shortcuts_inhibit_v1_create(struct wl_display *display) {
+	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *manager =
+		calloc(1, sizeof(struct wlr_keyboard_shortcuts_inhibit_manager_v1));
+	if (!manager) {
+		return NULL;
+	}
+	manager->global = wl_global_create(display,
+		&zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1, manager,
+		shortcuts_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_list_init(&manager->inhibitors);
+	wl_signal_init(&manager->events.new_inhibitor);
+	wl_signal_init(&manager->events.destroy);
+
+	manager->display_destroy.notify = shortcuts_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	shortcuts_manager_new_inhibitor_listener.notify =
+		shortcuts_manager_handle_new_inhibitor;
+	wl_signal_add(&manager->events.new_inhibitor,
+		&shortcuts_manager_new_inhibitor_listener);
+
+	ks_inhibit_manager_instance = manager;
+	return manager;
 }

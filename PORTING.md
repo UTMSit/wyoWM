@@ -1664,3 +1664,17 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: get_output_power reports mode=1,
   set OFF -> mode_changed(0), set ON -> mode_changed(1),
   output survives. 0 FATAL.
+
+## Update 103 - keyboard shortcuts inhibit protocol ported
+
+- zwp_keyboard_shortcuts_inhibit_manager_v1 was header-only:
+  guests/remote desktops could not suppress compositor
+  keybindings. Ported from wlroots (manager, per-surface
+  inhibitors with focus-tracked active/inactive events,
+  already_inhibited protocol error); wyoWM honors every
+  inhibitor, and handle_key skips keybind dispatch while
+  the focused surface inhibits.
+- Verified in sandbox: inhibitor active -> Super+Q reaches
+  the window and the configured exec keybind does not run;
+  after destroying the inhibitor the same keys execute the
+  keybind. 0 FATAL.
