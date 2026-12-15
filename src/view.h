@@ -145,6 +145,7 @@ typedef struct View {
 
 View *view_create_xdg(struct Server *server, struct wyo_xdg_surface *xdg_surface, struct wyo_xdg_toplevel *toplevel);
 void view_destroy(View *view);
+void view_set_minimized(View *view, bool minimized);
 void view_set_geometry(View *view, int x, int y, int width, int height);
 void view_update_size_hints(View *view);
 const char *view_app_id(View *view);

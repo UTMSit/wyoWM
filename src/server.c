@@ -380,6 +380,7 @@ static void handle_xdg_activation_request_activate(struct wl_listener *listener,
             view->xdg.xdg_surface->surface == root) {
             View *fs = view->output ? output_fullscreen_view(view->output) : NULL;
             if (fs && fs != view) return;
+            if (view->minimized) view_set_minimized(view, false);
             server_focus_view(server, view);
             return;
         }
@@ -827,6 +828,18 @@ View *output_fullscreen_view(Output *output) {
 
 void server_focus_view(Server *server, View *view) {
     if (!server || server->shutting_down) return;
+
+    /* Focusing a view on a hidden workspace (bar click, xdg
+     * activation) must switch to that workspace first;
+     * otherwise view->output is NULL and focus silently drops. */
+    if (view && view->mapped && view->workspace) {
+        Output *out = view->output ? view->output :
+            (view->workspace->last_output ? view->workspace->last_output :
+             server->active_output);
+        if (out && view->workspace != out->active_workspace) {
+            server_switch_workspace(server, out, view->workspace->id);
+        }
+    }
 
     if (view && (!view->mapped || !view->output || view->minimized)) {
         view = NULL;

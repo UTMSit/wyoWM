@@ -1414,3 +1414,15 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox with a foreign-toplevel client:
   set_minimized hides the window (screencopy all-background),
   activate restores it; state events track both transitions.
+
+## Update 88 - focus switches workspace (foreign activate / xdg activation)
+
+- Bar/taskbar clicks on windows on hidden workspaces were
+  no-ops: server_focus_view nulled views whose output is NULL
+  (hidden workspace) without switching. Same for
+  xdg_activation requests.
+- server_focus_view now switches to the view's workspace
+  (via its last output) before focusing; xdg-activation also
+  unminimizes. Verified in sandbox: foreign activate of a
+  kitty window on ws2 while on ws1 switches to ws2 and shows
+  kitty (IPC workspaces active=2, screencopy changed).
