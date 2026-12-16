@@ -1752,3 +1752,23 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   second get raises already_used (client disconnects with
   protocol error), clean teardown, 0 FATAL. ext-list/tag/bell
   regression re-run clean.
+
+## Update 108 - ext-image-copy-capture-v1 ported (shm negotiation)
+
+- ext_output_image_capture_source_manager_v1 +
+  ext_image_copy_capture_manager_v1/session/frame: create source
+  for an output, create session (buffer_size + shm_format + done),
+  create frame, attach_buffer, damage_buffer, capture; replies
+  transform/damage/presentation_time/ready, or failed with reason
+  (unknown/buffer_constraints/stopped). paint_cursors option locks
+  software cursors during capture like screencopy overlay.
+- Shm-only negotiation for now: dmabuf_device/dmabuf_format events
+  are not sent (clients fall back to shm, same readback path as the
+  verified screencopy). Pointer cursor sessions are inert objects.
+  Copy reuses screencopy's texture readback on the next output
+  commit with a buffer.
+- This is the protocol xdg-desktop-portal-wlr uses for screencast
+  (browser/Zoom/Discord screen share).
+- Verified in sandbox: session negotiation events, frame capture
+  of a real window (captured pixels match window color, transform/
+  damage/presentation_time/ready received), 0 FATAL.

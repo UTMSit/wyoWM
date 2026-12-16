@@ -33,6 +33,8 @@
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/util/log.h>
 #include "wlr-screencopy-unstable-v1-protocol.h"
+#include "ext-image-capture-source-v1-protocol.h"
+#include "ext-image-copy-capture-v1-protocol.h"
 
 /* Bridges to wlroots renderer-private helpers (removed when the renderer is ported in-tree). */
 const struct wlr_drm_format_set *wyo_renderer_get_render_formats(struct wlr_renderer *renderer);
@@ -6617,6 +6619,640 @@ struct wlr_screencopy_manager_v1 *wyo_screencopy_manager_v1_create(
 	wl_display_add_destroy_listener(display, &manager->display_destroy);
 
 	return manager;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* ext-image-copy-capture-v1 + ext-output-image-capture-source-v1,   */
+/* ported in-tree from wlroots 0.20.2 (MIT). Shm-only negotiation:    */
+/* dmabuf_device/dmabuf_format events are not sent, clients use shm   */
+/* buffers (the same readback path as screencopy above).              */
+/* ------------------------------------------------------------------ */
+
+struct capture_source {
+	struct wl_resource *resource;
+	struct wyo_output *output;
+	struct wl_list sessions; // capture_session.link
+	struct wl_listener output_destroy;
+};
+
+struct capture_session {
+	struct wl_resource *resource;
+	struct capture_source *source;
+	struct wl_list link;
+	bool paint_cursors;
+	uint32_t shm_format; // DRM format code
+	int shm_stride;
+	int width, height;
+	struct capture_frame *frame;
+};
+
+struct capture_frame {
+	struct wl_resource *resource;
+	struct capture_session *session;
+	struct wlr_buffer *buffer;
+	pixman_region32_t damage;
+	bool damaged;
+	bool captured;
+	struct wl_listener output_commit;
+	struct wl_listener output_destroy;
+};
+
+static const struct ext_image_copy_capture_frame_v1_interface capture_frame_impl;
+
+static struct capture_frame *capture_frame_from_resource(
+		struct wl_resource *resource) {
+	if (!wl_resource_instance_of(resource,
+			&ext_image_copy_capture_frame_v1_interface,
+			&capture_frame_impl)) {
+		return NULL;
+	}
+	return wl_resource_get_user_data(resource);
+}
+
+static void capture_frame_cleanup(struct capture_frame *frame) {
+	if (!frame) {
+		return;
+	}
+	struct capture_session *session = frame->session;
+	struct wyo_output *output = session && session->source
+		? session->source->output : NULL;
+	if (output && frame->buffer) {
+		wyo_output_lock_attach_render(output, false);
+		if (session->paint_cursors) {
+			wyo_output_lock_software_cursors(output, false);
+		}
+	}
+	wl_list_remove(&frame->output_commit.link);
+	wl_list_remove(&frame->output_destroy.link);
+	wl_resource_set_user_data(frame->resource, NULL);
+	wyo_buffer_unlock(frame->buffer);
+	pixman_region32_fini(&frame->damage);
+	if (session && session->frame == frame) {
+		session->frame = NULL;
+	}
+	free(frame);
+}
+
+static void capture_frame_fail(struct capture_frame *frame, uint32_t reason) {
+	ext_image_copy_capture_frame_v1_send_failed(frame->resource, reason);
+	capture_frame_cleanup(frame);
+}
+
+static bool capture_frame_shm_copy(struct capture_frame *frame,
+		struct wlr_buffer *src_buffer) {
+	struct capture_session *session = frame->session;
+	struct wyo_output *output = session->source->output;
+	struct wlr_renderer *renderer = output->renderer;
+	if (!renderer) {
+		return false;
+	}
+	void *data;
+	uint32_t format;
+	size_t stride;
+	if (!wyo_buffer_begin_data_ptr_access(frame->buffer,
+			WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &format, &stride)) {
+		return false;
+	}
+	bool ok = false;
+	struct wlr_texture *texture = wyo_texture_from_buffer(renderer, src_buffer);
+	if (!texture) {
+		goto out;
+	}
+	ok = wyo_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+		.data = data,
+		.format = format,
+		.stride = stride,
+		.src_box = (struct wlr_box){ .width = session->width, .height = session->height },
+	});
+	wyo_texture_destroy(texture);
+out:
+	wyo_buffer_end_data_ptr_access(frame->buffer);
+	return ok;
+}
+
+static void capture_frame_handle_output_commit(struct wl_listener *listener,
+		void *data) {
+	struct capture_frame *frame =
+		wl_container_of(listener, frame, output_commit);
+	struct wyo_output_event_commit *event = data;
+	struct capture_session *session = frame->session;
+	struct wyo_output *output = session->source->output;
+
+	if (event->state->committed & WYO_OUTPUT_STATE_ENABLED && !output->enabled) {
+		capture_frame_fail(frame,
+			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+		return;
+	}
+	if (!(event->state->committed & WYO_OUTPUT_STATE_BUFFER)) {
+		return;
+	}
+	if (!frame->buffer) {
+		return;
+	}
+
+	struct wlr_buffer *src_buffer = event->state->buffer;
+	if (src_buffer->width < session->width || src_buffer->height < session->height) {
+		capture_frame_fail(frame,
+			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
+		return;
+	}
+	if (!capture_frame_shm_copy(frame, src_buffer)) {
+		capture_frame_fail(frame,
+			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+		return;
+	}
+
+	ext_image_copy_capture_frame_v1_send_transform(frame->resource,
+		output->transform);
+	if (pixman_region32_not_empty(&frame->damage)) {
+		int n_boxes;
+		const pixman_box32_t *boxes =
+			pixman_region32_rectangles(&frame->damage, &n_boxes);
+		for (int i = 0; i < n_boxes; i++) {
+			const pixman_box32_t *box = &boxes[i];
+			ext_image_copy_capture_frame_v1_send_damage(frame->resource,
+				box->x1, box->y1, box->x2 - box->x1, box->y2 - box->y1);
+		}
+	} else {
+		ext_image_copy_capture_frame_v1_send_damage(frame->resource,
+			0, 0, session->width, session->height);
+	}
+	time_t tv_sec = event->when.tv_sec;
+	ext_image_copy_capture_frame_v1_send_presentation_time(frame->resource,
+		(uint32_t)(sizeof(tv_sec) > 4 ? tv_sec >> 32 : 0),
+		(uint32_t)tv_sec, (uint32_t)event->when.tv_nsec);
+	ext_image_copy_capture_frame_v1_send_ready(frame->resource);
+	capture_frame_cleanup(frame);
+}
+
+static void capture_frame_handle_output_destroy(struct wl_listener *listener,
+		void *data) {
+	struct capture_frame *frame =
+		wl_container_of(listener, frame, output_destroy);
+	(void)data;
+	capture_frame_fail(frame,
+		EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
+}
+
+static void capture_frame_handle_resource_destroy(struct wl_resource *resource) {
+	capture_frame_cleanup(capture_frame_from_resource(resource));
+}
+
+static void capture_frame_handle_attach(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *buffer_resource) {
+	(void)client;
+	struct capture_frame *frame = capture_frame_from_resource(resource);
+	if (!frame || frame->buffer) {
+		return;
+	}
+	struct wlr_buffer *buffer = wyo_buffer_try_from_resource(buffer_resource);
+	if (!buffer) {
+		return;
+	}
+	frame->buffer = buffer; // try_from_resource already locked it
+}
+
+static void capture_frame_handle_damage(struct wl_client *client,
+		struct wl_resource *resource,
+		int32_t x, int32_t y, int32_t width, int32_t height) {
+	(void)client;
+	struct capture_frame *frame = capture_frame_from_resource(resource);
+	if (!frame) {
+		return;
+	}
+	struct capture_session *session = frame->session;
+	if (x < 0 || y < 0 || width < 0 || height < 0 ||
+			x + width > session->width || y + height > session->height) {
+		wl_resource_post_error(resource,
+			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_ERROR_INVALID_BUFFER_DAMAGE,
+			"damage out of bounds");
+		return;
+	}
+	pixman_region32_union_rect(&frame->damage, &frame->damage,
+		x, y, width, height);
+	frame->damaged = true;
+}
+
+static void capture_frame_handle_capture(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	struct capture_frame *frame = capture_frame_from_resource(resource);
+	if (!frame) {
+		return;
+	}
+	if (frame->captured) {
+		wl_resource_post_error(resource,
+			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_ERROR_ALREADY_CAPTURED,
+			"capture already requested");
+		return;
+	}
+	if (!frame->buffer) {
+		wl_resource_post_error(resource,
+			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_ERROR_NO_BUFFER,
+			"attach_buffer must be called before capture");
+		return;
+	}
+	struct capture_session *session = frame->session;
+	struct wyo_output *output = session->source ? session->source->output : NULL;
+	if (!output || !output->enabled ||
+			frame->buffer->width != session->width ||
+			frame->buffer->height != session->height) {
+		capture_frame_fail(frame,
+			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
+		return;
+	}
+	void *data;
+	uint32_t format = 0;
+	size_t stride = 0;
+	bool access_ok = wyo_buffer_begin_data_ptr_access(frame->buffer,
+			WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &format, &stride);
+	if (access_ok) {
+		wyo_buffer_end_data_ptr_access(frame->buffer);
+	}
+	if (!access_ok || format != session->shm_format ||
+			stride != (size_t)session->shm_stride) {
+		capture_frame_fail(frame,
+			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
+		return;
+	}
+
+	frame->captured = true;
+	wl_signal_add(&output->events.commit, &frame->output_commit);
+	frame->output_commit.notify = capture_frame_handle_output_commit;
+	wl_signal_add(&output->events.destroy, &frame->output_destroy);
+	frame->output_destroy.notify = capture_frame_handle_output_destroy;
+	wyo_output_update_needs_frame(output);
+	wyo_output_lock_attach_render(output, true);
+	if (session->paint_cursors) {
+		wyo_output_lock_software_cursors(output, true);
+	}
+}
+
+static void capture_frame_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_image_copy_capture_frame_v1_interface capture_frame_impl = {
+	.destroy = capture_frame_handle_destroy,
+	.attach_buffer = capture_frame_handle_attach,
+	.damage_buffer = capture_frame_handle_damage,
+	.capture = capture_frame_handle_capture,
+};
+
+static void capture_session_handle_resource_destroy(struct wl_resource *resource) {
+	struct capture_session *session = wl_resource_get_user_data(resource);
+	if (!session) {
+		return;
+	}
+	if (session->frame) {
+		wl_resource_destroy(session->frame->resource);
+	}
+	if (session->source) {
+		wl_list_remove(&session->link);
+	}
+	free(session);
+}
+
+static void capture_session_handle_create_frame(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id) {
+	struct capture_session *session = wl_resource_get_user_data(resource);
+	if (!session) {
+		return;
+	}
+	if (session->frame) {
+		wl_resource_post_error(resource,
+			EXT_IMAGE_COPY_CAPTURE_SESSION_V1_ERROR_DUPLICATE_FRAME,
+			"frame already exists");
+		return;
+	}
+	struct capture_frame *frame = calloc(1, sizeof(*frame));
+	if (!frame) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	frame->resource = wl_resource_create(client,
+			&ext_image_copy_capture_frame_v1_interface,
+			wl_resource_get_version(resource), id);
+	if (!frame->resource) {
+		free(frame);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	frame->session = session;
+	pixman_region32_init(&frame->damage);
+	wl_list_init(&frame->output_commit.link);
+	wl_list_init(&frame->output_destroy.link);
+	wl_resource_set_implementation(frame->resource, &capture_frame_impl, frame,
+		capture_frame_handle_resource_destroy);
+	session->frame = frame;
+}
+
+static void capture_session_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_image_copy_capture_session_v1_interface capture_session_impl = {
+	.create_frame = capture_session_handle_create_frame,
+	.destroy = capture_session_handle_destroy,
+};
+
+static void capture_source_handle_output_destroy(struct wl_listener *listener,
+		void *data) {
+	struct capture_source *source =
+		wl_container_of(listener, source, output_destroy);
+	(void)data;
+	struct capture_session *session, *tmp;
+	wl_list_for_each_safe(session, tmp, &source->sessions, link) {
+		if (session->frame) {
+			capture_frame_fail(session->frame,
+				EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
+		}
+		ext_image_copy_capture_session_v1_send_stopped(session->resource);
+	}
+	source->output = NULL;
+}
+
+static void capture_source_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_image_capture_source_v1_interface capture_source_impl = {
+	.destroy = capture_source_handle_destroy,
+};
+
+static void capture_source_resource_destroy(struct wl_resource *resource) {
+	struct capture_source *source = wl_resource_get_user_data(resource);
+	if (!source) {
+		return;
+	}
+	if (source->output) {
+		wl_list_remove(&source->output_destroy.link);
+	}
+	struct capture_session *session, *tmp;
+	wl_list_for_each_safe(session, tmp, &source->sessions, link) {
+		ext_image_copy_capture_session_v1_send_stopped(session->resource);
+		session->source = NULL;
+		wl_list_remove(&session->link);
+	}
+	if (source->resource) {
+		source->resource = NULL;
+	}
+	free(source);
+}
+
+static void capture_cursor_session_resource_destroy(struct wl_resource *resource) {
+	(void)resource;
+}
+
+static void capture_cursor_session_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static void capture_cursor_session_handle_get(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id) {
+	/* Pointer cursor sessions are not implemented: create an inert
+	 * session object (never sends buffer_size/frames). */
+	struct wl_resource *session_resource = wl_resource_create(client,
+			&ext_image_copy_capture_session_v1_interface,
+			wl_resource_get_version(resource), id);
+	if (!session_resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(session_resource, &capture_session_impl,
+		NULL, capture_session_handle_resource_destroy);
+}
+
+static const struct ext_image_copy_capture_cursor_session_v1_interface capture_cursor_session_impl = {
+	.destroy = capture_cursor_session_handle_destroy,
+	.get_capture_session = capture_cursor_session_handle_get,
+};
+
+static void capture_manager_handle_cursor_session(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id,
+		struct wl_resource *source_resource,
+		struct wl_resource *pointer_resource) {
+	(void)source_resource; (void)pointer_resource;
+	struct wl_resource *cursor_resource = wl_resource_create(client,
+			&ext_image_copy_capture_cursor_session_v1_interface,
+			wl_resource_get_version(resource), id);
+	if (!cursor_resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(cursor_resource, &capture_cursor_session_impl,
+		NULL, capture_cursor_session_resource_destroy);
+}
+
+static void capture_manager_handle_create_session(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id,
+		struct wl_resource *source_resource, uint32_t options) {
+	if (options & ~EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS) {
+		wl_resource_post_error(resource,
+			EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_ERROR_INVALID_OPTION,
+			"invalid option flag");
+		return;
+	}
+	struct capture_source *source = wl_resource_get_user_data(source_resource);
+	if (!source || !source->output || !source->output->enabled) {
+		return;
+	}
+	struct wyo_output *output = source->output;
+
+	struct wl_resource *session_resource = wl_resource_create(client,
+			&ext_image_copy_capture_session_v1_interface,
+			wl_resource_get_version(resource), id);
+	if (!session_resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	struct capture_session *session = calloc(1, sizeof(*session));
+	if (!session) {
+		wl_resource_destroy(session_resource);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	session->resource = session_resource;
+	session->source = source;
+	session->paint_cursors = !!(options & EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS);
+	session->width = output->width;
+	session->height = output->height;
+
+	/* Negotiate the shm format the same way screencopy does. */
+	bool negotiated = false;
+	if (output->renderer &&
+			wyo_output_configure_primary_swapchain(output, NULL, &output->swapchain)) {
+		struct wlr_buffer *buffer = wyo_swapchain_acquire(output->swapchain);
+		if (buffer) {
+			struct wlr_texture *texture =
+				wyo_texture_from_buffer(output->renderer, buffer);
+			wyo_buffer_unlock(buffer);
+			if (texture) {
+				session->shm_format =
+					wyo_texture_preferred_read_format(texture);
+				wyo_texture_destroy(texture);
+				const struct wlr_pixel_format_info *info =
+					drm_get_pixel_format_info(session->shm_format);
+				if (info && session->shm_format != DRM_FORMAT_INVALID) {
+					session->shm_stride = pixel_format_info_min_stride(
+						info, session->width);
+					negotiated = true;
+				}
+			}
+		}
+	}
+
+	wl_list_insert(&source->sessions, &session->link);
+	wl_resource_set_implementation(session_resource, &capture_session_impl,
+		session, capture_session_handle_resource_destroy);
+
+	if (!negotiated) {
+		ext_image_copy_capture_session_v1_send_stopped(session_resource);
+		return;
+	}
+	ext_image_copy_capture_session_v1_send_buffer_size(session_resource,
+		session->width, session->height);
+	ext_image_copy_capture_session_v1_send_shm_format(session_resource,
+		convert_drm_format_to_wl_shm(session->shm_format));
+	ext_image_copy_capture_session_v1_send_done(session_resource);
+}
+
+static void capture_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_image_copy_capture_manager_v1_interface capture_manager_impl = {
+	.create_session = capture_manager_handle_create_session,
+	.create_pointer_cursor_session = capture_manager_handle_cursor_session,
+	.destroy = capture_manager_handle_destroy,
+};
+
+struct capture_manager {
+	struct wl_global *global;
+	struct wl_listener display_destroy;
+};
+
+static void capture_manager_display_destroy(struct wl_listener *listener, void *data) {
+	struct capture_manager *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+static void capture_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+			&ext_image_copy_capture_manager_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &capture_manager_impl, data, NULL);
+}
+
+static void capture_output_source_manager_display_destroy(
+		struct wl_listener *listener, void *data) {
+	struct capture_manager *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+static void capture_output_source_handle_create(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id,
+		struct wl_resource *output_resource) {
+	(void)resource;
+	struct wyo_output *output = wyo_output_from_resource(output_resource);
+	struct wl_resource *source_resource = wl_resource_create(client,
+			&ext_image_capture_source_v1_interface,
+			wl_resource_get_version(resource), id);
+	if (!source_resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	struct capture_source *source = calloc(1, sizeof(*source));
+	if (!source) {
+		wl_resource_destroy(source_resource);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	source->resource = source_resource;
+	source->output = output;
+	wl_list_init(&source->sessions);
+	source->output_destroy.notify = capture_source_handle_output_destroy;
+	wl_signal_add(&output->events.destroy, &source->output_destroy);
+	wl_resource_set_implementation(source_resource, &capture_source_impl, source,
+		capture_source_resource_destroy);
+}
+
+static void capture_output_source_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_output_image_capture_source_manager_v1_interface capture_output_source_manager_impl = {
+	.create_source = capture_output_source_handle_create,
+	.destroy = capture_output_source_manager_handle_destroy,
+};
+
+static void capture_output_source_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+			&ext_output_image_capture_source_manager_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource,
+		&capture_output_source_manager_impl, data, NULL);
+}
+
+void wyo_image_capture_create(struct wl_display *display) {
+	struct capture_manager *manager = calloc(1, sizeof(*manager));
+	if (!manager) {
+		return;
+	}
+	manager->global = wl_global_create(display,
+			&ext_image_copy_capture_manager_v1_interface, 1, manager,
+			capture_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return;
+	}
+	manager->display_destroy.notify = capture_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+
+	struct capture_manager *source_manager = calloc(1, sizeof(*source_manager));
+	if (!source_manager) {
+		return;
+	}
+	source_manager->global = wl_global_create(display,
+			&ext_output_image_capture_source_manager_v1_interface, 1,
+			source_manager, capture_output_source_manager_bind);
+	if (!source_manager->global) {
+		free(source_manager);
+		return;
+	}
+	source_manager->display_destroy.notify =
+		capture_output_source_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &source_manager->display_destroy);
 }
 
 /* ------------------------------------------------------------------ */

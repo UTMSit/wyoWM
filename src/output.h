@@ -706,6 +706,7 @@ size_t wyo_output_get_gamma_size(struct wyo_output *output);
  */
 struct wyo_output *wyo_output_from_resource(struct wl_resource *resource);
 struct wlr_screencopy_manager_v1 *wyo_screencopy_manager_v1_create(struct wl_display *display);
+void wyo_image_capture_create(struct wl_display *display);
 /**
  * Locks the output to only use rendering instead of direct scan-out. This is
  * useful if direct scan-out needs to be temporarily disabled (e.g. during

@@ -1259,6 +1259,7 @@ bool server_init(Server *server) {
     input_method_bridge_set_managers(im_manager, ti_manager);
     wyo_pointer_gestures_v1_create(server->display);
     wyo_screencopy_manager_v1_create(server->display);
+    wyo_image_capture_create(server->display);
 
     server->cursor_shape_manager = wyo_cursor_shape_manager_v1_create(server->display, 1);
     if (server->cursor_shape_manager) {
