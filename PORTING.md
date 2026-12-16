@@ -1772,3 +1772,14 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: session negotiation events, frame capture
   of a real window (captured pixels match window color, transform/
   damage/presentation_time/ready received), 0 FATAL.
+
+## Update 109 - wp_pointer_warp_v1 ported
+
+- warp_pointer(surface, pointer, x, y, serial): validated via the
+  seat serial ringset and pointer focus, surface-local point
+  converted through the scene graph (buffer node position, src_box
+  offset, dst/buffer scaling), out-of-bounds/unmapped rejected,
+  applied with wyo_cursor_warp + process_cursor.
+- Verified in sandbox: virtual-pointer enter (serial captured),
+  warp to surface (30,40) -> motion event exactly at 30.0,40.0,
+  0 FATAL.

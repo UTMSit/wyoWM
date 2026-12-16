@@ -1352,6 +1352,8 @@ if (config_default_path(config_path, sizeof(config_path))) {
     server->virtual_pointer_manager =
         wlr_virtual_pointer_manager_v1_create(server->display);
     input_set_virtual_pointer_server(server);
+    wyo_pointer_warp_v1_create(server->display);
+    input_set_pointer_warp_server(server);
     server->ext_data_control_manager =
         wlr_ext_data_control_manager_v1_create(server->display, 1);
     server->output_power_manager =

@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_tablet_v2.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
+#include "pointer-warp-v1-protocol.h"
 #include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
@@ -13624,6 +13625,118 @@ struct wlr_virtual_pointer_manager_v1 *wlr_virtual_pointer_manager_v1_create(
 
 void input_set_virtual_pointer_server(Server *server) {
 	virtual_pointer_server = server;
+}
+
+/* ------------------------------------------------------------------ */
+/* wp_pointer_warp_v1, ported in-tree from wlroots                    */
+/* types/pointer_warp_v1 (MIT licensed).                              */
+/* ------------------------------------------------------------------ */
+
+static Server *pointer_warp_server;
+
+struct pointer_warp_find {
+	struct wyo_surface *surface;
+	bool found;
+	int lx, ly;
+	int dst_w, dst_h;
+	int buf_w, buf_h;
+	int src_x, src_y;
+};
+
+static void pointer_warp_find_buffer(struct wyo_scene_buffer *buffer,
+		int sx, int sy, void *data) {
+	struct pointer_warp_find *find = data;
+	if (find->found) {
+		return;
+	}
+	struct wyo_scene_surface *ss = wyo_scene_surface_try_from_buffer(buffer);
+	if (!ss || ss->surface != find->surface) {
+		return;
+	}
+	find->found = true;
+	find->lx = sx;
+	find->ly = sy;
+	find->dst_w = buffer->dst_width > 0 ? buffer->dst_width : buffer->buffer_width;
+	find->dst_h = buffer->dst_height > 0 ? buffer->dst_height : buffer->buffer_height;
+	find->buf_w = buffer->buffer_width;
+	find->buf_h = buffer->buffer_height;
+	find->src_x = (int)buffer->src_box.x;
+	find->src_y = (int)buffer->src_box.y;
+}
+
+static void pointer_warp_handle_warp(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *surface_resource,
+		struct wl_resource *pointer_resource, wl_fixed_t x, wl_fixed_t y,
+		uint32_t serial) {
+	(void)client; (void)resource;
+	Server *server = pointer_warp_server;
+	if (!server || !server->cursor || !server->seat || !server->scene_tree) {
+		return;
+	}
+	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
+	struct wyo_seat_client *seat_client =
+		wyo_seat_client_from_pointer_resource(pointer_resource);
+	if (!seat_client || seat_client->seat != server->seat) {
+		return;
+	}
+	if (!wyo_seat_client_validate_event_serial(seat_client, serial)) {
+		return;
+	}
+	/* Honor only when the surface has pointer focus (an implicit
+	 * grab keeps pointer focus on the origin surface in wyoWM). */
+	if (server->seat->pointer_state.focused_surface != surface) {
+		return;
+	}
+	double px = wl_fixed_to_double(x), py = wl_fixed_to_double(y);
+	struct pointer_warp_find find = { .surface = surface };
+	wyo_scene_node_for_each_buffer(&server->scene_tree->node,
+		pointer_warp_find_buffer, &find);
+	if (!find.found || find.buf_w <= 0 || find.buf_h <= 0) {
+		return;
+	}
+	if (px < 0 || py < 0 || px >= find.dst_w || py >= find.dst_h) {
+		return;
+	}
+	double gx = find.lx + find.src_x + px * find.dst_w / find.buf_w;
+	double gy = find.ly + find.src_y + py * find.dst_h / find.buf_h;
+	if (wyo_cursor_warp(server->cursor, NULL, gx, gy)) {
+		process_cursor(server, wl_display_next_serial(server->display));
+	}
+}
+
+static void pointer_warp_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct wp_pointer_warp_v1_interface pointer_warp_impl = {
+	.destroy = pointer_warp_handle_destroy,
+	.warp_pointer = pointer_warp_handle_warp,
+};
+
+static void pointer_warp_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	(void)data;
+	struct wl_resource *resource = wl_resource_create(client,
+			&wp_pointer_warp_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &pointer_warp_impl, NULL, NULL);
+}
+
+void wyo_pointer_warp_v1_create(struct wl_display *display) {
+	struct wl_global *global = wl_global_create(display,
+			&wp_pointer_warp_v1_interface, 1, NULL, pointer_warp_bind);
+	if (!global) {
+		return;
+	}
+}
+
+void input_set_pointer_warp_server(Server *server) {
+	pointer_warp_server = server;
 }
 
 /* ------------------------------------------------------------------ */
