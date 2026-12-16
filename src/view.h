@@ -367,6 +367,7 @@ struct wyo_xdg_toplevel {
 	char *app_id;
 	char *tag;
 	char *description;
+	struct wlr_xdg_dialog_v1 *dialog;
 
 	struct {
 		struct wl_signal destroy;

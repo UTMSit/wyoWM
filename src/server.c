@@ -18,6 +18,8 @@
 #include <wlr/types/wlr_xdg_system_bell_v1.h>
 #include "xdg-toplevel-tag-v1-protocol.h"
 #include "xdg-system-bell-v1-protocol.h"
+#include <wlr/types/wlr_xdg_dialog_v1.h>
+#include "xdg-dialog-v1-protocol.h"
 #include "ext-session-lock-v1-protocol.h"
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include "wallpaper.h"
@@ -1357,6 +1359,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
         wlr_session_lock_manager_v1_create(server->display);
     wlr_xdg_toplevel_tag_manager_v1_create(server->display, 1);
     wlr_xdg_system_bell_v1_create(server->display, 1);
+    wlr_xdg_wm_dialog_v1_create(server->display, 1);
     if (server->session_lock_manager) {
         server->session_lock_new_lock.notify = handle_session_lock_new_lock;
         wl_signal_add(&server->session_lock_manager->events.new_lock,
@@ -26904,4 +26907,197 @@ struct wlr_xdg_system_bell_v1 *wlr_xdg_system_bell_v1_create(
 	bell->display_destroy.notify = xdg_bell_display_destroy;
 	wl_display_add_destroy_listener(display, &bell->display_destroy);
 	return bell;
+}
+
+/*
+ * xdg-dialog-v1, ported in-tree from wlroots 0.20.2 (MIT).
+ * One dialog object per toplevel; set_modal/unset_modal toggle the
+ * modal flag and emit set_modal. wyoWM policy: a modal dialog is
+ * raised above its parent (when it has one); clients filter parent
+ * events themselves per protocol.
+ */
+
+static void xdg_dialog_toplevel_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_dialog_v1 *dialog =
+		wl_container_of(listener, dialog, xdg_toplevel_destroy);
+	(void)data;
+	/* The resource destroy callback frees the dialog and unlinks
+	 * this listener; do not touch dialog after this call. */
+	if (dialog->resource) {
+		wl_resource_destroy(dialog->resource);
+	}
+}
+
+static void xdg_dialog_resource_destroy(struct wl_resource *resource) {
+	struct wlr_xdg_dialog_v1 *dialog = wl_resource_get_user_data(resource);
+	if (!dialog) {
+		return;
+	}
+	dialog->resource = NULL;
+	wl_signal_emit_mutable(&dialog->events.destroy, dialog);
+	struct wyo_xdg_toplevel *toplevel =
+		(struct wyo_xdg_toplevel *)dialog->xdg_toplevel;
+	if (toplevel && toplevel->dialog == dialog) {
+		toplevel->dialog = NULL;
+	}
+	wl_list_remove(&dialog->xdg_toplevel_destroy.link);
+	free(dialog);
+}
+
+static void xdg_dialog_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static void xdg_dialog_raise(View *view) {
+	if (!view || !view->root_tree) {
+		return;
+	}
+	/* Raise above siblings: re-insert as last child of its parent. */
+	struct wyo_scene_node *node = &view->root_tree->node;
+	if (node->parent) {
+		wl_list_remove(&node->link);
+		wl_list_insert(node->parent->children.prev, &node->link);
+	}
+}
+
+static View *view_for_toplevel(struct wyo_xdg_toplevel *toplevel) {
+	if (!tablet_forward_server) {
+		return NULL;
+	}
+	View *view;
+	wl_list_for_each(view, &tablet_forward_server->views, link) {
+		if (view->type == VIEW_TYPE_XDG && view->xdg.toplevel == toplevel) {
+			return view;
+		}
+	}
+	return NULL;
+}
+
+static void xdg_dialog_handle_set_modal(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	struct wlr_xdg_dialog_v1 *dialog = wl_resource_get_user_data(resource);
+	if (!dialog) {
+		return;
+	}
+	dialog->modal = true;
+	wl_signal_emit_mutable(&dialog->events.set_modal, dialog);
+	xdg_dialog_raise(view_for_toplevel(
+		(struct wyo_xdg_toplevel *)dialog->xdg_toplevel));
+}
+
+static void xdg_dialog_handle_unset_modal(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	struct wlr_xdg_dialog_v1 *dialog = wl_resource_get_user_data(resource);
+	if (!dialog) {
+		return;
+	}
+	dialog->modal = false;
+	wl_signal_emit_mutable(&dialog->events.set_modal, dialog);
+}
+
+static const struct xdg_dialog_v1_interface xdg_dialog_impl = {
+	.destroy = xdg_dialog_handle_destroy,
+	.set_modal = xdg_dialog_handle_set_modal,
+	.unset_modal = xdg_dialog_handle_unset_modal,
+};
+
+static void xdg_wm_dialog_display_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_wm_dialog_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_signal_emit_mutable(&manager->events.destroy, manager);
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+static void xdg_wm_dialog_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static void xdg_wm_dialog_handle_get(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id,
+		struct wl_resource *toplevel_resource) {
+	struct wlr_xdg_wm_dialog_v1 *manager = wl_resource_get_user_data(resource);
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(toplevel_resource);
+	if (toplevel->dialog) {
+		wl_resource_post_error(resource,
+			XDG_WM_DIALOG_V1_ERROR_ALREADY_USED,
+			"a dialog object already exists for this toplevel");
+		return;
+	}
+	struct wlr_xdg_dialog_v1 *dialog = calloc(1, sizeof(*dialog));
+	if (!dialog) {
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+	dialog->resource = wl_resource_create(client,
+			&xdg_dialog_v1_interface, wl_resource_get_version(resource), id);
+	if (!dialog->resource) {
+		free(dialog);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	dialog->xdg_toplevel = (struct wlr_xdg_toplevel *)toplevel;
+	wl_signal_init(&dialog->events.destroy);
+	wl_signal_init(&dialog->events.set_modal);
+	wl_resource_set_implementation(dialog->resource, &xdg_dialog_impl, dialog,
+		xdg_dialog_resource_destroy);
+	dialog->xdg_toplevel_destroy.notify = xdg_dialog_toplevel_destroy;
+	wl_signal_add(&toplevel->events.destroy, &dialog->xdg_toplevel_destroy);
+	toplevel->dialog = dialog;
+	wl_signal_emit_mutable(&manager->events.new_dialog, dialog);
+}
+
+static const struct xdg_wm_dialog_v1_interface xdg_wm_dialog_impl = {
+	.destroy = xdg_wm_dialog_handle_destroy,
+	.get_xdg_dialog = xdg_wm_dialog_handle_get,
+};
+
+static void xdg_wm_dialog_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+			&xdg_wm_dialog_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &xdg_wm_dialog_impl, data, NULL);
+}
+
+struct wlr_xdg_wm_dialog_v1 *wlr_xdg_wm_dialog_v1_create(
+		struct wl_display *display, uint32_t version) {
+	struct wlr_xdg_wm_dialog_v1 *manager = calloc(1, sizeof(*manager));
+	if (!manager) {
+		return NULL;
+	}
+	if (version > 1) {
+		version = 1;
+	}
+	manager->global = wl_global_create(display,
+			&xdg_wm_dialog_v1_interface, version, manager, xdg_wm_dialog_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_signal_init(&manager->events.destroy);
+	wl_signal_init(&manager->events.new_dialog);
+	manager->display_destroy.notify = xdg_wm_dialog_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+	return manager;
+}
+
+struct wlr_xdg_dialog_v1 *wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(
+		struct wlr_xdg_toplevel *xdg_toplevel) {
+	if (!xdg_toplevel) {
+		return NULL;
+	}
+	return ((struct wyo_xdg_toplevel *)xdg_toplevel)->dialog;
 }

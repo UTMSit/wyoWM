@@ -1737,3 +1737,18 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   toplevel+identifier+title+app_id+done for a real window
   (both bind orders), stop -> finished; tag/bell client sets
   tag+description and rings (server log confirms), 0 FATAL.
+
+## Update 107 - xdg-dialog-v1 ported
+
+- xdg_wm_dialog_v1 manager + per-toplevel xdg_dialog_v1
+  (already_used error on second get for the same toplevel,
+  set_modal/unset_modal toggle + set_modal signal).
+- wyoWM policy: modal dialog's scene node is raised to the top
+  of its parent. Dialog storage hangs off the wyo xdg toplevel;
+  freed via the resource destroy callback (single free path -
+  touching the dialog after wl_resource_destroy in the toplevel
+  destroy listener was a use-after-free caught in testing).
+- Verified in sandbox: get + set_modal + unset_modal round-trip,
+  second get raises already_used (client disconnects with
+  protocol error), clean teardown, 0 FATAL. ext-list/tag/bell
+  regression re-run clean.
