@@ -135,6 +135,7 @@ typedef struct View {
     bool demands_attention;
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     struct wyo_foreign_toplevel_handle_v1 *foreign_handle;
+    struct wlr_ext_foreign_toplevel_handle_v1 *extlist_handle;
     struct wyo_output *foreign_output;
     bool foreign_activated;
     bool foreign_maximized;
@@ -364,6 +365,8 @@ struct wyo_xdg_toplevel {
 
 	char *title;
 	char *app_id;
+	char *tag;
+	char *description;
 
 	struct {
 		struct wl_signal destroy;
@@ -385,6 +388,8 @@ struct wyo_xdg_toplevel {
 		struct wl_signal set_parent;
 		struct wl_signal set_title;
 		struct wl_signal set_app_id;
+		struct wl_signal set_tag;
+		struct wl_signal set_description;
 	} events;
 
 

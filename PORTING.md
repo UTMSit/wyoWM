@@ -1718,3 +1718,22 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   -> FINISHED_EVENT, normal window restored with 0 stale
   magenta pixels, 0 FATAL. Corner/anim regression spot-checks
   clean, timing at parity (2447 ms/300 anim frames).
+
+## Update 106 - ext-foreign-toplevel-list, xdg-toplevel-tag, xdg-system-bell ported
+
+- ext_foreign_toplevel_list_v1: read-only toplevel list for
+  panels/taskbars (toplevel/identifier/title/app_id/done,
+  closed on destroy, finished on stop). Per-view handle created
+  and synced alongside the existing wlr-foreign-toplevel
+  handle; identifier is the stable view pointer. Bind-time
+  enumeration and live-create both verified in sandbox.
+- xdg_toplevel_tag_manager_v1: set_toplevel_tag/description
+  stored on the wyo xdg toplevel (new tag/description fields +
+  set_tag/set_description signals), tag manager events emitted.
+- xdg_system_bell_v1: ring request emits the ring event; wyoWM
+  has no sound server, so the bell's window gets the existing
+  demands-attention border pulse instead.
+- Verified in sandbox: ext-list client receives
+  toplevel+identifier+title+app_id+done for a real window
+  (both bind orders), stop -> finished; tag/bell client sets
+  tag+description and rings (server log confirms), 0 FATAL.

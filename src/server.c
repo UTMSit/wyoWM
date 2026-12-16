@@ -13,6 +13,11 @@
 #include <wlr/types/wlr_content_type_v1.h>
 #include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
 #include <wlr/types/wlr_session_lock_v1.h>
+#include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
+#include <wlr/types/wlr_xdg_toplevel_tag_v1.h>
+#include <wlr/types/wlr_xdg_system_bell_v1.h>
+#include "xdg-toplevel-tag-v1-protocol.h"
+#include "xdg-system-bell-v1-protocol.h"
 #include "ext-session-lock-v1-protocol.h"
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include "wallpaper.h"
@@ -1297,6 +1302,7 @@ bool server_init(Server *server) {
 
 #if defined(WYO_HAS_FOREIGN_TOPLEVEL)
     server->foreign_toplevel_manager = wyo_foreign_toplevel_manager_v1_create(server->display);
+    server->ext_foreign_toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(server->display, 1);
 #endif
 
 config_init_defaults(&server->config);
@@ -1349,6 +1355,8 @@ if (config_default_path(config_path, sizeof(config_path))) {
         wlr_output_power_manager_v1_create(server->display);
     server->session_lock_manager =
         wlr_session_lock_manager_v1_create(server->display);
+    wlr_xdg_toplevel_tag_manager_v1_create(server->display, 1);
+    wlr_xdg_system_bell_v1_create(server->display, 1);
     if (server->session_lock_manager) {
         server->session_lock_new_lock.notify = handle_session_lock_new_lock;
         wl_signal_add(&server->session_lock_manager->events.new_lock,
@@ -26708,4 +26716,192 @@ static void handle_session_lock_new_lock(
 	wl_signal_add(&lock->events.destroy, &server->session_lock_destroy);
 	lock->data = server;
 	session_lock_check_locked(server);
+}
+
+/*
+ * xdg-toplevel-tag-v1 and xdg-system-bell-v1, ported in-tree from
+ * wlroots 0.20.2 (MIT).
+ */
+
+static void xdg_tag_manager_display_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_toplevel_tag_manager_v1 *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_signal_emit_mutable(&manager->events.destroy, manager);
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+static void xdg_toplevel_tag_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static void xdg_toplevel_tag_handle_set_tag(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *toplevel_resource,
+		const char *tag) {
+	(void)client;
+	struct wlr_xdg_toplevel_tag_manager_v1 *manager =
+		wl_resource_get_user_data(resource);
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(toplevel_resource);
+	char *tmp = strdup(tag ? tag : "");
+	if (!tmp) {
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+	free(toplevel->tag);
+	toplevel->tag = tmp;
+	struct wlr_xdg_toplevel_tag_manager_v1_set_tag_event event = {
+		.toplevel = (struct wlr_xdg_toplevel *)toplevel,
+		.tag = toplevel->tag,
+	};
+	wl_signal_emit_mutable(&toplevel->events.set_tag, toplevel);
+	wl_signal_emit_mutable(&manager->events.set_tag, &event);
+}
+
+static void xdg_toplevel_tag_handle_set_description(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *toplevel_resource,
+		const char *description) {
+	(void)client;
+	struct wlr_xdg_toplevel_tag_manager_v1 *manager =
+		wl_resource_get_user_data(resource);
+	struct wyo_xdg_toplevel *toplevel =
+		wyo_xdg_toplevel_from_resource(toplevel_resource);
+	char *tmp = strdup(description ? description : "");
+	if (!tmp) {
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+	free(toplevel->description);
+	toplevel->description = tmp;
+	struct wlr_xdg_toplevel_tag_manager_v1_set_description_event event = {
+		.toplevel = (struct wlr_xdg_toplevel *)toplevel,
+		.description = toplevel->description,
+	};
+	wl_signal_emit_mutable(&toplevel->events.set_description, toplevel);
+	wl_signal_emit_mutable(&manager->events.set_description, &event);
+}
+
+static const struct xdg_toplevel_tag_manager_v1_interface xdg_tag_manager_impl = {
+	.destroy = xdg_toplevel_tag_handle_destroy,
+	.set_toplevel_tag = xdg_toplevel_tag_handle_set_tag,
+	.set_toplevel_description = xdg_toplevel_tag_handle_set_description,
+};
+
+static void xdg_tag_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+			&xdg_toplevel_tag_manager_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &xdg_tag_manager_impl, data, NULL);
+}
+
+struct wlr_xdg_toplevel_tag_manager_v1 *wlr_xdg_toplevel_tag_manager_v1_create(
+		struct wl_display *display, uint32_t version) {
+	struct wlr_xdg_toplevel_tag_manager_v1 *manager = calloc(1, sizeof(*manager));
+	if (!manager) {
+		return NULL;
+	}
+	if (version > 1) {
+		version = 1;
+	}
+	manager->global = wl_global_create(display,
+			&xdg_toplevel_tag_manager_v1_interface, version, manager,
+			xdg_tag_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return NULL;
+	}
+	wl_signal_init(&manager->events.set_tag);
+	wl_signal_init(&manager->events.set_description);
+	wl_signal_init(&manager->events.destroy);
+	manager->display_destroy.notify = xdg_tag_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
+	return manager;
+}
+
+static void xdg_bell_display_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_system_bell_v1 *bell =
+		wl_container_of(listener, bell, display_destroy);
+	(void)data;
+	wl_signal_emit_mutable(&bell->events.destroy, bell);
+	wl_list_remove(&bell->display_destroy.link);
+	wl_global_destroy(bell->global);
+	free(bell);
+}
+
+static void xdg_bell_handle_ring(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *surface_resource) {
+	struct wlr_xdg_system_bell_v1 *bell = wl_resource_get_user_data(resource);
+	struct wlr_xdg_system_bell_v1_ring_event event = {
+		.client = client,
+		.surface = surface_resource
+			? (struct wlr_surface *)wyo_surface_from_resource(surface_resource)
+			: NULL,
+	};
+	wl_signal_emit_mutable(&bell->events.ring, &event);
+	/* wyoWM has no sound server: visual feedback via the existing
+	 * demands-attention border pulse on the bell's window. */
+	if (event.surface && tablet_forward_server) {
+		struct wyo_surface *surface = (struct wyo_surface *)event.surface;
+		View *view;
+		wl_list_for_each(view, &tablet_forward_server->views, link) {
+			if (view->type == VIEW_TYPE_XDG && view->xdg.xdg_surface &&
+					view->xdg.xdg_surface->surface == surface) {
+				view->demands_attention = true;
+				break;
+			}
+		}
+	}
+	wlr_log(WLR_INFO, "xdg-system-bell: ring%s", event.surface ? " (surface)" : "");
+}
+
+static void xdg_bell_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct xdg_system_bell_v1_interface xdg_bell_impl = {
+	.destroy = xdg_bell_handle_destroy,
+	.ring = xdg_bell_handle_ring,
+};
+
+static void xdg_bell_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+			&xdg_system_bell_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &xdg_bell_impl, data, NULL);
+}
+
+struct wlr_xdg_system_bell_v1 *wlr_xdg_system_bell_v1_create(
+		struct wl_display *display, uint32_t version) {
+	struct wlr_xdg_system_bell_v1 *bell = calloc(1, sizeof(*bell));
+	if (!bell) {
+		return NULL;
+	}
+	if (version > 1) {
+		version = 1;
+	}
+	bell->global = wl_global_create(display,
+			&xdg_system_bell_v1_interface, version, bell, xdg_bell_bind);
+	if (!bell->global) {
+		free(bell);
+		return NULL;
+	}
+	wl_signal_init(&bell->events.destroy);
+	wl_signal_init(&bell->events.ring);
+	bell->display_destroy.notify = xdg_bell_display_destroy;
+	wl_display_add_destroy_listener(display, &bell->display_destroy);
+	return bell;
 }

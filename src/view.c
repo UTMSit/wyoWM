@@ -1,6 +1,8 @@
 #include "view.h"
 #include "server.h"
 #include "viewporter-protocol.h"
+#include "ext-foreign-toplevel-list-v1-protocol.h"
+#include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include "tearing-control-v1-protocol.h"
 #include "listener.h"
 #include <stdlib.h>
@@ -289,8 +291,12 @@ static void handle_foreign_destroy(struct wl_listener *listener, void *data) {
     listener_remove(&view->foreign_set_maximized);
     listener_remove(&view->foreign_destroy);
 }
+/* Defined with the ext-foreign-toplevel-list impl further below. */
+static void wlr_ext_foreign_toplevel_handle_v1_set_identifier(
+	struct wlr_ext_foreign_toplevel_handle_v1 *handle, const char *identifier);
+
 static void view_foreign_sync_meta(View *view) {
-	if (!view || !view->foreign_handle) return;
+	if (!view || (!view->foreign_handle && !view->extlist_handle)) return;
 
 	const char *title = NULL;
 	const char *app_id = NULL;
@@ -312,13 +318,45 @@ static void view_foreign_sync_meta(View *view) {
 	snprintf(safe_title, sizeof(safe_title), "%s", title ? title : "");
 	snprintf(safe_app_id, sizeof(safe_app_id), "%s", app_id ? app_id : "");
 
-	wyo_foreign_toplevel_handle_v1_set_title(view->foreign_handle, safe_title);
-	wyo_foreign_toplevel_handle_v1_set_app_id(view->foreign_handle, safe_app_id);
+	if (view->foreign_handle) {
+		wyo_foreign_toplevel_handle_v1_set_title(view->foreign_handle, safe_title);
+		wyo_foreign_toplevel_handle_v1_set_app_id(view->foreign_handle, safe_app_id);
+	}
+	if (view->extlist_handle) {
+		struct wlr_ext_foreign_toplevel_handle_v1_state state = {
+			.title = safe_title,
+			.app_id = safe_app_id,
+		};
+		wlr_ext_foreign_toplevel_handle_v1_update_state(view->extlist_handle, &state);
+	}
 }
 static void view_foreign_create(View *view) {
     Server *server = view->server;
-    if (!server || view->foreign_handle) return;
-    if (!server->foreign_toplevel_manager) return;
+    if (!server) return;
+#if defined(WYO_HAS_XWAYLAND)
+    bool skip_extlist = view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface &&
+        (view->xwayland.xsurface->skip_taskbar ||
+         view->xwayland.xsurface->skip_pager);
+#else
+    bool skip_extlist = false;
+#endif
+    if (!skip_extlist && !view->extlist_handle &&
+        server->ext_foreign_toplevel_list) {
+        struct wlr_ext_foreign_toplevel_handle_v1_state empty = {0};
+        view->extlist_handle = wlr_ext_foreign_toplevel_handle_v1_create(
+            server->ext_foreign_toplevel_list, &empty);
+        if (view->extlist_handle) {
+            char identifier[32];
+            snprintf(identifier, sizeof(identifier), "%p", (void *)view);
+            wlr_ext_foreign_toplevel_handle_v1_set_identifier(
+                view->extlist_handle, identifier);
+        }
+    }
+    if (view->foreign_handle) return;
+    if (!server->foreign_toplevel_manager) {
+        view_foreign_sync_meta(view);
+        return;
+    }
 #if defined(WYO_HAS_XWAYLAND)
     if (view->type == VIEW_TYPE_XWAYLAND && view->xwayland.xsurface &&
         (view->xwayland.xsurface->skip_taskbar ||
@@ -356,6 +394,10 @@ static void view_foreign_create(View *view) {
     view_foreign_sync_meta(view);
 }
 static void view_foreign_destroy(View *view) {
+    if (view->extlist_handle) {
+        wlr_ext_foreign_toplevel_handle_v1_destroy(view->extlist_handle);
+        view->extlist_handle = NULL;
+    }
     if (!view->foreign_handle) return;
     struct wyo_foreign_toplevel_handle_v1 *handle = view->foreign_handle;
     listener_remove(&view->foreign_activate);
@@ -4317,6 +4359,8 @@ void create_xdg_toplevel(struct wyo_xdg_surface *surface,
 	wl_signal_init(&surface->toplevel->events.set_parent);
 	wl_signal_init(&surface->toplevel->events.set_title);
 	wl_signal_init(&surface->toplevel->events.set_app_id);
+	wl_signal_init(&surface->toplevel->events.set_tag);
+	wl_signal_init(&surface->toplevel->events.set_description);
 
 	if (!wyo_surface_synced_init(&surface->toplevel->synced, surface->surface,
 			&xdg_toplevel_synced_impl, &surface->toplevel->pending, &surface->toplevel->current)) {
@@ -4365,6 +4409,10 @@ void reset_xdg_toplevel(struct wyo_xdg_toplevel *toplevel) {
 	toplevel->title = NULL;
 	free(toplevel->app_id);
 	toplevel->app_id = NULL;
+	free(toplevel->tag);
+	toplevel->tag = NULL;
+	free(toplevel->description);
+	toplevel->description = NULL;
 
 	if (toplevel->requested.fullscreen_output) {
 		wl_list_remove(&toplevel->requested.fullscreen_output_destroy.link);
@@ -6573,6 +6621,246 @@ struct wyo_foreign_toplevel_manager_v1 *wyo_foreign_toplevel_manager_v1_create(
 	wl_display_add_destroy_listener(display, &manager->display_destroy);
 
 	return manager;
+}
+
+/*
+ * ext-foreign-toplevel-list-v1, ported in-tree from wlroots 0.20.2 (MIT).
+ * Read-only toplevel list for panels/taskbars: title, app_id and a
+ * stable identifier per toplevel, no action requests.
+ */
+
+#define EXT_FOREIGN_TOPLEVEL_LIST_V1_VERSION 1
+
+static const struct ext_foreign_toplevel_handle_v1_interface extlist_handle_impl;
+
+struct wlr_ext_foreign_toplevel_handle_v1 *wlr_ext_foreign_toplevel_handle_v1_from_resource(
+		struct wl_resource *resource) {
+	if (!wl_resource_instance_of(resource,
+			&ext_foreign_toplevel_handle_v1_interface,
+			&extlist_handle_impl)) {
+		return NULL;
+	}
+	return wl_resource_get_user_data(resource);
+}
+
+static void extlist_handle_resource_destroy(struct wl_resource *resource) {
+	wl_list_remove(wl_resource_get_link(resource));
+}
+
+static void extlist_manager_resource_destroy(struct wl_resource *resource) {
+	wl_list_remove(wl_resource_get_link(resource));
+}
+
+static void extlist_handle_send_state(
+		struct wlr_ext_foreign_toplevel_handle_v1 *handle,
+		struct wl_resource *resource) {
+	if (handle->identifier) {
+		ext_foreign_toplevel_handle_v1_send_identifier(resource, handle->identifier);
+	}
+	if (handle->title) {
+		ext_foreign_toplevel_handle_v1_send_title(resource, handle->title);
+	}
+	if (handle->app_id) {
+		ext_foreign_toplevel_handle_v1_send_app_id(resource, handle->app_id);
+	}
+	ext_foreign_toplevel_handle_v1_send_done(resource);
+}
+
+static struct wl_resource *extlist_create_handle_resource(
+		struct wlr_ext_foreign_toplevel_handle_v1 *handle,
+		struct wl_resource *manager_resource) {
+	struct wl_client *client = wl_resource_get_client(manager_resource);
+	struct wl_resource *resource = wl_resource_create(client,
+			&ext_foreign_toplevel_handle_v1_interface,
+			wl_resource_get_version(manager_resource), 0);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return NULL;
+	}
+	wl_resource_set_implementation(resource, &extlist_handle_impl, handle,
+		extlist_handle_resource_destroy);
+	wl_list_insert(&handle->resources, wl_resource_get_link(resource));
+	ext_foreign_toplevel_list_v1_send_toplevel(manager_resource, resource);
+	return resource;
+}
+
+static void extlist_manager_handle_stop(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	ext_foreign_toplevel_list_v1_send_finished(resource);
+	wl_resource_destroy(resource);
+}
+
+static void extlist_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_foreign_toplevel_list_v1_interface extlist_manager_impl = {
+	.stop = extlist_manager_handle_stop,
+	.destroy = extlist_manager_handle_destroy,
+};
+
+static void extlist_handle_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static const struct ext_foreign_toplevel_handle_v1_interface extlist_handle_impl = {
+	.destroy = extlist_handle_handle_destroy,
+};
+
+static void extlist_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wlr_ext_foreign_toplevel_list_v1 *list = data;
+	struct wl_resource *resource = wl_resource_create(client,
+			&ext_foreign_toplevel_list_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &extlist_manager_impl, list,
+		extlist_manager_resource_destroy);
+	wl_list_insert(&list->resources, wl_resource_get_link(resource));
+
+	struct wlr_ext_foreign_toplevel_handle_v1 *handle;
+	wl_list_for_each(handle, &list->toplevels, link) {
+		struct wl_resource *handle_resource =
+			extlist_create_handle_resource(handle, resource);
+		if (handle_resource) {
+			extlist_handle_send_state(handle, handle_resource);
+		}
+	}
+}
+
+static void extlist_handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_ext_foreign_toplevel_list_v1 *list =
+		wl_container_of(listener, list, display_destroy);
+	(void)data;
+	wl_signal_emit_mutable(&list->events.destroy, list);
+	wl_list_remove(&list->display_destroy.link);
+	wl_global_destroy(list->global);
+	free(list);
+}
+
+struct wlr_ext_foreign_toplevel_list_v1 *wlr_ext_foreign_toplevel_list_v1_create(
+		struct wl_display *display, uint32_t version) {
+	if (version > EXT_FOREIGN_TOPLEVEL_LIST_V1_VERSION) {
+		version = EXT_FOREIGN_TOPLEVEL_LIST_V1_VERSION;
+	}
+	struct wlr_ext_foreign_toplevel_list_v1 *list = calloc(1, sizeof(*list));
+	if (!list) {
+		return NULL;
+	}
+	list->global = wl_global_create(display,
+			&ext_foreign_toplevel_list_v1_interface, version, list,
+			extlist_manager_bind);
+	if (!list->global) {
+		free(list);
+		return NULL;
+	}
+	wl_signal_init(&list->events.destroy);
+	wl_list_init(&list->resources);
+	wl_list_init(&list->toplevels);
+	list->display_destroy.notify = extlist_handle_display_destroy;
+	wl_display_add_destroy_listener(display, &list->display_destroy);
+	return list;
+}
+
+struct wlr_ext_foreign_toplevel_handle_v1 *wlr_ext_foreign_toplevel_handle_v1_create(
+		struct wlr_ext_foreign_toplevel_list_v1 *list,
+		const struct wlr_ext_foreign_toplevel_handle_v1_state *state) {
+	struct wlr_ext_foreign_toplevel_handle_v1 *handle = calloc(1, sizeof(*handle));
+	if (!handle) {
+		return NULL;
+	}
+	handle->list = list;
+	wl_list_init(&handle->resources);
+	wl_signal_init(&handle->events.destroy);
+	wl_list_insert(&list->toplevels, &handle->link);
+
+	/* New handle resources for every bound manager, then state. */
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &list->resources) {
+		struct wl_resource *handle_resource =
+			extlist_create_handle_resource(handle, resource);
+		if (handle_resource) {
+			extlist_handle_send_state(handle, handle_resource);
+		}
+	}
+	if (state) {
+		struct wlr_ext_foreign_toplevel_handle_v1_state update = {0};
+		update.title = state->title;
+		update.app_id = state->app_id;
+		wlr_ext_foreign_toplevel_handle_v1_update_state(handle, &update);
+	}
+	return handle;
+}
+
+void wlr_ext_foreign_toplevel_handle_v1_update_state(
+		struct wlr_ext_foreign_toplevel_handle_v1 *handle,
+		const struct wlr_ext_foreign_toplevel_handle_v1_state *state) {
+	bool changed = false;
+	if (state->title && (!handle->title || strcmp(handle->title, state->title) != 0)) {
+		free(handle->title);
+		handle->title = strdup(state->title);
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &handle->resources) {
+			ext_foreign_toplevel_handle_v1_send_title(resource, handle->title);
+		}
+		changed = true;
+	}
+	if (state->app_id && (!handle->app_id || strcmp(handle->app_id, state->app_id) != 0)) {
+		free(handle->app_id);
+		handle->app_id = strdup(state->app_id);
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &handle->resources) {
+			ext_foreign_toplevel_handle_v1_send_app_id(resource, handle->app_id);
+		}
+		changed = true;
+	}
+	if (changed) {
+		struct wl_resource *resource;
+		wl_resource_for_each(resource, &handle->resources) {
+			ext_foreign_toplevel_handle_v1_send_done(resource);
+		}
+	}
+}
+
+/* wyoWM addition: identifier is set by the compositor after create,
+ * so broadcast it (plus done) to live resources here. */
+static void wlr_ext_foreign_toplevel_handle_v1_set_identifier(
+		struct wlr_ext_foreign_toplevel_handle_v1 *handle,
+		const char *identifier) {
+	free(handle->identifier);
+	handle->identifier = identifier ? strdup(identifier) : NULL;
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &handle->resources) {
+		if (handle->identifier) {
+			ext_foreign_toplevel_handle_v1_send_identifier(resource, handle->identifier);
+		}
+		ext_foreign_toplevel_handle_v1_send_done(resource);
+	}
+}
+
+void wlr_ext_foreign_toplevel_handle_v1_destroy(
+		struct wlr_ext_foreign_toplevel_handle_v1 *handle) {
+	if (!handle) {
+		return;
+	}
+	struct wl_resource *resource, *tmp;
+	wl_resource_for_each_safe(resource, tmp, &handle->resources) {
+		ext_foreign_toplevel_handle_v1_send_closed(resource);
+		wl_resource_destroy(resource);
+	}
+	wl_signal_emit_mutable(&handle->events.destroy, handle);
+	wl_list_remove(&handle->link);
+	free(handle->identifier);
+	free(handle->title);
+	free(handle->app_id);
+	free(handle);
 }
 
 #pragma GCC diagnostic pop

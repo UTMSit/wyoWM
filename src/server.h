@@ -198,6 +198,7 @@ typedef struct Server {
     struct WyoLayerShell *layer_shell;
     struct wyo_xdg_output_manager_v1 *xdg_output_manager;
     struct wyo_foreign_toplevel_manager_v1 *foreign_toplevel_manager;
+    struct wlr_ext_foreign_toplevel_list_v1 *ext_foreign_toplevel_list;
     struct wyo_xdg_decoration_manager *xdg_decoration_manager;
 #if defined(WYO_HAS_XWAYLAND)
     struct wyo_xwayland *xwayland;
