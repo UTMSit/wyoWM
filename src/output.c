@@ -6634,6 +6634,7 @@ struct capture_source {
 	struct wyo_output *output;
 	struct wl_list sessions; // capture_session.link
 	struct wl_listener output_destroy;
+	int refcount; // resource + sessions
 };
 
 struct capture_session {
@@ -6822,15 +6823,20 @@ static void capture_frame_handle_damage(struct wl_client *client,
 		return;
 	}
 	struct capture_session *session = frame->session;
-	if (x < 0 || y < 0 || width < 0 || height < 0 ||
-			x + width > session->width || y + height > session->height) {
+	/* Clients may send INT_MAX-sized rects for "whole frame":
+	 * clip to the buffer instead of rejecting. */
+	int64_t x2 = (int64_t)x + width, y2 = (int64_t)y + height;
+	int32_t cx1 = x < 0 ? 0 : x, cy1 = y < 0 ? 0 : y;
+	int32_t cx2 = x2 > session->width ? session->width : (int32_t)x2;
+	int32_t cy2 = y2 > session->height ? session->height : (int32_t)y2;
+	if (width < 0 || height < 0 || cx2 <= cx1 || cy2 <= cy1) {
 		wl_resource_post_error(resource,
 			EXT_IMAGE_COPY_CAPTURE_FRAME_V1_ERROR_INVALID_BUFFER_DAMAGE,
 			"damage out of bounds");
 		return;
 	}
 	pixman_region32_union_rect(&frame->damage, &frame->damage,
-		x, y, width, height);
+		cx1, cy1, cx2 - cx1, cy2 - cy1);
 	frame->damaged = true;
 }
 
@@ -6902,6 +6908,8 @@ static const struct ext_image_copy_capture_frame_v1_interface capture_frame_impl
 	.capture = capture_frame_handle_capture,
 };
 
+static void capture_source_unref(struct capture_source *source);
+
 static void capture_session_handle_resource_destroy(struct wl_resource *resource) {
 	struct capture_session *session = wl_resource_get_user_data(resource);
 	if (!session) {
@@ -6911,7 +6919,10 @@ static void capture_session_handle_resource_destroy(struct wl_resource *resource
 		wl_resource_destroy(session->frame->resource);
 	}
 	if (session->source) {
+		struct capture_source *source = session->source;
 		wl_list_remove(&session->link);
+		session->source = NULL;
+		capture_source_unref(source);
 	}
 	free(session);
 }
@@ -6987,24 +6998,26 @@ static const struct ext_image_capture_source_v1_interface capture_source_impl = 
 	.destroy = capture_source_handle_destroy,
 };
 
-static void capture_source_resource_destroy(struct wl_resource *resource) {
-	struct capture_source *source = wl_resource_get_user_data(resource);
-	if (!source) {
+static void capture_source_unref(struct capture_source *source) {
+	if (--source->refcount > 0) {
 		return;
 	}
 	if (source->output) {
 		wl_list_remove(&source->output_destroy.link);
 	}
-	struct capture_session *session, *tmp;
-	wl_list_for_each_safe(session, tmp, &source->sessions, link) {
-		ext_image_copy_capture_session_v1_send_stopped(session->resource);
-		session->source = NULL;
-		wl_list_remove(&session->link);
-	}
-	if (source->resource) {
-		source->resource = NULL;
-	}
 	free(source);
+}
+
+static void capture_source_resource_destroy(struct wl_resource *resource) {
+	struct capture_source *source = wl_resource_get_user_data(resource);
+	if (!source) {
+		return;
+	}
+	/* Sessions hold their own ref: destroying the source object
+	 * does not stop existing sessions (clients commonly destroy
+	 * the source right after create_session). */
+	source->resource = NULL;
+	capture_source_unref(source);
 }
 
 static void capture_cursor_session_resource_destroy(struct wl_resource *resource) {
@@ -7084,6 +7097,7 @@ static void capture_manager_handle_create_session(struct wl_client *client,
 	}
 	session->resource = session_resource;
 	session->source = source;
+	source->refcount++;
 	session->paint_cursors = !!(options & EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS);
 	session->width = output->width;
 	session->height = output->height;
@@ -7194,6 +7208,7 @@ static void capture_output_source_handle_create(struct wl_client *client,
 	}
 	source->resource = source_resource;
 	source->output = output;
+	source->refcount = 1;
 	wl_list_init(&source->sessions);
 	source->output_destroy.notify = capture_source_handle_output_destroy;
 	wl_signal_add(&output->events.destroy, &source->output_destroy);

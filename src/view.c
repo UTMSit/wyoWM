@@ -2276,7 +2276,12 @@ static void handle_commit(struct wl_listener *listener, void *data) {
     if (!view || !view->server || view->server->shutting_down) return;
 
     bool transient_commit = view->xdg.toplevel && view->xdg.toplevel->parent != NULL;
-    if (!transient_commit &&
+    /* Transient toplevels must still receive their initial configure
+     * (below), otherwise spec-compliant clients that wait for the
+     * first configure before drawing hang forever. */
+    bool needs_initial_configure = view->xdg.xdg_surface &&
+        !view->xdg.xdg_surface->configured;
+    if ((!transient_commit || needs_initial_configure) &&
         !view->mapped &&
         view->xdg.xdg_surface &&
         view->xdg.xdg_surface->initialized &&

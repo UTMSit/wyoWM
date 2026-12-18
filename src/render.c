@@ -425,7 +425,14 @@ static int collect_blur_rects(
 		if (!rule && root != ss->surface) {
 			rule = surface_blur_rule(server, root);
 		}
-		if (!rule) {
+		/* ext-background-effect: region set by the client itself */
+		struct wyo_surface *blur_src = NULL;
+		if (!pixman_region32_empty(&ss->surface->bg_blur_current)) {
+			blur_src = ss->surface;
+		} else if (!pixman_region32_empty(&root->bg_blur_current)) {
+			blur_src = root;
+		}
+		if (!rule && !blur_src) {
 			continue;
 		}
 
@@ -433,7 +440,7 @@ static int collect_blur_rects(
 			continue;
 		}
 
-		float strength = (float)rule->strength;
+		float strength = rule ? (float)rule->strength : 1.0f;
 		if (strength <= 0.0f) {
 			continue;
 		}
@@ -441,13 +448,46 @@ static int collect_blur_rects(
 			strength = 1.0f;
 		}
 
-		if (rule->radius > *max_radius) {
-			*max_radius = rule->radius;
+		int rule_radius = rule ? rule->radius : 16;
+		if (rule_radius > *max_radius) {
+			*max_radius = rule_radius;
 		}
 
 		int w = sb->dst_width > 0 ? sb->dst_width : (int)sb->buffer->width;
 		int h = sb->dst_height > 0 ? sb->dst_height : (int)sb->buffer->height;
 		if (w <= 0 || h <= 0) {
+			continue;
+		}
+
+		if (!rule && blur_src) {
+			/* Protocol blur: client region (surface-local) mapped
+			 * through this buffer's dst scale, clipped to output. */
+			int surf_w = ss->surface->current.width;
+			int surf_h = ss->surface->current.height;
+			float sx_scale = surf_w > 0 ? (float)w / surf_w : 1.0f;
+			float sy_scale = surf_h > 0 ? (float)h / surf_h : 1.0f;
+			int n_boxes;
+			const pixman_box32_t *boxes = pixman_region32_rectangles(
+				&blur_src->bg_blur_current, &n_boxes);
+			for (int i = 0; i < n_boxes && count < max_rects; i++) {
+				int rx = cx + (int)lround(boxes[i].x1 * sx_scale);
+				int ry = cy + (int)lround(boxes[i].y1 * sy_scale);
+				int rw = (int)lround((boxes[i].x2 - boxes[i].x1) * sx_scale);
+				int rh = (int)lround((boxes[i].y2 - boxes[i].y1) * sy_scale);
+				if (rx < 0) { rw += rx; rx = 0; }
+				if (ry < 0) { rh += ry; ry = 0; }
+				if (rx + rw > output->width) { rw = output->width - rx; }
+				if (ry + rh > output->height) { rh = output->height - ry; }
+				if (rw <= 0 || rh <= 0) {
+					continue;
+				}
+				rects[count].x = rx;
+				rects[count].y = ry;
+				rects[count].w = rw;
+				rects[count].h = rh;
+				rects[count].strength = strength;
+				count++;
+			}
 			continue;
 		}
 
@@ -1402,7 +1442,7 @@ bool output_render_custom(struct Output *output) {
 	g_blur_border_count = 0;
 
 	if (g_blur.initialized &&
-	    server->config.blur_rule_count > 0 &&
+	    (server->config.blur_rule_count > 0 || wyo_bg_blur_any()) &&
 	    !output_has_fullscreen_view(output)) {
 		num_rects = collect_blur_rects(
 			server,

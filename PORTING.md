@@ -1783,3 +1783,31 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified in sandbox: virtual-pointer enter (serial captured),
   warp to surface (30,40) -> motion event exactly at 30.0,40.0,
   0 FATAL.
+
+## Update 110 - ext-background-effect-v1 ported + transient configure fix + capture fixes
+
+- ext_background_effect_manager_v1: capabilities(blur) on bind,
+  get_background_effect (background_effect_exists error),
+  set_blur_region double-buffered state on the wyo surface,
+  applied on next commit. Region feeds the existing blur
+  pipeline (radius 16, strength 1.0 when no config rule matches);
+  a process-wide counter gates the blur path when no config
+  rules exist. Removing the effect clears the pending region.
+  Sandbox: checkerboard parent + translucent transient child
+  with blur on its left half - contrast clearly reduced on the
+  blurred side vs the sharp side in captures.
+- REAL BUG FIXED (xdg): transient toplevels never received their
+  initial configure - the only scheduling paths skipped
+  transients, so spec-compliant dialog clients that wait for the
+  first configure before drawing hung forever (view stayed
+  unmapped, ws=-1). handle_commit now schedules the initial
+  configure for transients too when !configured.
+- Copy-capture hardening (found via real grim):
+  * damage rects are clipped to the buffer instead of rejected
+    (grim sends INT_MAX "whole frame" rects; was protocol error)
+  * capture sources are refcounted: sessions take a ref, so
+    destroying the source object right after create_session
+    (what grim/xdpw do) no longer leaves sessions dangling.
+- Verified: real grim captures a frame through copy-capture,
+  transient child maps + configures, bg-effect blur visible,
+  0 FATAL.

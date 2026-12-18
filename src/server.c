@@ -20,6 +20,7 @@
 #include "xdg-system-bell-v1-protocol.h"
 #include <wlr/types/wlr_xdg_dialog_v1.h>
 #include "xdg-dialog-v1-protocol.h"
+#include "ext-background-effect-v1-protocol.h"
 #include "ext-session-lock-v1-protocol.h"
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include "wallpaper.h"
@@ -1363,6 +1364,7 @@ if (config_default_path(config_path, sizeof(config_path))) {
     wlr_xdg_toplevel_tag_manager_v1_create(server->display, 1);
     wlr_xdg_system_bell_v1_create(server->display, 1);
     wlr_xdg_wm_dialog_v1_create(server->display, 1);
+    wyo_background_effect_create(server->display);
     if (server->session_lock_manager) {
         server->session_lock_new_lock.notify = handle_session_lock_new_lock;
         wl_signal_add(&server->session_lock_manager->events.new_lock,
@@ -2703,6 +2705,12 @@ error:
 	wl_resource_post_no_memory(surface->resource);
 }
 
+static int bg_blur_surface_count;
+
+bool wyo_bg_blur_any(void) {
+	return bg_blur_surface_count > 0;
+}
+
 static void surface_commit_state(struct wyo_surface *surface,
 		struct wyo_surface_state *next) {
 	assert(next->cached_state_locks == 0);
@@ -2731,6 +2739,23 @@ static void surface_commit_state(struct wyo_surface *surface,
 	}
 	surface_update_opaque_region(surface);
 	surface_update_input_region(surface);
+
+	/* ext-background-effect: apply pending blur region (double-buffered) */
+	if (surface->bg_blur_has_pending) {
+		pixman_region32_copy(&surface->bg_blur_current,
+			&surface->bg_blur_pending);
+		pixman_region32_clear(&surface->bg_blur_pending);
+		surface->bg_blur_has_pending = false;
+		bool now = pixman_region32_not_empty(&surface->bg_blur_current);
+		if (now != surface->bg_blur_counted) {
+			bg_blur_surface_count += now ? 1 : -1;
+			surface->bg_blur_counted = now;
+		}
+		/* Blur area changed: repaint the whole surface */
+		pixman_region32_union_rect(&surface->buffer_damage,
+			&surface->buffer_damage, 0, 0,
+			surface->current.width, surface->current.height);
+	}
 
 	struct wyo_subsurface *subsurface;
 	wl_list_for_each(subsurface, &surface->current.subsurfaces_below, current.link) {
@@ -2951,6 +2976,12 @@ static void surface_handle_resource_destroy(struct wl_resource *resource) {
 	surface_state_finish(&surface->current);
 	pixman_region32_fini(&surface->buffer_damage);
 	pixman_region32_fini(&surface->opaque_region);
+	if (surface->bg_blur_counted) {
+		bg_blur_surface_count--;
+		surface->bg_blur_counted = false;
+	}
+	pixman_region32_fini(&surface->bg_blur_current);
+	pixman_region32_fini(&surface->bg_blur_pending);
 	pixman_region32_fini(&surface->input_region);
 	if (surface->buffer != NULL) {
 		wyo_buffer_unlock(&surface->buffer->base);
@@ -3001,6 +3032,8 @@ static struct wyo_surface *surface_create(struct wl_client *client,
 	wl_list_init(&surface->cached);
 	pixman_region32_init(&surface->buffer_damage);
 	pixman_region32_init(&surface->opaque_region);
+	pixman_region32_init(&surface->bg_blur_current);
+	pixman_region32_init(&surface->bg_blur_pending);
 	pixman_region32_init(&surface->input_region);
 	wyo_addon_set_init(&surface->addons);
 	wl_list_init(&surface->synced);
@@ -27103,4 +27136,192 @@ struct wlr_xdg_dialog_v1 *wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(
 		return NULL;
 	}
 	return ((struct wyo_xdg_toplevel *)xdg_toplevel)->dialog;
+}
+
+/*
+ * ext-background-effect-v1, ported in-tree from wlroots 0.20.2 (MIT).
+ * Clients request a blurred backdrop behind a surface region; wyoWM
+ * feeds the region into its existing blur pipeline (radius 16,
+ * strength 1.0 for protocol-driven blur without a config rule).
+ */
+
+struct bg_effect_surface {
+	struct wl_resource *resource;
+	struct wyo_surface *surface;
+	struct wl_listener surface_destroy;
+};
+
+struct bg_effect_manager {
+	struct wl_global *global;
+	struct wl_listener display_destroy;
+};
+
+static const struct ext_background_effect_surface_v1_interface bg_effect_surface_impl;
+
+static struct bg_effect_surface *bg_effect_from_resource(
+		struct wl_resource *resource) {
+	if (!wl_resource_instance_of(resource,
+			&ext_background_effect_surface_v1_interface,
+			&bg_effect_surface_impl)) {
+		return NULL;
+	}
+	return wl_resource_get_user_data(resource);
+}
+
+static void bg_effect_cleanup(struct bg_effect_surface *effect) {
+	if (!effect) {
+		return;
+	}
+	if (effect->surface) {
+		struct wyo_surface *surface = effect->surface;
+		if (surface->bg_effect == effect) {
+			surface->bg_effect = NULL;
+		}
+		wl_list_remove(&effect->surface_destroy.link);
+		/* Removing the effect: clear pending region (applied on
+		 * next commit, double-buffered per protocol). */
+		pixman_region32_clear(&surface->bg_blur_pending);
+		surface->bg_blur_has_pending = true;
+		effect->surface = NULL;
+	}
+	wl_resource_set_user_data(effect->resource, NULL);
+	free(effect);
+}
+
+static void bg_effect_handle_surface_destroy(struct wl_listener *listener,
+		void *data) {
+	struct bg_effect_surface *effect =
+		wl_container_of(listener, effect, surface_destroy);
+	(void)data;
+	/* Surface is going away: detach without touching its regions
+	 * (they are finalized by the surface destroy path). */
+	effect->surface = NULL;
+	wl_list_remove(&effect->surface_destroy.link);
+	if (effect->resource) {
+		wl_resource_destroy(effect->resource);
+	}
+}
+
+static void bg_effect_handle_resource_destroy(struct wl_resource *resource) {
+	bg_effect_cleanup(bg_effect_from_resource(resource));
+}
+
+static void bg_effect_surface_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static void bg_effect_surface_handle_set_blur_region(struct wl_client *client,
+		struct wl_resource *resource, struct wl_resource *region_resource) {
+	(void)client;
+	struct bg_effect_surface *effect = bg_effect_from_resource(resource);
+	if (!effect) {
+		return;
+	}
+	if (!effect->surface) {
+		wl_resource_post_error(resource,
+			EXT_BACKGROUND_EFFECT_SURFACE_V1_ERROR_SURFACE_DESTROYED,
+			"surface has been destroyed");
+		return;
+	}
+	struct wyo_surface *surface = effect->surface;
+	pixman_region32_clear(&surface->bg_blur_pending);
+	if (region_resource) {
+		const pixman_region32_t *region =
+			wyo_region_from_resource(region_resource);
+		pixman_region32_copy(&surface->bg_blur_pending, region);
+		if (surface->current.width > 0 && surface->current.height > 0) {
+			pixman_region32_intersect_rect(&surface->bg_blur_pending,
+				&surface->bg_blur_pending, 0, 0,
+				surface->current.width, surface->current.height);
+		}
+	}
+	surface->bg_blur_has_pending = true;
+}
+
+static const struct ext_background_effect_surface_v1_interface bg_effect_surface_impl = {
+	.destroy = bg_effect_surface_handle_destroy,
+	.set_blur_region = bg_effect_surface_handle_set_blur_region,
+};
+
+static void bg_effect_manager_handle_destroy(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	wl_resource_destroy(resource);
+}
+
+static void bg_effect_manager_handle_get(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id,
+		struct wl_resource *surface_resource) {
+	struct wyo_surface *surface = wyo_surface_from_resource(surface_resource);
+	if (surface->bg_effect) {
+		wl_resource_post_error(resource,
+			EXT_BACKGROUND_EFFECT_MANAGER_V1_ERROR_BACKGROUND_EFFECT_EXISTS,
+			"surface already has a background effect");
+		return;
+	}
+	struct bg_effect_surface *effect = calloc(1, sizeof(*effect));
+	if (!effect) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	effect->resource = wl_resource_create(client,
+			&ext_background_effect_surface_v1_interface,
+			wl_resource_get_version(resource), id);
+	if (!effect->resource) {
+		free(effect);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	effect->surface = surface;
+	effect->surface_destroy.notify = bg_effect_handle_surface_destroy;
+	wl_signal_add(&surface->events.destroy, &effect->surface_destroy);
+	wl_resource_set_implementation(effect->resource, &bg_effect_surface_impl,
+		effect, bg_effect_handle_resource_destroy);
+	surface->bg_effect = effect;
+}
+
+static const struct ext_background_effect_manager_v1_interface bg_effect_manager_impl = {
+	.destroy = bg_effect_manager_handle_destroy,
+	.get_background_effect = bg_effect_manager_handle_get,
+};
+
+static void bg_effect_manager_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+			&ext_background_effect_manager_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &bg_effect_manager_impl, data, NULL);
+	ext_background_effect_manager_v1_send_capabilities(resource,
+		EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR);
+}
+
+static void bg_effect_manager_display_destroy(struct wl_listener *listener,
+		void *data) {
+	struct bg_effect_manager *manager =
+		wl_container_of(listener, manager, display_destroy);
+	(void)data;
+	wl_list_remove(&manager->display_destroy.link);
+	wl_global_destroy(manager->global);
+	free(manager);
+}
+
+void wyo_background_effect_create(struct wl_display *display) {
+	struct bg_effect_manager *manager = calloc(1, sizeof(*manager));
+	if (!manager) {
+		return;
+	}
+	manager->global = wl_global_create(display,
+			&ext_background_effect_manager_v1_interface, 1, manager,
+			bg_effect_manager_bind);
+	if (!manager->global) {
+		free(manager);
+		return;
+	}
+	manager->display_destroy.notify = bg_effect_manager_display_destroy;
+	wl_display_add_destroy_listener(display, &manager->display_destroy);
 }

@@ -472,6 +472,14 @@ struct wyo_surface {
 	 * format, this is set to the whole surface.
 	 */
 	pixman_region32_t opaque_region;
+	/* ext-background-effect blur region (surface-local, double-buffered).
+	 * bg_blur_counted tracks the process-wide counter in server.c that
+	 * gates the blur path when no config blur rules exist. */
+	pixman_region32_t bg_blur_current;
+	pixman_region32_t bg_blur_pending;
+	bool bg_blur_has_pending;
+	bool bg_blur_counted;
+	void *bg_effect;
 	/**
 	 * The current input region, in surface-local coordinates. It is clipped to
 	 * the surface bounds.
@@ -609,6 +617,9 @@ typedef void (*wyo_surface_iterator_func_t)(struct wyo_surface *surface,
  *
  * Returns true on success, false otherwise.
  */
+bool wyo_bg_blur_any(void);
+void wyo_background_effect_create(struct wl_display *display);
+
 bool wyo_surface_set_role(struct wyo_surface *surface, const struct wyo_surface_role *role,
 	struct wl_resource *error_resource, uint32_t error_code);
 
