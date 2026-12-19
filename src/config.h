@@ -33,11 +33,19 @@ typedef enum {
     BLUR_MATCH_TITLE
 } BlurMatchType;
 
+typedef enum {
+    /* Per-rule "inherit": resolved against Config.blur_mode. */
+    BLUR_MODE_INHERIT = 0,
+    BLUR_MODE_CLASSIC = 1,
+    BLUR_MODE_LIQUID = 2
+} BlurMode;
+
 typedef struct {
     BlurMatchType type;
     char pattern[128];
     int radius;
     double strength;
+    BlurMode mode;
 } ConfigBlurRule;
 
 typedef enum {
@@ -141,6 +149,7 @@ typedef struct Config {
     int cursor_size;
     ConfigBlurRule blur_rules[MAX_BLUR_RULES];
     int blur_rule_count;
+    BlurMode blur_mode;
     struct wl_list keybinds;
     struct wl_list exec_once;
     bool has_keybinds;

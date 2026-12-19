@@ -62,6 +62,12 @@
 /* Same, but leave blurred surfaces out (floating X11 popups, etc.). */
 #define BLUR_MODE_ABOVE_NOBLUR 4
 
+static uint64_t render_now_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+}
+
 static BlurContext g_blur = {0};
 static bool g_blur_tried = false;
 
@@ -372,6 +378,16 @@ static bool blur_surface_on_output(Server *server, struct wyo_surface *surface, 
 	return true;
 }
 
+static BlurMode resolve_blur_mode(Server *server, const ConfigBlurRule *rule) {
+	if (!server || !rule) {
+		return server ? server->config.blur_mode : BLUR_MODE_CLASSIC;
+	}
+	if (rule->mode == BLUR_MODE_LIQUID || rule->mode == BLUR_MODE_CLASSIC) {
+		return rule->mode;
+	}
+	return server->config.blur_mode;
+}
+
 static int collect_blur_rects(
 	Server *server,
 	struct Output *output,
@@ -448,6 +464,8 @@ static int collect_blur_rects(
 			strength = 1.0f;
 		}
 
+		BlurMode resolved_mode = rule ? resolve_blur_mode(server, rule)
+			: server->config.blur_mode;
 		int rule_radius = rule ? rule->radius : 16;
 		if (rule_radius > *max_radius) {
 			*max_radius = rule_radius;
@@ -486,6 +504,7 @@ static int collect_blur_rects(
 				rects[count].w = rw;
 				rects[count].h = rh;
 				rects[count].strength = strength;
+				rects[count].mode = resolved_mode == BLUR_MODE_LIQUID ? 1 : 0;
 				count++;
 			}
 			continue;
@@ -538,6 +557,7 @@ static int collect_blur_rects(
 			rects[count].w = rw;
 			rects[count].h = rh;
 			rects[count].strength = strength;
+			rects[count].mode = resolved_mode == BLUR_MODE_LIQUID ? 1 : 0;
 			count++;
 		}
 	}
@@ -906,6 +926,7 @@ static bool render_direct(struct Output *output) {
 }
 
 static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rects, int blur_radius) {
+	output->blur_last_use_ms = render_now_ms();
 	Server *server = output->server;
 	struct wyo_output *wyo_output = output->wyo_output;
 
@@ -916,8 +937,17 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		return render_direct(output);
 	}
 
+	int blur_mode_any = 0;
+	for (int i = 0; i < num_rects; i++) {
+		if (rects[i].mode == 1) { blur_mode_any = 1; break; }
+	}
+	int bw = blur_mode_any ? ow : (ow + 3) / 4;
+	int bh = blur_mode_any ? oh : (oh + 3) / 4;
+	if (bw < 1) bw = 1;
+	if (bh < 1) bh = 1;
+
 	struct wlr_buffer *backdrop = ensure_buffer(server, &output->blur_backdrop, &output->blur_backdrop_w, &output->blur_backdrop_h, ow, oh);
-	struct wlr_buffer *blurred = ensure_buffer(server, &output->blur_blurred, &output->blur_blurred_w, &output->blur_blurred_h, ow, oh);
+	struct wlr_buffer *blurred = ensure_buffer(server, &output->blur_blurred, &output->blur_blurred_w, &output->blur_blurred_h, bw, bh);
 
 	if (!backdrop || !blurred) {
 		return render_direct(output);
@@ -934,7 +964,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		uint64_t vals[4 + (size_t)num_rects * 5];
 		vals[0] = (uint64_t)(uint32_t)ow;
 		vals[1] = (uint64_t)(uint32_t)oh;
-		vals[2] = (uint64_t)(uint32_t)blur_radius;
+		vals[2] = (uint64_t)(uint32_t)blur_radius ^ ((uint64_t)(uint32_t)blur_mode_any << 32) ^ ((uint64_t)(uint32_t)bw << 8) ^ (uint64_t)(uint32_t)bh;
 		vals[3] = (uint64_t)(uint32_t)num_rects;
 		for (int i = 0; i < num_rects; i++) {
 			uint32_t sbits;
@@ -965,7 +995,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		pixman_region32_fini(&dmg);
 	}
 	bool cache_hit = !backdrop_dirty && output->blur_tex && output->blur_sharp_tex &&
-		output->blur_tex_w == ow && output->blur_tex_h == oh &&
+		output->blur_tex_w == bw && output->blur_tex_h == bh &&
 		output->blur_sharp_tex_w == ow && output->blur_sharp_tex_h == oh &&
 		output->blur_cache_hash == blur_hash;
 
@@ -1007,7 +1037,17 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 	if (src_fbo && dst_fbo && g_blur.initialized && blur_radius > 0) {
 	GLScope scope;
         if (gl_scope_begin(server, &scope)) {
-            blurred_ok = blur_apply_full(&g_blur, src_fbo, dst_fbo, ow, oh, blur_radius);
+			if (blur_mode_any) {
+				/* Liquid: full backdrop blurred copy at output res
+				 * with refraction/rim baked per rect. */
+				blurred_ok = blur_apply_rects(&g_blur, src_fbo, dst_fbo, ow, oh,
+					blur_radius, rects, num_rects, 1);
+			} else {
+				/* Classic: quarter-res blurred copy; the caller
+				 * composites it with proportional UVs. */
+				blurred_ok = blur_apply_rects_dstsize(&g_blur, src_fbo, dst_fbo, ow, oh,
+					bw, bh, blur_radius, rects, num_rects, 0);
+			}
             gl_scope_end(server, &scope);
         }
 	}
@@ -1034,15 +1074,15 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 
 	struct wlr_texture *blur_tex = output->blur_tex;
 	if (!blur_tex || output->blur_tex_buf != blurred ||
-	    output->blur_tex_w != ow || output->blur_tex_h != oh) {
+	    output->blur_tex_w != bw || output->blur_tex_h != bh) {
 		if (blur_tex) {
 			wyo_texture_destroy(blur_tex);
 		}
 		blur_tex = wyo_texture_from_buffer(server->renderer, blurred);
 		output->blur_tex = blur_tex;
 		output->blur_tex_buf = blur_tex ? blurred : NULL;
-		output->blur_tex_w = blur_tex ? ow : 0;
-		output->blur_tex_h = blur_tex ? oh : 0;
+		output->blur_tex_w = blur_tex ? bw : 0;
+		output->blur_tex_h = blur_tex ? bh : 0;
 	}
 
 	if (!sharp_tex || !blur_tex) {
@@ -1091,7 +1131,13 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		if (alpha > 1.0f) {
 			alpha = 1.0f;
 		}
-
+		/* Liquid rects need no caller draw: blur_apply_rects already
+		 * composited them into the blurred FBO at their strength
+		 * (and added the rim). Drawing blur_tex again here would
+		 * double-blend. Classic rects blend over sharp as before. */
+		if (rects[i].mode == 1) {
+			continue;
+		}
 		struct wlr_render_texture_options opts = {0};
 		opts.texture = blur_tex;
 		// Match the window content's corner radius (config radius
@@ -1100,10 +1146,13 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		float blur_radius_px = server->config.corner_radius -
 			(float)server->config.border_width;
 		opts.corner_radius = blur_radius_px > 0.0f ? blur_radius_px : 0.0f;
-		opts.src_box.x = (double)rx;
-		opts.src_box.y = (double)ry;
-		opts.src_box.width = (double)rw;
-		opts.src_box.height = (double)rh;
+		/* Blur texture may be quarter-res: sample proportionally. */
+		double sx_scale = bw > 0 ? (double)bw / (double)ow : 1.0;
+		double sy_scale = bh > 0 ? (double)bh / (double)oh : 1.0;
+		opts.src_box.x = (double)rx * sx_scale;
+		opts.src_box.y = (double)ry * sy_scale;
+		opts.src_box.width = (double)rw * sx_scale;
+		opts.src_box.height = (double)rh * sy_scale;
 		opts.dst_box.x = rx;
 		opts.dst_box.y = ry;
 		opts.dst_box.width = rw;
@@ -1468,6 +1517,24 @@ bool output_render_custom(struct Output *output) {
 	 * on every cursor motion.
 	 */
 	return render_scene_output(output);
+}
+
+/* Release per-output blur scratch (2 full-res buffers + cached texture
+ * views) when the blurred path has been idle >10s. Reallocated lazily
+ * on the next blurred frame. Frees GPU/VRAM backing, not host heap. */
+void render_trim_idle_blur(Server *server, uint64_t now_ms) {
+	if (!server) {
+		return;
+	}
+	Output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (!output->blur_last_use_ms ||
+				now_ms - output->blur_last_use_ms < 10000ull) {
+			continue;
+		}
+		render_output_cleanup(output);
+		output->blur_last_use_ms = 0;
+	}
 }
 
 void render_output_cleanup(Output *output) {

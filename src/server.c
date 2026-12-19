@@ -49,6 +49,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <malloc.h>
 #ifdef __NetBSD__
 #include <sys/param.h>
 #include <sys/sysctl.h>
@@ -1626,6 +1627,25 @@ static void spawn_exec_once(void *data) {
     }
 }
 
+/* Periodic memory hygiene (60s): return freed top-of-heap pages to the
+ * OS and release idle blur scratch. Cheap; no allocation in the path. */
+static int handle_trim_timer(void *data) {
+	Server *server = data;
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	uint64_t now_ms = (uint64_t)ts.tv_sec * 1000ull +
+		(uint64_t)ts.tv_nsec / 1000000ull;
+	if (now_ms - server->last_heap_trim_ms >= 60000ull) {
+		server->last_heap_trim_ms = now_ms;
+		malloc_trim(0);
+	}
+	render_trim_idle_blur(server, now_ms);
+	if (server->trim_timer) {
+		wl_event_source_timer_update(server->trim_timer, 10000);
+	}
+	return 0;
+}
+
 void server_run(Server *server) {
     if (!server->socket_name[0]) {
         fprintf(stderr, "wyowm: no listening socket created\n");
@@ -1641,6 +1661,18 @@ void server_run(Server *server) {
 
     wl_event_loop_add_idle(server->loop, spawn_exec_once, server);
     wl_event_loop_add_idle(server->loop, spawn_session_portals, server);
+
+    {
+        struct timespec ts0;
+        clock_gettime(CLOCK_MONOTONIC, &ts0);
+        server->last_heap_trim_ms = (uint64_t)ts0.tv_sec * 1000ull +
+            (uint64_t)ts0.tv_nsec / 1000000ull;
+        server->trim_timer = wl_event_loop_add_timer(server->loop,
+            handle_trim_timer, server);
+        if (server->trim_timer) {
+            wl_event_source_timer_update(server->trim_timer, 10000);
+        }
+    }
 
     wl_display_run(server->display);
 }
@@ -1697,6 +1729,11 @@ void server_destroy(Server *server) {
     listener_remove(&server->output_manager_destroy);
 
     input_destroy(server);
+
+    if (server->trim_timer) {
+        wl_event_source_remove(server->trim_timer);
+        server->trim_timer = NULL;
+    }
 
     #ifdef __NetBSD__
         server_netbsd_reload_destroy(server);

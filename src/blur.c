@@ -13,6 +13,17 @@ static const char *VERT_SRC =
 	"    gl_Position = vec4(a_pos, 0.0, 1.0);\n"
 	"}\n";
 
+/* Liquid vertex shader: same math as VERT_SRC but with explicit
+ * matching precision qualifiers (Mesa is strict about vertex/fragment
+ * uniform precision matching for the shared u_uv_rect uniform). */
+static const char *LIQUID_VERT_SRC =
+	"attribute vec2 a_pos;\n"
+	"varying mediump vec2 v_uv;\n"
+	"void main() {\n"
+	"    v_uv = a_pos * 0.5 + 0.5;\n"
+	"    gl_Position = vec4(a_pos, 0.0, 1.0);\n"
+	"}\n";
+
 static const char *COPY_FRAG_SRC =
 	"precision mediump float;\n"
 	"varying vec2 v_uv;\n"
@@ -38,6 +49,34 @@ static const char *BLUR_FRAG_SRC =
 	"        sum += texture2D(u_tex, v_uv - off) * u_weights[i];\n"
 	"    }\n"
 	"    gl_FragColor = sum;\n"
+	"}\n";
+
+/* Liquid glass: sample the blurred backdrop with an inward refraction
+ * near the rect edge and add a soft specular rim. uv is the rect-local
+ * position (0..1); dst_size is the rect size in pixels. */
+static const char *LIQUID_FRAG_SRC =
+	"precision mediump float;\n"
+	"varying mediump vec2 v_uv;\n"
+	"uniform sampler2D u_sharp;\n"
+	"uniform sampler2D u_blur;\n"
+	"uniform mediump vec4 u_uv_rect;\n"
+	"uniform mediump vec2 u_rect_px;\n"
+	"uniform mediump float u_alpha;\n"
+	"void main() {\n"
+	"    mediump vec2 uv = u_uv_rect.xy + v_uv * u_uv_rect.zw;\n"
+	"    mediump vec2 p = v_uv * u_rect_px;\n"
+	"    mediump vec2 e = min(p, u_rect_px - p);\n"
+	"    mediump float edge = min(e.x, e.y);\n"
+	"    mediump float rim = 1.0 - smoothstep(0.0, 14.0, edge);\n"
+	"    mediump vec2 dir = normalize((v_uv - 0.5) * 2.0 + vec2(1e-5));\n"
+	"    float pull = rim * 0.012;\n"
+	"    vec2 buv = uv + dir * pull;\n"
+	"    vec3 sharp = texture2D(u_sharp, uv).rgb;\n"
+	"    vec3 blurred = texture2D(u_blur, buv).rgb;\n"
+	"    float spec = rim * 0.10;\n"
+	"    vec3 col = mix(sharp, blurred, u_alpha);\n"
+	"    col += spec * vec3(1.0);\n"
+	"    gl_FragColor = vec4(col, 1.0);\n"
 	"}\n";
 
 static GLuint compile_shader(GLenum type, const char *src) {
@@ -197,8 +236,10 @@ bool blur_init(BlurContext *ctx, int radius) {
 	GLuint vert = compile_shader(GL_VERTEX_SHADER, VERT_SRC);
 	GLuint copy_frag = compile_shader(GL_FRAGMENT_SHADER, COPY_FRAG_SRC);
 	GLuint blur_frag = compile_shader(GL_FRAGMENT_SHADER, BLUR_FRAG_SRC);
+	GLuint liquid_frag = compile_shader(GL_FRAGMENT_SHADER, LIQUID_FRAG_SRC);
+	GLuint liquid_vert = compile_shader(GL_VERTEX_SHADER, LIQUID_VERT_SRC);
 
-	if (!vert || !copy_frag || !blur_frag) {
+	if (!vert || !copy_frag || !blur_frag || !liquid_frag || !liquid_vert) {
 		if (vert) {
 			glDeleteShader(vert);
 		}
@@ -208,17 +249,26 @@ bool blur_init(BlurContext *ctx, int radius) {
 		if (blur_frag) {
 			glDeleteShader(blur_frag);
 		}
+		if (liquid_frag) {
+			glDeleteShader(liquid_frag);
+		}
+		if (liquid_vert) {
+			glDeleteShader(liquid_vert);
+		}
 		return false;
 	}
 
 	ctx->copy_prog = link_program(vert, copy_frag);
 	ctx->blur_prog = link_program(vert, blur_frag);
+	ctx->liquid_prog = link_program(liquid_vert, liquid_frag);
 
 	glDeleteShader(vert);
 	glDeleteShader(copy_frag);
 	glDeleteShader(blur_frag);
+	glDeleteShader(liquid_frag);
+	glDeleteShader(liquid_vert);
 
-	if (!ctx->copy_prog || !ctx->blur_prog) {
+	if (!ctx->copy_prog || !ctx->blur_prog || !ctx->liquid_prog) {
 		blur_fini(ctx);
 		return false;
 	}
@@ -231,6 +281,12 @@ bool blur_init(BlurContext *ctx, int radius) {
 	ctx->blur_u_texel = glGetUniformLocation(ctx->blur_prog, "u_texel");
 	ctx->blur_u_dir = glGetUniformLocation(ctx->blur_prog, "u_dir");
 	ctx->blur_u_uv_rect = glGetUniformLocation(ctx->blur_prog, "u_uv_rect");
+	ctx->liquid_u_sharp = glGetUniformLocation(ctx->liquid_prog, "u_sharp");
+	ctx->liquid_u_blur = glGetUniformLocation(ctx->liquid_prog, "u_blur");
+	ctx->liquid_u_uv_rect = glGetUniformLocation(ctx->liquid_prog, "u_uv_rect");
+	ctx->liquid_u_rect_px = glGetUniformLocation(ctx->liquid_prog, "u_rect_px");
+	ctx->liquid_u_alpha = glGetUniformLocation(ctx->liquid_prog, "u_alpha");
+
 	ctx->blur_u_weights = glGetUniformLocation(ctx->blur_prog, "u_weights[0]");
 
 	if (ctx->blur_u_weights < 0) {
@@ -271,6 +327,9 @@ void blur_fini(BlurContext *ctx) {
 	if (ctx->blur_prog) {
 		glDeleteProgram(ctx->blur_prog);
 	}
+	if (ctx->liquid_prog) {
+		glDeleteProgram(ctx->liquid_prog);
+	}
 	if (ctx->quad_vbo) {
 		glDeleteBuffers(1, &ctx->quad_vbo);
 	}
@@ -288,6 +347,12 @@ void blur_fini(BlurContext *ctx) {
 	}
 	if (ctx->fbo_b) {
 		glDeleteFramebuffers(1, &ctx->fbo_b);
+	}
+	if (ctx->tex_small) {
+		glDeleteTextures(1, &ctx->tex_small);
+	}
+	if (ctx->fbo_small) {
+		glDeleteFramebuffers(1, &ctx->fbo_small);
 	}
 
 	memset(ctx, 0, sizeof(*ctx));
@@ -402,5 +467,181 @@ bool blur_apply_full(BlurContext *ctx, GLuint src_fbo, GLuint dst_fbo, int w, in
 	glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)old_fbo);
 	glViewport(old_viewport[0], old_viewport[1], old_viewport[2], old_viewport[3]);
 
+	return true;
+}
+
+/* Ensure the quarter-res blurred backdrop texture/FBO exists. */
+static void ensure_small(BlurContext *ctx, int w, int h) {
+	int sw = (w + 3) / 4, sh = (h + 3) / 4;
+	if (sw < 1) sw = 1;
+	if (sh < 1) sh = 1;
+	if (ctx->small_w == sw && ctx->small_h == sh) {
+		return;
+	}
+	if (ctx->tex_small) {
+		glDeleteTextures(1, &ctx->tex_small);
+	}
+	if (ctx->fbo_small) {
+		glDeleteFramebuffers(1, &ctx->fbo_small);
+	}
+	ctx->tex_small = 0;
+	ctx->fbo_small = 0;
+	ctx->small_w = sw;
+	ctx->small_h = sh;
+	create_texture(&ctx->tex_small, sw, sh);
+	attach_fbo(&ctx->fbo_small, ctx->tex_small);
+}
+
+bool blur_apply_rects(BlurContext *ctx, GLuint src_fbo, GLuint dst_fbo, int w, int h,
+		int radius, const BlurRect *rects, int num_rects, int mode) {
+	return blur_apply_rects_dstsize(ctx, src_fbo, dst_fbo, w, h, w, h,
+		radius, rects, num_rects, mode);
+}
+
+bool blur_apply_rects_dstsize(BlurContext *ctx, GLuint src_fbo, GLuint dst_fbo, int w, int h,
+		int dst_w, int dst_h, int radius, const BlurRect *rects, int num_rects, int mode) {
+	if (!ctx || !ctx->initialized || !src_fbo || !dst_fbo || w <= 0 || h <= 0) {
+		return false;
+	}
+	if (radius < 1) radius = 1;
+	if (radius > BLUR_MAX_TAPS) radius = BLUR_MAX_TAPS;
+
+	int hw = (w + 1) / 2, hh = (h + 1) / 2;
+	if (hw < 1) hw = 1;
+	if (hh < 1) hh = 1;
+	ensure_sizes(ctx, w, h, hw, hh);
+	ensure_small(ctx, w, h);
+
+	GLint old_fbo = 0;
+	GLint old_viewport[4] = {0};
+	GLboolean old_blend = GL_FALSE, old_scissor = GL_FALSE;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &old_fbo);
+	glGetIntegerv(GL_VIEWPORT, old_viewport);
+	old_blend = glIsEnabled(GL_BLEND);
+	old_scissor = glIsEnabled(GL_SCISSOR_TEST);
+	glDisable(GL_BLEND);
+	glDisable(GL_SCISSOR_TEST);
+	glBindBuffer(GL_ARRAY_BUFFER, ctx->quad_vbo);
+	glActiveTexture(GL_TEXTURE0);
+
+	/* Copy sharp backdrop into tex_src. */
+	glBindFramebuffer(GL_FRAMEBUFFER, src_fbo);
+	glBindTexture(GL_TEXTURE_2D, ctx->tex_src);
+	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+
+	/* Downsample to half res (copy shader samples tex_src). */
+	glUseProgram(ctx->copy_prog);
+	glUniform1i(ctx->copy_u_tex, 0);
+	glUniform1f(ctx->copy_u_alpha, 1.0f);
+	glUniform4f(ctx->copy_u_uv_rect, 0.0f, 0.0f, 1.0f, 1.0f);
+	glBindFramebuffer(GL_FRAMEBUFFER, ctx->fbo_a);
+	glViewport(0, 0, hw, hh);
+	glBindTexture(GL_TEXTURE_2D, ctx->tex_src);
+	draw_quad();
+
+	int half_radius = radius / 2;
+	if (half_radius < 1) half_radius = 1;
+	const float *weights = ctx->weights_table[half_radius];
+	glUseProgram(ctx->blur_prog);
+	glUniform1i(ctx->blur_u_tex, 0);
+	glUniform1fv(ctx->blur_u_weights, BLUR_MAX_TAPS, weights);
+	glUniform2f(ctx->blur_u_texel, 1.0f / (float)hw, 1.0f / (float)hh);
+	glUniform4f(ctx->blur_u_uv_rect, 0.0f, 0.0f, 1.0f, 1.0f);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, ctx->fbo_b);
+	glViewport(0, 0, hw, hh);
+	glBindTexture(GL_TEXTURE_2D, ctx->tex_a);
+	glUniform2f(ctx->blur_u_dir, 1.0f, 0.0f);
+	draw_quad();
+
+	glBindFramebuffer(GL_FRAMEBUFFER, ctx->fbo_a);
+	glViewport(0, 0, hw, hh);
+	glBindTexture(GL_TEXTURE_2D, ctx->tex_b);
+	glUniform2f(ctx->blur_u_dir, 0.0f, 1.0f);
+	draw_quad();
+
+	/* Quarter-res blurred copy: the overlay is low-frequency, so
+	 * storing it at w/4 x h/4 (16x fewer pixels than full-res)
+	 * barely changes look while cutting VRAM/scratch cost. */
+	glUseProgram(ctx->copy_prog);
+	glUniform1i(ctx->copy_u_tex, 0);
+	glUniform1f(ctx->copy_u_alpha, 1.0f);
+	glUniform4f(ctx->copy_u_uv_rect, 0.0f, 0.0f, 1.0f, 1.0f);
+	glBindFramebuffer(GL_FRAMEBUFFER, ctx->fbo_small);
+	glViewport(0, 0, ctx->small_w, ctx->small_h);
+	glBindTexture(GL_TEXTURE_2D, ctx->tex_a);
+	draw_quad();
+
+	/* Composite into dst: sharp everywhere, blurred inside rects. */
+	glUseProgram(ctx->copy_prog);
+	glUniform1i(ctx->copy_u_tex, 0);
+	glUniform1f(ctx->copy_u_alpha, 1.0f);
+	glUniform4f(ctx->copy_u_uv_rect, 0.0f, 0.0f, 1.0f, 1.0f);
+	glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
+	glViewport(0, 0, dst_w, dst_h);
+	if (mode == 0) {
+		/* Classic: dst gets the quarter-res blurred image upsampled
+		 * (linear filter smooths it). Caller then blends rects from
+		 * this buffer with alpha=strength over the sharp base. */
+		glBindTexture(GL_TEXTURE_2D, ctx->tex_small);
+	} else {
+		glBindTexture(GL_TEXTURE_2D, ctx->tex_src);
+	}
+	draw_quad();
+
+	if (mode == 1 && ctx->liquid_prog) {
+		glUseProgram(ctx->liquid_prog);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, ctx->tex_src);
+		glUniform1i(ctx->liquid_u_sharp, 0);
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, ctx->tex_small);
+		glUniform1i(ctx->liquid_u_blur, 1);
+		glActiveTexture(GL_TEXTURE0);
+		int any_liquid = 0;
+		for (int i = 0; i < num_rects; i++) {
+			if (rects[i].mode == 1 && rects[i].w > 0 && rects[i].h > 0) { any_liquid = 1; break; }
+		}
+		if (any_liquid) {
+			for (int i = 0; i < num_rects; i++) {
+				const BlurRect *r = &rects[i];
+				if (r->w <= 0 || r->h <= 0) continue;
+				float alpha = r->strength;
+				if (alpha <= 0.0f) continue;
+				if (alpha > 1.0f) alpha = 1.0f;
+				glUniform1f(ctx->liquid_u_alpha, alpha);
+				/* Rect-local UVs: vertex shader maps quad to
+				 * [0,1]^2; shader offsets into output uv. */
+				glUniform4f(ctx->liquid_u_uv_rect,
+					(float)r->x / (float)w, (float)r->y / (float)h,
+					(float)r->w / (float)w, (float)r->h / (float)h);
+				glUniform2f(ctx->liquid_u_rect_px, (float)r->w, (float)r->h);
+				/* Viewport+scissor in GL coords (origin bottom-left):
+				 * output y is top-down, so flip. */
+				int gy = h - (r->y + r->h);
+				glViewport(r->x, gy, r->w, r->h);
+				glEnable(GL_SCISSOR_TEST);
+				glScissor(r->x, gy, r->w, r->h);
+				draw_quad();
+			}
+			glDisable(GL_SCISSOR_TEST);
+			glViewport(0, 0, w, h);
+		}
+		(void)mode;
+	}
+	/* Classic rects (mode 0) still composited by the caller from
+	 * the quarter-res texture via the existing render pass; the
+	 * liquid pass above only handles mode==1 rects. When mode==0
+	 * this function is used purely to produce the blurred buffer. */
+
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glActiveTexture(GL_TEXTURE0);
+	if (old_blend) glEnable(GL_BLEND);
+	if (old_scissor) glEnable(GL_SCISSOR_TEST);
+	glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)old_fbo);
+	glViewport(old_viewport[0], old_viewport[1], old_viewport[2], old_viewport[3]);
 	return true;
 }

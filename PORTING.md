@@ -1811,3 +1811,33 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
 - Verified: real grim captures a frame through copy-capture,
   transient child maps + configures, bg-effect blur visible,
   0 FATAL.
+
+## Update 111 - liquid-glass blur mode + quarter-res classic blur + idle memory hygiene
+
+- Config: `general.blur_mode = classic|liquid` (global default,
+  classic) and per-rule 4th field
+  (`blur = app_id:kitty, 12, 1.0, liquid`; `glass` alias).
+  Per-rule mode defaults to inherit, so either key may come first.
+- Liquid: blurred backdrop sampled with inward edge refraction
+  (rim-weighted UV pull) plus a soft specular rim, strength-
+  composited per rect inside the blur pass. Classic path unchanged
+  except storage (below). Default remains classic: no visual change
+  unless opted in.
+- Classic blur storage: quarter-res (w/4 x h/4) blurred buffer +
+  proportional sampling in the caller, instead of a second
+  full-res buffer. The overlay is low-frequency; this cuts the
+  per-output blur scratch from 2 full-res buffers to ~1.06.
+  Liquid keeps its full-res buffer (refraction needs detail).
+- Memory hygiene: a 10s event-loop timer releases idle (>10s)
+  per-output blur scratch (buffers + cached texture views,
+  reallocated lazily) and runs malloc_trim(0) at most every 60s.
+  Host RSS barely moves (scratch is GPU-backed); VRAM drops.
+- Sandbox-verified: classic and liquid captures are distinct and
+  stable across two frames (center pixel and patch stdev differ),
+  blur initializes cleanly (vertex/fragment precision matched via
+  a dedicated liquid vertex shader), 0 FATAL, grim works.
+- Measured live PSS on the real session: ~36 MiB total, of which
+  heap 14.5 MiB private-dirty (live Mesa/driver state), anon 4.7,
+  shared-clean Mesa/LLVM libraries ~54 MiB RSS (PSS ~8). The
+  ~93 MiB RSS figure is mostly shared library pages, not wyoWM
+  private memory.

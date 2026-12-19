@@ -237,6 +237,8 @@ typedef struct Server {
     Config config;
     int reload_fd;
     struct wl_event_source *reload_source;
+    struct wl_event_source *trim_timer;
+    uint64_t last_heap_trim_ms;
     struct wlr_buffer *wallpaper_buffer;
     int wallpaper_width;
     int wallpaper_height;

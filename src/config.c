@@ -351,6 +351,12 @@ static void parse_general_line(Config *config, const char *key, const char *valu
         config->cursor_size = size;
     } else if (!strcasecmp(key, "output")) {
         parse_output_line(config, value);
+    } else if (!strcasecmp(key, "blur_mode")) {
+        if (!strcasecmp(value, "liquid") || !strcasecmp(value, "glass") || !strcasecmp(value, "inherit-liquid")) {
+            config->blur_mode = BLUR_MODE_LIQUID;
+        } else if (!strcasecmp(value, "classic") || !strcasecmp(value, "standard") || !strcasecmp(value, "inherit-classic")) {
+            config->blur_mode = BLUR_MODE_CLASSIC;
+        }
     } else if (!strcasecmp(key, "smart_gaps")) {
         config->smart_gaps = atoi(value) != 0;
     }
@@ -589,6 +595,7 @@ static void parse_config_line(Config *config, const char *line) {
         char rule[256] = {0};
         int radius = 6;
         double strength = 1.0;
+        BlurMode mode = BLUR_MODE_INHERIT;
         char *comma = strchr(right, ',');
         if (comma) {
             size_t n = (size_t)(comma - right);
@@ -602,7 +609,19 @@ static void parse_config_line(Config *config, const char *line) {
             if (comma2) {
                 *comma2 = '\0';
                 radius = atoi(trim(rest));
-                strength = atof(trim(comma2 + 1));
+                char *extra = trim(comma2 + 1);
+                /* Optional 4th field: classic|liquid (glass alias). */
+                char *comma3 = strchr(extra, ',');
+                if (comma3) {
+                    *comma3 = '\0';
+                    char *mode_name = trim(comma3 + 1);
+                    if (!strcasecmp(mode_name, "liquid") || !strcasecmp(mode_name, "glass")) {
+                        mode = BLUR_MODE_LIQUID;
+                    } else if (!strcasecmp(mode_name, "classic") || !strcasecmp(mode_name, "standard")) {
+                        mode = BLUR_MODE_CLASSIC;
+                    }
+                }
+                strength = atof(extra);
             } else {
                 radius = atoi(trim(rest));
             }
@@ -636,6 +655,7 @@ static void parse_config_line(Config *config, const char *line) {
             snprintf(r->pattern, sizeof(r->pattern), "%s", pattern);
             r->radius = radius;
             r->strength = strength;
+            r->mode = mode;
         }
     } else if (!strncasecmp(left, "animation", 9) && left[9] == '\0') {
         char *eq2 = strchr(right, ',');
@@ -675,6 +695,7 @@ void config_init_defaults(Config *config) {
     config->anim_opacity_duration_ms = 160;
     config->anim_opacity_curve = 2;
     config->wallpaper_mode = WALLPAPER_MODE_FILL;
+    config->blur_mode = BLUR_MODE_CLASSIC;
     config->has_keybinds = false;
     snprintf(config->cursor_theme, sizeof(config->cursor_theme), "default");
     config->cursor_size = 24;
@@ -899,9 +920,10 @@ bool config_generate_default(const char *path) {
     fprintf(fp, "animation = fade, 1, 250, easeOutQuint\n");
     fprintf(fp, "\n");
     fprintf(fp, "# Blur rules\n");
-    fprintf(fp, "# Format: blur = <pattern>, <radius>, <strength>\n");
+    fprintf(fp, "# Format: blur = <pattern>, <radius>, <strength>[, classic|liquid]\n");
     fprintf(fp, "# Pattern: app_id:<name>, class:<name>, title:<name>, namespace:<name>\n");
     fprintf(fp, "# blur = app_id:kitty, 6, 1.0\n");
+    fprintf(fp, "# general.blur_mode = classic  # classic (default) or liquid\n");
     fprintf(fp, "\n");
     fprintf(fp, "# Keybinds\n");
     fprintf(fp, "# Modifiers: super, shift, ctrl, alt\n");

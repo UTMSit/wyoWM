@@ -20,6 +20,7 @@ void render_output_cleanup(struct Output *output);
 void render_frame_timing_begin(struct timespec *start);
 void render_frame_timing_end(const struct timespec *start);
 void render_cleanup(struct Server *server);
+void render_trim_idle_blur(struct Server *server, uint64_t now_ms);
 
 
 #include <pixman.h>
