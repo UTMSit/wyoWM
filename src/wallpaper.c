@@ -6,13 +6,107 @@
 #include <string.h>
 #include <stdio.h>
 #include <drm_fourcc.h>
-#include <gdk-pixbuf/gdk-pixbuf.h>
+#include <dlfcn.h>
 #include <wlr/render/drm_format_set.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/render/pass.h>
 #include "render.h"
 #include <wlr/types/wlr_buffer.h>
+
+
+/* GdkPixbuf is only needed to decode a wallpaper image. Load it lazily
+ * so GLib/GIO/GObject stay out of RSS for sessions with no wallpaper
+ * (and are never unloaded afterwards: GObject types are process-global
+ * once registered, so the handle intentionally leaks). */
+typedef struct _GdkPixbuf GdkPixbuf;
+/* Opaque GError: we only pass pointers through to libgdk_pixbuf/libglib;
+ * the message field is read via the documented first member. */
+struct _GError {
+    const char *message;
+    int domain;
+    int code;
+};
+typedef struct _GError GError;
+typedef unsigned char guchar;
+
+typedef GdkPixbuf *(*gdk_pixbuf_new_from_file_fn)(const char *, GError **);
+typedef GdkPixbuf *(*gdk_pixbuf_add_alpha_fn)(GdkPixbuf *, int, int, int, int);
+typedef void (*g_object_unref_fn)(void *);
+typedef void (*g_error_free_fn)(GError *);
+typedef int (*gdk_pixbuf_get_n_channels_fn)(GdkPixbuf *);
+typedef int (*gdk_pixbuf_get_width_fn)(GdkPixbuf *);
+typedef int (*gdk_pixbuf_get_height_fn)(GdkPixbuf *);
+typedef int (*gdk_pixbuf_get_rowstride_fn)(GdkPixbuf *);
+typedef const guchar *(*gdk_pixbuf_get_pixels_fn)(GdkPixbuf *);
+
+typedef struct {
+    gdk_pixbuf_new_from_file_fn new_from_file;
+    gdk_pixbuf_add_alpha_fn add_alpha;
+    g_object_unref_fn object_unref;
+    g_error_free_fn error_free;
+    gdk_pixbuf_get_n_channels_fn get_n_channels;
+    gdk_pixbuf_get_width_fn get_width;
+    gdk_pixbuf_get_height_fn get_height;
+    gdk_pixbuf_get_rowstride_fn get_rowstride;
+    gdk_pixbuf_get_pixels_fn get_pixels;
+} PixbufApi;
+
+static PixbufApi pixbuf_api;
+static int pixbuf_api_tried;
+static int pixbuf_api_failed;
+
+static void *pixbuf_sym(void *handle, const char *name) {
+    return dlsym(handle, name);
+}
+
+static const PixbufApi *load_pixbuf_api(void) {
+    if (pixbuf_api_tried) {
+        return pixbuf_api_failed ? NULL : &pixbuf_api;
+    }
+    pixbuf_api_tried = 1;
+
+    static const char *const sonames[] = {
+        "libgdk_pixbuf-2.0.so.0",
+        "libgdk_pixbuf-2.0.so",
+        NULL,
+    };
+    void *handle = NULL;
+    for (int i = 0; sonames[i] && !handle; i++) {
+        handle = dlopen(sonames[i], RTLD_LAZY | RTLD_LOCAL);
+    }
+    if (!handle) {
+        fprintf(stderr, "wyoWM: wallpaper: libgdk_pixbuf-2.0 not available: %s\n",
+                dlerror() ? dlerror() : "unknown dlopen error");
+        pixbuf_api_failed = 1;
+        return NULL;
+    }
+    /* Intentionally leak handle: GObject types unload unsafely. */
+
+#define LOAD_PIXBUF_SYM(field, name) \
+    pixbuf_api.field = (typeof(pixbuf_api.field))pixbuf_sym(handle, name)
+    LOAD_PIXBUF_SYM(new_from_file, "gdk_pixbuf_new_from_file");
+    LOAD_PIXBUF_SYM(add_alpha, "gdk_pixbuf_add_alpha");
+    LOAD_PIXBUF_SYM(object_unref, "g_object_unref");
+    LOAD_PIXBUF_SYM(error_free, "g_error_free");
+    LOAD_PIXBUF_SYM(get_n_channels, "gdk_pixbuf_get_n_channels");
+    LOAD_PIXBUF_SYM(get_width, "gdk_pixbuf_get_width");
+    LOAD_PIXBUF_SYM(get_height, "gdk_pixbuf_get_height");
+    LOAD_PIXBUF_SYM(get_rowstride, "gdk_pixbuf_get_rowstride");
+    LOAD_PIXBUF_SYM(get_pixels, "gdk_pixbuf_get_pixels");
+#undef LOAD_PIXBUF_SYM
+
+    if (!pixbuf_api.new_from_file || !pixbuf_api.add_alpha ||
+        !pixbuf_api.object_unref || !pixbuf_api.error_free ||
+        !pixbuf_api.get_n_channels || !pixbuf_api.get_width ||
+        !pixbuf_api.get_height || !pixbuf_api.get_rowstride ||
+        !pixbuf_api.get_pixels) {
+        fprintf(stderr, "wyoWM: wallpaper: libgdk_pixbuf-2.0 missing required symbols\n");
+        pixbuf_api_failed = 1;
+        return NULL;
+    }
+    return &pixbuf_api;
+}
 
 bool wallpaper_load_file(
     struct wlr_renderer *renderer,
@@ -24,39 +118,43 @@ bool wallpaper_load_file(
 ) {
     if (!renderer || !allocator || !path || !*path || !buffer) return false;
 
+    const PixbufApi *api = load_pixbuf_api();
+    if (!api) return false;
+
     GError *load_error = NULL;
-    GdkPixbuf *pixbuf = gdk_pixbuf_new_from_file(path, &load_error);
+    GdkPixbuf *pixbuf = api->new_from_file(path, &load_error);
     if (!pixbuf) {
-        fprintf(stderr, "wyoWM: wallpaper: cannot load %s: %s\n", path, load_error ? load_error->message : "unknown");
-        if (load_error) g_error_free(load_error);
+        fprintf(stderr, "wyoWM: wallpaper: cannot load %s: %s\n", path,
+                (load_error && load_error->message) ? load_error->message : "unknown");
+        if (load_error) api->error_free(load_error);
         return false;
     }
 
     GdkPixbuf *source = pixbuf;
     GdkPixbuf *alpha = NULL;
-    if (gdk_pixbuf_get_n_channels(pixbuf) < 4) {
-        alpha = gdk_pixbuf_add_alpha(pixbuf, FALSE, 0, 0, 0);
-        if (!alpha) { g_object_unref(pixbuf); return false; }
+    if (api->get_n_channels(pixbuf) < 4) {
+        alpha = api->add_alpha(pixbuf, 0, 0, 0, 0);
+        if (!alpha) { api->object_unref(pixbuf); return false; }
         source = alpha;
     }
 
-    int w = gdk_pixbuf_get_width(source);
-    int h = gdk_pixbuf_get_height(source);
+    int w = api->get_width(source);
+    int h = api->get_height(source);
     if (w <= 0 || h <= 0) {
-        if (alpha) g_object_unref(alpha);
-        g_object_unref(pixbuf);
+        if (alpha) api->object_unref(alpha);
+        api->object_unref(pixbuf);
         return false;
     }
 
-    int src_stride = gdk_pixbuf_get_rowstride(source);
-    const guchar *src = gdk_pixbuf_get_pixels(source);
+    int src_stride = api->get_rowstride(source);
+    const guchar *src = api->get_pixels(source);
 
     size_t stride = (size_t)w * 4;
     size_t pixel_size = stride * (size_t)h;
     uint8_t *pixels = malloc(pixel_size);
     if (!pixels) {
-        if (alpha) g_object_unref(alpha);
-        g_object_unref(pixbuf);
+        if (alpha) api->object_unref(alpha);
+        api->object_unref(pixbuf);
         return false;
     }
 
@@ -77,8 +175,8 @@ bool wallpaper_load_file(
         renderer, DRM_FORMAT_ARGB8888, (uint32_t)stride, (uint32_t)w, (uint32_t)h, pixels
     );
     free(pixels);
-    if (alpha) g_object_unref(alpha);
-    g_object_unref(pixbuf);
+    if (alpha) api->object_unref(alpha);
+    api->object_unref(pixbuf);
 
     if (!texture) {
         fprintf(stderr, "wyoWM: wallpaper: wyo_texture_from_pixels failed\n");

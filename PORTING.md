@@ -1841,3 +1841,20 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   shared-clean Mesa/LLVM libraries ~54 MiB RSS (PSS ~8). The
   ~93 MiB RSS figure is mostly shared library pages, not wyoWM
   private memory.
+
+## Update 112 - GdkPixbuf loaded lazily (wallpaper only)
+
+- wallpaper.c no longer links libgdk_pixbuf/libglib/libgio/
+  libgobject: the ~9 symbols it needs are dlsym'd from
+  libgdk_pixbuf-2.0.so.0 on first wallpaper load (RTLD_LAZY).
+  The handle is intentionally never dlclose'd (GObject types are
+  process-global). GError is treated as opaque except its
+  documented leading message field.
+- UMK: gdk-pixbuf-2.0 removed from PKG_MODULES (link); headers
+  still requested at build time via pkg-config --cflags only
+  (wallpaper.c includes them transitively through server.h).
+- Effect: sessions without a wallpaper never map the GLib stack
+  at all. Sandbox-verified both ways: no-wallpaper_maps shows no
+  gdk/glib/gio mappings; with-wallpaper maps them on first load
+  and the wallpaper renders (capture differs, 0 FATAL).
+- Stripped size unchanged (813,144 B); 0 undefined wlr_* symbols.

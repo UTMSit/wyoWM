@@ -1,6 +1,6 @@
 CC = gcc
 PKG_CONFIG = pkg-config
-PKG_MODULES = wayland-server wayland-client xkbcommon libinput libdrm gbm pixman-1 gdk-pixbuf-2.0 egl glesv2 xcb xcb-composite xcb-dri3 xcb-ewmh xcb-icccm xcb-present xcb-render xcb-renderutil xcb-res xcb-shm xcb-xfixes xcb-xinput lcms2 libseat libudev libdisplay-info
+PKG_MODULES = wayland-server wayland-client xkbcommon libinput libdrm gbm pixman-1 egl glesv2 xcb xcb-composite xcb-dri3 xcb-ewmh xcb-icccm xcb-present xcb-render xcb-renderutil xcb-res xcb-shm xcb-xfixes xcb-xinput lcms2 libseat libudev libdisplay-info
 # Portable by default. Set NATIVE = 1 below to tune for this machine's CPU.
 # (UMK does not read variables from the environment, so this is a file opt-in.)
 NATIVE = 0
@@ -8,7 +8,7 @@ NATIVE_FLAGS =
 if $(NATIVE) == 1
     NATIVE_FLAGS = -march=native
 endif
-CFLAGS = -Isrc $(NATIVE_FLAGS) -Oz -fno-plt -fno-ident -Wall -Wextra -Werror -flto=auto -fno-asynchronous-unwind-tables -fno-unwind-tables -DWLR_USE_UNSTABLE -DWLR_PRIVATE= $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES))
+CFLAGS = -Isrc $(NATIVE_FLAGS) -Oz -fno-plt -fno-ident -Wall -Wextra -Werror -flto=auto -fno-asynchronous-unwind-tables -fno-unwind-tables -DWLR_USE_UNSTABLE -DWLR_PRIVATE= $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES) gdk-pixbuf-2.0)
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PKG_MODULES) | tr ' ' '\n' | grep -vx -e -ldl | tr '\n' ' ')
 DL_LIBS = $(shell uname -s | grep -qv -e NetBSD -e FreeBSD -e OpenBSD -e DragonFly -e Darwin && printf -- '-ldl' || :)
 LDFLAGS = -Wl,--build-id=none,-z,noseparate-code $(PKG_LIBS) -lm $(DL_LIBS)
