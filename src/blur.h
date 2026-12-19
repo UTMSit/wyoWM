@@ -25,6 +25,7 @@ typedef struct BlurContext {
 	GLint liquid_u_uv_rect;
 	GLint liquid_u_rect_px;
 	GLint liquid_u_alpha;
+	GLint liquid_u_rim;
 
 	GLint copy_u_tex;
 	GLint copy_u_uv_rect;

@@ -1858,3 +1858,21 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   gdk/glib/gio mappings; with-wallpaper maps them on first load
   and the wallpaper renders (capture differs, 0 FATAL).
 - Stripped size unchanged (813,144 B); 0 undefined wlr_* symbols.
+
+## Update 113 - liquid blur actually composited (bugfix)
+
+- Bug: render_with_blur skipped drawing liquid rects from the
+  blurred texture, but blur_apply_rects only wrote them into the
+  FBO - so liquid windows showed the SHARP backdrop (fully
+  transparent look), no blur at all.
+- Fix: the liquid shader now bakes strength-mix + refraction +
+  rim into the blurred FBO, and the caller draws liquid rects at
+  full alpha like classic rects (no double-blend). Mixed
+  classic+liquid frames: classic rects in the liquid path get a
+  plain mix (rim=0 gate via new u_rim uniform) so every drawn
+  rect's FBO content is correct.
+- Verified in sandbox with a checkerboard behind a fully
+  transparent window: full strength - classic avg step 2.21,
+  liquid 1.92 (both blurred; broken liquid was 33.1). Half
+  strength: classic oscillates 61<->194, liquid 81<->174 (softer).
+  Rim luminance slightly higher for liquid near edges. 0 FATAL.

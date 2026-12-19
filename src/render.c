@@ -1131,12 +1131,11 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		if (alpha > 1.0f) {
 			alpha = 1.0f;
 		}
-		/* Liquid rects need no caller draw: blur_apply_rects already
-		 * composited them into the blurred FBO at their strength
-		 * (and added the rim). Drawing blur_tex again here would
-		 * double-blend. Classic rects blend over sharp as before. */
+		/* Liquid rects: blur_apply_rects already mixed strength into
+		 * the blurred FBO, so draw at full alpha (no double-blend).
+		 * Classic rects blend with their strength over sharp. */
 		if (rects[i].mode == 1) {
-			continue;
+			alpha = 1.0f;
 		}
 		struct wlr_render_texture_options opts = {0};
 		opts.texture = blur_tex;

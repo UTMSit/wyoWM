@@ -62,20 +62,22 @@ static const char *LIQUID_FRAG_SRC =
 	"uniform mediump vec4 u_uv_rect;\n"
 	"uniform mediump vec2 u_rect_px;\n"
 	"uniform mediump float u_alpha;\n"
+	"uniform mediump float u_rim;\n"
 	"void main() {\n"
 	"    mediump vec2 uv = u_uv_rect.xy + v_uv * u_uv_rect.zw;\n"
 	"    mediump vec2 p = v_uv * u_rect_px;\n"
 	"    mediump vec2 e = min(p, u_rect_px - p);\n"
 	"    mediump float edge = min(e.x, e.y);\n"
-	"    mediump float rim = 1.0 - smoothstep(0.0, 14.0, edge);\n"
+	"    mediump float rim = (1.0 - smoothstep(0.0, 14.0, edge)) * u_rim;\n"
 	"    mediump vec2 dir = normalize((v_uv - 0.5) * 2.0 + vec2(1e-5));\n"
 	"    float pull = rim * 0.012;\n"
 	"    vec2 buv = uv + dir * pull;\n"
 	"    vec3 sharp = texture2D(u_sharp, uv).rgb;\n"
 	"    vec3 blurred = texture2D(u_blur, buv).rgb;\n"
 	"    float spec = rim * 0.10;\n"
-	"    vec3 col = mix(sharp, blurred, u_alpha);\n"
+	"    vec3 col = blurred;\n"
 	"    col += spec * vec3(1.0);\n"
+	"    col = mix(sharp, col, u_alpha);\n"
 	"    gl_FragColor = vec4(col, 1.0);\n"
 	"}\n";
 
@@ -286,6 +288,7 @@ bool blur_init(BlurContext *ctx, int radius) {
 	ctx->liquid_u_uv_rect = glGetUniformLocation(ctx->liquid_prog, "u_uv_rect");
 	ctx->liquid_u_rect_px = glGetUniformLocation(ctx->liquid_prog, "u_rect_px");
 	ctx->liquid_u_alpha = glGetUniformLocation(ctx->liquid_prog, "u_alpha");
+	ctx->liquid_u_rim = glGetUniformLocation(ctx->liquid_prog, "u_rim");
 
 	ctx->blur_u_weights = glGetUniformLocation(ctx->blur_prog, "u_weights[0]");
 
@@ -606,10 +609,15 @@ bool blur_apply_rects_dstsize(BlurContext *ctx, GLuint src_fbo, GLuint dst_fbo, 
 			for (int i = 0; i < num_rects; i++) {
 				const BlurRect *r = &rects[i];
 				if (r->w <= 0 || r->h <= 0) continue;
+				/* Only liquid rects get refraction/rim here; classic
+				 * rects in this frame get a plain strength mix so the
+				 * FBO is correct for every rect the caller draws. */
+				bool liquid = (r->mode == 1);
 				float alpha = r->strength;
 				if (alpha <= 0.0f) continue;
 				if (alpha > 1.0f) alpha = 1.0f;
 				glUniform1f(ctx->liquid_u_alpha, alpha);
+				glUniform1f(ctx->liquid_u_rim, liquid ? 1.0f : 0.0f);
 				/* Rect-local UVs: vertex shader maps quad to
 				 * [0,1]^2; shader offsets into output uv. */
 				glUniform4f(ctx->liquid_u_uv_rect,
