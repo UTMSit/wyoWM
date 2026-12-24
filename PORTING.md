@@ -1876,3 +1876,27 @@ Keep: libdrm/gbm/EGL/GLES/libinput/xkbcommon as system libs.
   liquid 1.92 (both blurred; broken liquid was 33.1). Half
   strength: classic oscillates 61<->194, liquid 81<->174 (softer).
   Rim luminance slightly higher for liquid near edges. 0 FATAL.
+
+## Update 114 - code audit: NULL-strdup hardening + per-frame alloc removal
+
+Full-tree audit (extra-warning sweep, ASan+UBSan sandbox runs,
+dead-code scan, clone comparison). Most scan hits were noise
+(conversion warnings in ported wlroots code; 173 "dead" public
+API functions that are intentional wlroots surface). Real fixes:
+
+- NULL-strdup hardening: ext-foreign-list title/app_id/identifier
+  now copy-then-swap (OOM keeps the old value; never sends NULL
+  to libwayland, which aborts). Same for output name/description
+  (plus guards at all three send sites) and cursor xcursor_name
+  (previously leaked the old name on every set).
+- Per-frame allocation removal: render_direct/render_with_blur
+  allocated+freed FrameTextureList/FrameSurfaceList arrays every
+  frame (up to 3-4 passes x 60fps). Now reused per-output scratch
+  arrays (freed in render_output_cleanup).
+- Region helpers (scale/transform/expand/rotated_bounds, called
+  from damage paths every frame): stack scratch for <=16 rects,
+  heap only above that.
+- Verified: ASan+UBSan builds clean in sandbox for classic and
+  liquid blur (0 reports, grim works, windows map); release build
+  on main tree passes startup/map/grim/idle-CPU smoke. Stripped
+  size unchanged (813,144 B); 0 undefined wlr_* symbols.

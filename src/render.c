@@ -155,22 +155,20 @@ static void ftl_push(FrameTextureList *list, struct wlr_texture *texture) {
 	list->items[list->count++] = texture;
 }
 
+/* Destroys owned textures and resets count, but KEEPS the backing
+ * array for reuse (per-output scratch, freed in render_output_cleanup). */
 static void ftl_finish(FrameTextureList *list) {
 	if (!list) {
 		return;
 	}
-
 	for (size_t i = 0; i < list->count; i++) {
 		if (list->items[i]) {
 			wyo_texture_destroy(list->items[i]);
 		}
 	}
-
-	free(list->items);
-	list->items = NULL;
 	list->count = 0;
-	list->capacity = 0;
 }
+
 
 static void fsl_push(FrameSurfaceList *list, struct wyo_surface *surface) {
 	if (!list || !surface) {
@@ -190,15 +188,32 @@ static void fsl_push(FrameSurfaceList *list, struct wyo_surface *surface) {
 	list->items[list->count++] = surface;
 }
 
+/* Resets count but KEEPS the backing array for reuse. */
 static void fsl_finish(FrameSurfaceList *list) {
 	if (!list) {
 		return;
 	}
-
-	free(list->items);
-	list->items = NULL;
 	list->count = 0;
-	list->capacity = 0;
+}
+
+
+/* Bind frame lists to the output's reusable scratch arrays. */
+static void frame_lists_begin(Output *output, FrameTextureList *tex,
+		FrameSurfaceList *surf) {
+	tex->items = output->frame_textures;
+	tex->count = 0;
+	tex->capacity = output->frame_textures_cap;
+	surf->items = output->frame_surfaces;
+	surf->count = 0;
+	surf->capacity = output->frame_surfaces_cap;
+}
+
+static void frame_lists_end(Output *output, FrameTextureList *tex,
+		FrameSurfaceList *surf) {
+	output->frame_textures = tex->items;
+	output->frame_textures_cap = tex->capacity;
+	output->frame_surfaces = surf->items;
+	output->frame_surfaces_cap = surf->capacity;
 }
 
 static View *view_from_surface(Server *server, struct wyo_surface *surface) {
@@ -880,6 +895,7 @@ static bool render_direct(struct Output *output) {
 
 	FrameTextureList owned = {0};
 	FrameSurfaceList surfaces = {0};
+	frame_lists_begin(output, &owned, &surfaces);
 	float scale = wyo_output->scale > 0.0f ? wyo_output->scale : 1.0f;
 
 	render_scene_tree(
@@ -921,6 +937,7 @@ static bool render_direct(struct Output *output) {
 	pixman_region32_fini(&damage);
 	ftl_finish(&owned);
 	fsl_finish(&surfaces);
+	frame_lists_end(output, &owned, &surfaces);
 	wyo_output_state_finish(&state);
 	return ok;
 }
@@ -1008,6 +1025,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 
 	FrameTextureList owned = {0};
 	FrameSurfaceList surfaces = {0};
+	frame_lists_begin(output, &owned, &surfaces);
 	float scale = wyo_output->scale > 0.0f ? wyo_output->scale : 1.0f;
 
 	if (!cache_hit) {
@@ -1027,6 +1045,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 	if (!wyo_render_pass_submit(bpass)) {
 		ftl_finish(&owned);
 		fsl_finish(&surfaces);
+		frame_lists_end(output, &owned, &surfaces);
 		return render_direct(output);
 	}
 
@@ -1055,6 +1074,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 	if (!blurred_ok) {
 		ftl_finish(&owned);
 		fsl_finish(&surfaces);
+		frame_lists_end(output, &owned, &surfaces);
 		return render_direct(output);
 	}
 	} // !cache_hit: backdrop + blur
@@ -1088,6 +1108,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 	if (!sharp_tex || !blur_tex) {
 		ftl_finish(&owned);
 		fsl_finish(&surfaces);
+		frame_lists_end(output, &owned, &surfaces);
 		return render_direct(output);
 	}
 
@@ -1103,6 +1124,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		wyo_output_state_finish(&state);
 		ftl_finish(&owned);
 		fsl_finish(&surfaces);
+		frame_lists_end(output, &owned, &surfaces);
 		return false;
 	}
 
@@ -1228,6 +1250,7 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 	pixman_region32_fini(&damage);
 	ftl_finish(&owned);
 	fsl_finish(&surfaces);
+	frame_lists_end(output, &owned, &surfaces);
 	wyo_output_state_finish(&state);
 	return ok;
 }
@@ -1555,6 +1578,13 @@ void render_output_cleanup(Output *output) {
 	output->blur_sharp_tex_h = 0;
 	output->blur_tex_w = 0;
 	output->blur_tex_h = 0;
+
+	free(output->frame_textures);
+	output->frame_textures = NULL;
+	output->frame_textures_cap = 0;
+	free(output->frame_surfaces);
+	output->frame_surfaces = NULL;
+	output->frame_surfaces_cap = 0;
 
 	if (output->blur_backdrop) {
 		wyo_buffer_unlock(output->blur_backdrop);
@@ -6095,6 +6125,23 @@ void wyo_region_scale(pixman_region32_t *dst, const pixman_region32_t *src,
 	wyo_region_scale_xy(dst, src, scale, scale);
 }
 
+/* Scratch rects for region transforms: stack for the common small
+ * case (damage regions are usually 1-4 rects), heap otherwise. */
+#define WYO_REGION_STACK_RECTS 16
+
+static pixman_box32_t *region_scratch(int nrects, pixman_box32_t *stack_buf) {
+	if (nrects <= WYO_REGION_STACK_RECTS) {
+		return stack_buf;
+	}
+	return malloc((size_t)nrects * sizeof(pixman_box32_t));
+}
+
+static void region_scratch_free(pixman_box32_t *rects, pixman_box32_t *stack_buf) {
+	if (rects != stack_buf) {
+		free(rects);
+	}
+}
+
 void wyo_region_scale_xy(pixman_region32_t *dst, const pixman_region32_t *src,
 		float scale_x, float scale_y) {
 	if (scale_x == 1.0 && scale_y == 1.0) {
@@ -6105,7 +6152,8 @@ void wyo_region_scale_xy(pixman_region32_t *dst, const pixman_region32_t *src,
 	int nrects;
 	const pixman_box32_t *src_rects = pixman_region32_rectangles(src, &nrects);
 
-	pixman_box32_t *dst_rects = malloc(nrects * sizeof(pixman_box32_t));
+	pixman_box32_t stack_rects[WYO_REGION_STACK_RECTS];
+	pixman_box32_t *dst_rects = region_scratch(nrects, stack_rects);
 	if (dst_rects == NULL) {
 		return;
 	}
@@ -6119,7 +6167,7 @@ void wyo_region_scale_xy(pixman_region32_t *dst, const pixman_region32_t *src,
 
 	pixman_region32_fini(dst);
 	pixman_region32_init_rects(dst, dst_rects, nrects);
-	free(dst_rects);
+	region_scratch_free(dst_rects, stack_rects);
 }
 
 void wyo_region_transform(pixman_region32_t *dst, const pixman_region32_t *src,
@@ -6132,7 +6180,8 @@ void wyo_region_transform(pixman_region32_t *dst, const pixman_region32_t *src,
 	int nrects;
 	const pixman_box32_t *src_rects = pixman_region32_rectangles(src, &nrects);
 
-	pixman_box32_t *dst_rects = malloc(nrects * sizeof(pixman_box32_t));
+	pixman_box32_t stack_rects[WYO_REGION_STACK_RECTS];
+	pixman_box32_t *dst_rects = region_scratch(nrects, stack_rects);
 	if (dst_rects == NULL) {
 		return;
 	}
@@ -6192,7 +6241,7 @@ void wyo_region_transform(pixman_region32_t *dst, const pixman_region32_t *src,
 
 	pixman_region32_fini(dst);
 	pixman_region32_init_rects(dst, dst_rects, nrects);
-	free(dst_rects);
+	region_scratch_free(dst_rects, stack_rects);
 }
 
 void wyo_region_expand(pixman_region32_t *dst, const pixman_region32_t *src,
@@ -6207,7 +6256,8 @@ void wyo_region_expand(pixman_region32_t *dst, const pixman_region32_t *src,
 	int nrects;
 	const pixman_box32_t *src_rects = pixman_region32_rectangles(src, &nrects);
 
-	pixman_box32_t *dst_rects = malloc(nrects * sizeof(pixman_box32_t));
+	pixman_box32_t stack_rects[WYO_REGION_STACK_RECTS];
+	pixman_box32_t *dst_rects = region_scratch(nrects, stack_rects);
 	if (dst_rects == NULL) {
 		return;
 	}
@@ -6221,7 +6271,7 @@ void wyo_region_expand(pixman_region32_t *dst, const pixman_region32_t *src,
 
 	pixman_region32_fini(dst);
 	pixman_region32_init_rects(dst, dst_rects, nrects);
-	free(dst_rects);
+	region_scratch_free(dst_rects, stack_rects);
 }
 
 void wyo_region_rotated_bounds(pixman_region32_t *dst, const pixman_region32_t *src,
@@ -6234,7 +6284,8 @@ void wyo_region_rotated_bounds(pixman_region32_t *dst, const pixman_region32_t *
 	int nrects;
 	const pixman_box32_t *src_rects = pixman_region32_rectangles(src, &nrects);
 
-	pixman_box32_t *dst_rects = malloc(nrects * sizeof(pixman_box32_t));
+	pixman_box32_t stack_rects[WYO_REGION_STACK_RECTS];
+	pixman_box32_t *dst_rects = region_scratch(nrects, stack_rects);
 	if (dst_rects == NULL) {
 		return;
 	}
@@ -6270,7 +6321,7 @@ void wyo_region_rotated_bounds(pixman_region32_t *dst, const pixman_region32_t *
 
 	pixman_region32_fini(dst);
 	pixman_region32_init_rects(dst, dst_rects, nrects);
-	free(dst_rects);
+	region_scratch_free(dst_rects, stack_rects);
 }
 
 static void region_confine(const pixman_region32_t *region, double x1, double y1, double x2,

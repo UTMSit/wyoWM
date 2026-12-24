@@ -6809,22 +6809,28 @@ void wlr_ext_foreign_toplevel_handle_v1_update_state(
 		const struct wlr_ext_foreign_toplevel_handle_v1_state *state) {
 	bool changed = false;
 	if (state->title && (!handle->title || strcmp(handle->title, state->title) != 0)) {
-		free(handle->title);
-		handle->title = strdup(state->title);
-		struct wl_resource *resource;
-		wl_resource_for_each(resource, &handle->resources) {
-			ext_foreign_toplevel_handle_v1_send_title(resource, handle->title);
+		char *copy = strdup(state->title);
+		if (copy) {
+			free(handle->title);
+			handle->title = copy;
+			struct wl_resource *resource;
+			wl_resource_for_each(resource, &handle->resources) {
+				ext_foreign_toplevel_handle_v1_send_title(resource, handle->title);
+			}
+			changed = true;
 		}
-		changed = true;
 	}
 	if (state->app_id && (!handle->app_id || strcmp(handle->app_id, state->app_id) != 0)) {
-		free(handle->app_id);
-		handle->app_id = strdup(state->app_id);
-		struct wl_resource *resource;
-		wl_resource_for_each(resource, &handle->resources) {
-			ext_foreign_toplevel_handle_v1_send_app_id(resource, handle->app_id);
+		char *copy = strdup(state->app_id);
+		if (copy) {
+			free(handle->app_id);
+			handle->app_id = copy;
+			struct wl_resource *resource;
+			wl_resource_for_each(resource, &handle->resources) {
+				ext_foreign_toplevel_handle_v1_send_app_id(resource, handle->app_id);
+			}
+			changed = true;
 		}
-		changed = true;
 	}
 	if (changed) {
 		struct wl_resource *resource;
@@ -6839,8 +6845,12 @@ void wlr_ext_foreign_toplevel_handle_v1_update_state(
 static void wlr_ext_foreign_toplevel_handle_v1_set_identifier(
 		struct wlr_ext_foreign_toplevel_handle_v1 *handle,
 		const char *identifier) {
+	char *copy = identifier ? strdup(identifier) : NULL;
+	if (identifier && !copy) {
+		return;
+	}
 	free(handle->identifier);
-	handle->identifier = identifier ? strdup(identifier) : NULL;
+	handle->identifier = copy;
 	struct wl_resource *resource;
 	wl_resource_for_each(resource, &handle->resources) {
 		if (handle->identifier) {

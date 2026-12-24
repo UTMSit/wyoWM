@@ -56,6 +56,13 @@ typedef struct Output {
     int blur_tex_h;
     uint64_t blur_cache_hash;
     uint64_t blur_last_use_ms;
+    /* Reusable per-frame scratch (render_direct/render_with_blur):
+     * avoids malloc/free of the owned-texture and surface lists on
+     * every frame. Freed in render_output_cleanup. */
+    struct wlr_texture **frame_textures;
+    size_t frame_textures_cap;
+    struct wyo_surface **frame_surfaces;
+    size_t frame_surfaces_cap;
 } Output;
 
 Output *output_create(struct Server *server, struct wyo_output *wyo_output);

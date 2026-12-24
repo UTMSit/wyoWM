@@ -547,7 +547,7 @@ static void output_manager_handle_get_xdg_output(struct wl_client *client,
 
 	// Name and description should only be sent once per output
 	uint32_t xdg_version = wl_resource_get_version(xdg_output_resource);
-	if (xdg_version >= ZXDG_OUTPUT_V1_NAME_SINCE_VERSION) {
+	if (xdg_version >= ZXDG_OUTPUT_V1_NAME_SINCE_VERSION && output->name) {
 		zxdg_output_v1_send_name(xdg_output_resource, output->name);
 	}
 	if (xdg_version >= ZXDG_OUTPUT_V1_DESCRIPTION_SINCE_VERSION &&
@@ -1857,7 +1857,9 @@ static void manager_send_head(struct wyo_output_manager_v1 *manager,
 
 	zwlr_output_manager_v1_send_head(manager_resource, head_resource);
 
-	zwlr_output_head_v1_send_name(head_resource, output->name);
+	if (output->name) {
+		zwlr_output_head_v1_send_name(head_resource, output->name);
+	}
 	zwlr_output_head_v1_send_description(head_resource,
 		output->description ? output->description : "Unknown");
 
@@ -2104,7 +2106,7 @@ static void send_scale(struct wl_resource *resource) {
 static void send_name(struct wl_resource *resource) {
 	struct wyo_output *output = wyo_output_from_resource(resource);
 	uint32_t version = wl_resource_get_version(resource);
-	if (version >= WL_OUTPUT_NAME_SINCE_VERSION) {
+	if (version >= WL_OUTPUT_NAME_SINCE_VERSION && output->name) {
 		wl_output_send_name(resource, output->name);
 	}
 }
@@ -2243,8 +2245,12 @@ struct wyo_output *wyo_output_from_resource(struct wl_resource *resource) {
 void wyo_output_set_name(struct wyo_output *output, const char *name) {
 	assert(output->global == NULL);
 
+	char *copy = name ? strdup(name) : NULL;
+	if (name && !copy) {
+		return;
+	}
 	free(output->name);
-	output->name = strdup(name);
+	output->name = copy;
 }
 
 void wyo_output_set_description(struct wyo_output *output, const char *desc) {
@@ -2253,12 +2259,15 @@ void wyo_output_set_description(struct wyo_output *output, const char *desc) {
 		return;
 	}
 
-	free(output->description);
+	char *copy = NULL;
 	if (desc != NULL) {
-		output->description = strdup(desc);
-	} else {
-		output->description = NULL;
+		copy = strdup(desc);
+		if (!copy) {
+			return;
+		}
 	}
+	free(output->description);
+	output->description = copy;
 
 	struct wl_resource *resource;
 	wl_resource_for_each(resource, &output->resources) {
@@ -5250,8 +5259,13 @@ void wyo_cursor_set_xcursor(struct wyo_cursor *cur,
 
 	cursor_reset_image(cur);
 
+	char *copy = name ? strdup(name) : NULL;
+	if (name && !copy) {
+		return;
+	}
+	free(cur->state->xcursor_name);
 	cur->state->xcursor_manager = manager;
-	cur->state->xcursor_name = strdup(name);
+	cur->state->xcursor_name = copy;
 
 	cursor_update_outputs(cur);
 }
