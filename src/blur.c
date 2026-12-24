@@ -51,9 +51,18 @@ static const char *BLUR_FRAG_SRC =
 	"    gl_FragColor = sum;\n"
 	"}\n";
 
-/* Liquid glass: sample the blurred backdrop with an inward refraction
- * near the rect edge and add a soft specular rim. uv is the rect-local
- * position (0..1); dst_size is the rect size in pixels. */
+/* Liquid glass: rounded-rect SDF lens over the blurred backdrop.
+ *
+ * Inside the rect the sample point is displaced along the SDF edge
+ * normal by an amount that grows toward the border (the bevel of a
+ * glass slab): the backdrop appears bent/compressed at the edge,
+ * as in Apple's Liquid Glass. A small per-channel offset adds
+ * chromatic dispersion, and a directional specular term lights the
+ * bevel. The rect centre is unshifted. Coordinates: v_uv is
+ * rect-local (0..1, Y down in texture space because the caller
+ * flips the base V — see blur_apply_rects_dstsize), u_uv_rect maps
+ * rect-local UV into backdrop UV. u_rim gates the effect (0 for
+ * classic rects sharing a liquid frame, 1 for liquid rects). */
 static const char *LIQUID_FRAG_SRC =
 	"precision mediump float;\n"
 	"varying mediump vec2 v_uv;\n"
@@ -63,23 +72,55 @@ static const char *LIQUID_FRAG_SRC =
 	"uniform mediump vec2 u_rect_px;\n"
 	"uniform mediump float u_alpha;\n"
 	"uniform mediump float u_rim;\n"
+	"float sd_round_box(vec2 p, vec2 b, float r) {\n"
+	"    vec2 q = abs(p) - b + vec2(r);\n"
+	"    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+	"}\n"
 	"void main() {\n"
 	"    mediump vec2 uv = u_uv_rect.xy + v_uv * u_uv_rect.zw;\n"
-	"    mediump vec2 p = v_uv * u_rect_px;\n"
-	"    mediump vec2 e = min(p, u_rect_px - p);\n"
-	"    mediump float edge = min(e.x, e.y);\n"
-	"    mediump float rim = (1.0 - smoothstep(0.0, 14.0, edge)) * u_rim;\n"
-	"    mediump vec2 dir = normalize((v_uv - 0.5) * 2.0 + vec2(1e-5));\n"
-	"    float pull = rim * 0.020;\n"
-	"    vec2 buv = uv - dir * pull;\n"
+	"    mediump vec2 half_size = u_rect_px * 0.5;\n"
+	"    mediump vec2 p = (v_uv - 0.5) * u_rect_px;\n"
+	"    mediump float radius = min(24.0, min(half_size.x, half_size.y) * 0.5);\n"
+	"    mediump float d = sd_round_box(p, half_size, radius);\n"
+	"    mediump float bevel = 22.0;\n"
+	"    mediump float t = clamp(-d / bevel, 0.0, 1.0) * u_rim;\n"
+	"    /* Edge weight: 0 in the flat centre, 1 at the border. */\n"
+	"    mediump float wgt = smoothstep(0.0, 1.0, t);\n"
+	"    wgt = wgt * wgt * (3.0 - 2.0 * wgt);\n"
+	"    /* SDF gradient = outward edge normal (points away from glass). */\n"
+	"    mediump float eps = 1.5;\n"
+	"    mediump float dl = sd_round_box(p - vec2(eps, 0.0), half_size, radius);\n"
+	"    mediump float dr = sd_round_box(p + vec2(eps, 0.0), half_size, radius);\n"
+	"    mediump float dd = sd_round_box(p - vec2(0.0, eps), half_size, radius);\n"
+	"    mediump float du = sd_round_box(p + vec2(0.0, eps), half_size, radius);\n"
+	"    mediump vec2 nrm = normalize(vec2(dr - dl, du - dd) + vec2(1e-4));\n"
+	"    /* v_uv and texture V are both up-positive here (viewport\n"
+	"     * origin is bottom-left; the caller flips only the base V),\n"
+	"     * so the SDF gradient is already in texture space: no Y\n"
+	"     * flip. Flipping it made the displacement inward, i.e. the\n"
+	"     * blur travelled opposite the window vertically. */\n"
+	"    /* Refraction: sample the blurred backdrop displaced along the\n"
+	"     * normal. Negative k pulls the sample inward at the edge,\n"
+	"     * so straight backdrop lines appear pushed outward/bent\n"
+	"     * away from the glass centre there - the glass-slab bevel.\n"
+	"     * (Positive k measured in the sandbox bent stripes the\n"
+	"     * opposite way: ~20px inward at the bottom bevel.) */\n"
+	"    mediump float refr = -wgt * 0.018;\n"
+	"    vec2 buv = uv + nrm * refr;\n"
+	"    /* Chromatic dispersion: split channels along the normal. */\n"
+	"    mediump float disp = wgt * 0.006;\n"
+	"    vec3 blurred = vec3(\n"
+	"        texture2D(u_blur, buv + nrm * disp).r,\n"
+	"        texture2D(u_blur, buv).g,\n"
+	"        texture2D(u_blur, buv - nrm * disp).b);\n"
 	"    vec3 sharp = texture2D(u_sharp, uv).rgb;\n"
-	"    vec3 blurred = texture2D(u_blur, buv).rgb;\n"
-	"    mediump float ndotl = clamp(dot(dir, normalize(vec2(-0.6, 0.8))) * 0.5 + 0.5, 0.0, 1.0);\n"
-	"    float spec = rim * (0.04 + 0.14 * ndotl);\n"
-	"    vec3 col = blurred;\n"
-	"    col += spec * vec3(1.0);\n"
+	"    /* Directional specular on the bevel (light from top-left;\n"
+	"     * V is up-positive, so the light vector is (-x, +y)). */\n"
+	"    mediump float ndotl = clamp(dot(nrm, normalize(vec2(-0.55, 0.835))) * 0.5 + 0.5, 0.0, 1.0);\n"
+	"    mediump float spec = wgt * (0.03 + 0.16 * ndotl * ndotl);\n"
+	"    vec3 col = blurred + spec;\n"
 	"    mediump float luma = dot(col, vec3(0.299, 0.587, 0.114));\n"
-	"    col = mix(vec3(luma), col, 1.07);\n"
+	"    col = mix(vec3(luma), col, 1.08);\n"
 	"    col = mix(sharp, col, u_alpha);\n"
 	"    gl_FragColor = vec4(col, 1.0);\n"
 	"}\n";

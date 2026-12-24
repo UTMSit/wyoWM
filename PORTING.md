@@ -1920,3 +1920,24 @@ API functions that are intentional wlroots surface). Real fixes:
   liquid window now keeps red on top / blue below (matching
   classic); checkerboard blur strength comparable classic vs
   liquid; clean build, 0 FATAL.
+
+## Update 116 - liquid glass: real SDF refraction, correct bend direction
+
+- Replaced the fake "rim pull" with a rounded-rect SDF lens:
+  sample the blurred backdrop displaced along the SDF edge
+  normal, weight growing toward the border (glass-slab bevel),
+  centre unshifted. Per-channel normal offsets add chromatic
+  dispersion; directional specular lights the bevel.
+- Direction measured, not guessed (stripe probe, ground truth
+  from the sharp backdrop): +k bent stripes ~20px toward the
+  window centre; -k bends them away (~30px at full strength,
+  now 0.018 = ~18px, subtle). The away-from-centre bend is both
+  the Apple look and the correct drag feel (contents lag the
+  edge, never lead it - the "blur moves opposite" symptom).
+- Coordinate note: v_uv is already up-positive (viewport origin
+  bottom-left); an earlier Y-flip of the normal double-flipped
+  the displacement and is removed. Base-V flip (whole-image
+  mirror) from Update 115 stands.
+- Verified: gradient orientation unchanged (red top/blue
+  bottom); stripe bend direction correct vs sharp/classic
+  references; clean build; stripped 817,240 B; 0 FATAL.
