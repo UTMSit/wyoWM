@@ -1900,3 +1900,23 @@ API functions that are intentional wlroots surface). Real fixes:
   liquid blur (0 reports, grim works, windows map); release build
   on main tree passes startup/map/grim/idle-CPU smoke. Stripped
   size unchanged (813,144 B); 0 undefined wlr_* symbols.
+
+## Update 115 - liquid blur Y-flip fix + dead helper removal
+
+- Liquid glass sampled the backdrop with un-flipped V:
+  texture V is bottom-up (GL FBO origin) while blur rects use
+  top-down output coords, and only the viewport/scissor were
+  flipped. Result: liquid blur contents mirrored vertically
+  (up/down reversed) on real windows. The uv_rect base V is now
+  1-(y+h)/H. Also strengthened the look slightly: inward pull
+  (was outward), directional specular rim, mild saturation lift.
+- Removed 7 unreferenced, headerless internal helpers found by
+  the audit dead-scan (chroma-location converter, egl_create_with_context,
+  libinput device-handle getters, keysym pointer helpers,
+  matrix_project_box, ~170 lines). LTO had already dropped them
+  from the binary (size unchanged); source hygiene only. The
+  occ=1 wlroots-API names with vendored headers stay by design.
+- Verified in sandbox: asymmetric gradient behind a transparent
+  liquid window now keeps red on top / blue below (matching
+  classic); checkerboard blur strength comparable classic vs
+  liquid; clean build, 0 FATAL.

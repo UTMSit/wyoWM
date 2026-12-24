@@ -70,13 +70,16 @@ static const char *LIQUID_FRAG_SRC =
 	"    mediump float edge = min(e.x, e.y);\n"
 	"    mediump float rim = (1.0 - smoothstep(0.0, 14.0, edge)) * u_rim;\n"
 	"    mediump vec2 dir = normalize((v_uv - 0.5) * 2.0 + vec2(1e-5));\n"
-	"    float pull = rim * 0.012;\n"
-	"    vec2 buv = uv + dir * pull;\n"
+	"    float pull = rim * 0.020;\n"
+	"    vec2 buv = uv - dir * pull;\n"
 	"    vec3 sharp = texture2D(u_sharp, uv).rgb;\n"
 	"    vec3 blurred = texture2D(u_blur, buv).rgb;\n"
-	"    float spec = rim * 0.10;\n"
+	"    mediump float ndotl = clamp(dot(dir, normalize(vec2(-0.6, 0.8))) * 0.5 + 0.5, 0.0, 1.0);\n"
+	"    float spec = rim * (0.04 + 0.14 * ndotl);\n"
 	"    vec3 col = blurred;\n"
 	"    col += spec * vec3(1.0);\n"
+	"    mediump float luma = dot(col, vec3(0.299, 0.587, 0.114));\n"
+	"    col = mix(vec3(luma), col, 1.07);\n"
 	"    col = mix(sharp, col, u_alpha);\n"
 	"    gl_FragColor = vec4(col, 1.0);\n"
 	"}\n";
@@ -619,9 +622,14 @@ bool blur_apply_rects_dstsize(BlurContext *ctx, GLuint src_fbo, GLuint dst_fbo, 
 				glUniform1f(ctx->liquid_u_alpha, alpha);
 				glUniform1f(ctx->liquid_u_rim, liquid ? 1.0f : 0.0f);
 				/* Rect-local UVs: vertex shader maps quad to
-				 * [0,1]^2; shader offsets into output uv. */
+				 * [0,1]^2; shader offsets into output uv. Texture V
+				 * is bottom-up (GL FBO origin), while r->y is
+				 * top-down output coords, so the base V must be
+				 * flipped: 1-(y+h)/H. (Was r->y/H before, which
+				 * mirrored liquid blur vertically.) */
 				glUniform4f(ctx->liquid_u_uv_rect,
-					(float)r->x / (float)w, (float)r->y / (float)h,
+					(float)r->x / (float)w,
+					1.0f - (float)(r->y + r->h) / (float)h,
 					(float)r->w / (float)w, (float)r->h / (float)h);
 				glUniform2f(ctx->liquid_u_rect_px, (float)r->w, (float)r->h);
 				/* Viewport+scissor in GL coords (origin bottom-left):

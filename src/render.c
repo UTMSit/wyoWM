@@ -7732,27 +7732,6 @@ void matrix_projection(float mat[static 9], int width, int height,
 	mat[8] = 1.0f;
 }
 
-void wyo_matrix_project_box(float mat[static 9], const struct wlr_box *box,
-		enum wl_output_transform transform, const float projection[static 9]) {
-	int x = box->x;
-	int y = box->y;
-	int width = box->width;
-	int height = box->height;
-
-	wyo_matrix_identity(mat);
-	wyo_matrix_translate(mat, x, y);
-
-	wyo_matrix_scale(mat, width, height);
-
-	if (transform != WL_OUTPUT_TRANSFORM_NORMAL) {
-		wyo_matrix_translate(mat, 0.5, 0.5);
-		wyo_matrix_transform(mat, transform);
-		wyo_matrix_translate(mat, -0.5, -0.5);
-	}
-
-	wyo_matrix_multiply(mat, projection, mat);
-}
-
 void matrix_invert(float out[static 9], float m[static 9]) {
 	float a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], g = m[6], h = m[7], i = m[8];
 
@@ -10249,37 +10228,6 @@ error:
 	free(egl);
 	eglReleaseThread();
 	return NULL;
-}
-
-struct wlr_egl *wyo_egl_create_with_context(EGLDisplay display,
-		EGLContext context) {
-	EGLint client_type;
-	if (!eglQueryContext(display, context, EGL_CONTEXT_CLIENT_TYPE, &client_type) ||
-			client_type != EGL_OPENGL_ES_API) {
-		fprintf(stderr, "Unsupported EGL context client type (need OpenGL ES)");
-		return NULL;
-	}
-
-	EGLint client_version;
-	if (!eglQueryContext(display, context, EGL_CONTEXT_CLIENT_VERSION, &client_version) ||
-			client_version < 2) {
-		fprintf(stderr, "Unsupported EGL context client version (need OpenGL ES >= 2)");
-		return NULL;
-	}
-
-	struct wlr_egl *egl = egl_create();
-	if (egl == NULL) {
-		return NULL;
-	}
-
-	if (!egl_init_display(egl, display, true)) {
-		free(egl);
-		return NULL;
-	}
-
-	egl->context = context;
-
-	return egl;
 }
 
 void wyo_egl_destroy(struct wlr_egl *egl) {

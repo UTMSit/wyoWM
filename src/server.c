@@ -13221,34 +13221,6 @@ struct wlr_backend *wyo_libinput_backend_create(struct wlr_session *session) {
 	return &backend->backend;
 }
 
-struct libinput_device *wyo_libinput_get_device_handle(
-		struct wlr_input_device *wlr_dev) {
-	struct wyo_libinput_input_device *dev = NULL;
-	switch (wlr_dev->type) {
-	case WLR_INPUT_DEVICE_KEYBOARD:
-		dev = device_from_keyboard_libin(wyo_keyboard_from_input_device(wlr_dev));
-		break;
-	case WLR_INPUT_DEVICE_POINTER:
-		dev = device_from_pointer_libin(wyo_pointer_from_input_device(wlr_dev));
-		break;
-	case WLR_INPUT_DEVICE_SWITCH:
-		dev = device_from_switch_libin(wyo_switch_from_input_device(wlr_dev));
-		break;
-	case WLR_INPUT_DEVICE_TOUCH:
-		dev = device_from_touch_libin(wyo_touch_from_input_device(wlr_dev));
-		break;
-	case WLR_INPUT_DEVICE_TABLET:
-		dev = device_from_tablet_libin(wyo_tablet_from_input_device(wlr_dev));
-		break;
-	case WLR_INPUT_DEVICE_TABLET_PAD:
-		dev = device_from_tablet_pad_libin(wyo_tablet_pad_from_input_device(wlr_dev));
-		break;
-	}
-
-	assert(dev);
-	return dev->handle;
-}
-
 uint32_t usec_to_msec(uint64_t usec) {
 	return (uint32_t)(usec / 1000);
 }
@@ -13286,31 +13258,6 @@ void destroy_libinput_input_device(struct wyo_libinput_input_device *dev) {
 	libinput_device_unref(dev->handle);
 	wl_list_remove(&dev->link);
 	free(dev);
-}
-
-bool wyo_input_device_is_libinput(struct wlr_input_device *wlr_dev) {
-	switch (wlr_dev->type) {
-	case WLR_INPUT_DEVICE_KEYBOARD:
-		return wyo_keyboard_from_input_device(wlr_dev)->impl ==
-			&libinput_keyboard_impl;
-	case WLR_INPUT_DEVICE_POINTER:
-		return wyo_pointer_from_input_device(wlr_dev)->impl ==
-			&libinput_pointer_impl;
-	case WLR_INPUT_DEVICE_TOUCH:
-		return wyo_touch_from_input_device(wlr_dev)->impl ==
-			&libinput_touch_impl;
-	case WLR_INPUT_DEVICE_TABLET:
-		return wyo_tablet_from_input_device(wlr_dev)->impl ==
-			&libinput_tablet_impl;
-	case WLR_INPUT_DEVICE_TABLET_PAD:
-		return wyo_tablet_pad_from_input_device(wlr_dev)->impl ==
-			&libinput_tablet_pad_impl;
-	case WLR_INPUT_DEVICE_SWITCH:
-		return wyo_switch_from_input_device(wlr_dev)->impl ==
-			&libinput_switch_impl;
-	default:
-		return false;
-	}
 }
 
 static void handle_device_added_libin_ev(struct wyo_libinput_backend *backend,
@@ -24156,28 +24103,6 @@ enum wlr_alpha_mode wlr_color_representation_v1_alpha_mode_to_wlr(
 	abort(); // unreachable
 }
 
-
-
-
-
-enum wlr_color_chroma_location wyo_color_representation_v1_chroma_location_to_wlr(
-		enum wp_color_representation_surface_v1_chroma_location wp_val) {
-	switch (wp_val) {
-	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_0:
-		return WLR_COLOR_CHROMA_LOCATION_TYPE0;
-	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_1:
-		return WLR_COLOR_CHROMA_LOCATION_TYPE1;
-	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_2:
-		return WLR_COLOR_CHROMA_LOCATION_TYPE2;
-	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_3:
-		return WLR_COLOR_CHROMA_LOCATION_TYPE3;
-	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_4:
-		return WLR_COLOR_CHROMA_LOCATION_TYPE4;
-	case WP_COLOR_REPRESENTATION_SURFACE_V1_CHROMA_LOCATION_TYPE_5:
-		return WLR_COLOR_CHROMA_LOCATION_TYPE5;
-	}
-	abort(); // unreachable
-}
 
 struct wlr_color_representation_v1 {
 	struct wl_resource *resource;

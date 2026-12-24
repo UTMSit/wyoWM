@@ -10520,49 +10520,6 @@ bool wyo_keyboard_keymaps_match(struct xkb_keymap *km1,
 	return result;
 }
 
-uint32_t wyo_keyboard_keysym_to_pointer_button(xkb_keysym_t keysym) {
-	switch (keysym) {
-	case XKB_KEY_Pointer_Button1:
-		return BTN_LEFT;
-	case XKB_KEY_Pointer_Button2:
-		return BTN_MIDDLE;
-	case XKB_KEY_Pointer_Button3:
-		return BTN_RIGHT;
-	default:
-		return 0;
-	}
-}
-
-void wyo_keyboard_keysym_to_pointer_motion(xkb_keysym_t keysym, int *dx, int *dy) {
-	*dx = 0;
-	switch (keysym) {
-	case XKB_KEY_Pointer_Right:
-	case XKB_KEY_Pointer_DownRight:
-	case XKB_KEY_Pointer_UpRight:
-		*dx = 1;
-		break;
-	case XKB_KEY_Pointer_Left:
-	case XKB_KEY_Pointer_DownLeft:
-	case XKB_KEY_Pointer_UpLeft:
-		*dx = -1;
-		break;
-	}
-
-	*dy = 0;
-	switch (keysym) {
-	case XKB_KEY_Pointer_Down:
-	case XKB_KEY_Pointer_DownLeft:
-	case XKB_KEY_Pointer_DownRight:
-		*dy = 1;
-		break;
-	case XKB_KEY_Pointer_Up:
-	case XKB_KEY_Pointer_UpLeft:
-	case XKB_KEY_Pointer_UpRight:
-		*dy = -1;
-		break;
-	}
-}
-
 struct wlr_pointer *wyo_pointer_from_input_device(
 		struct wlr_input_device *input_device) {
 	assert(input_device->type == WLR_INPUT_DEVICE_POINTER);
