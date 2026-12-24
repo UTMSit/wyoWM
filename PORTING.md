@@ -1941,3 +1941,44 @@ API functions that are intentional wlroots surface). Real fixes:
 - Verified: gradient orientation unchanged (red top/blue
   bottom); stripe bend direction correct vs sharp/classic
   references; clean build; stripped 817,240 B; 0 FATAL.
+
+## Update 117 - liquid glass: bevel weight was inverted (diamond facets, counter-moving blur)
+
+Root cause of the "ruby/diamond" look and "blur moves opposite
+on Y": the bevel weight was clamp(-d/bevel), i.e. FULL effect in
+the window centre and zero at the border - backwards. The whole
+window was displaced along the SDF gradient field (whose Y flips
+sign across the midline and whose gradient is discontinuous
+along the diagonals), stamped with specular facets (the visible
+X/diamond pattern) and a 0.006-UV (~12px) chromatic split plus a
+1.08 saturation boost (the "ruby").
+
+Fix:
+- Weight is now clamp(1 + d/bevel, 0, 1): 0 in the flat centre
+  (backdrop registered exactly like classic blur), 1 only in a
+  16px band at the border.
+- Displacement is pixel-based (6px max at border, converted per
+  axis to UV), chromatic split ~1px, specular capped at +0.05
+  in the band only, saturation boost removed.
+- SDF corner radius now comes from config (corner_radius minus
+  border width, plumbed through BlurRect) instead of a hardcoded
+  24px; included in the blur cache hash.
+
+Sandbox measurement (stripe probe, stripes 6px inside both
+bevels, ground truth = sharp + classic):
+- Centre stripes: liquid == classic pixel-identical position
+  (362 vs 362) - no centre displacement, no Y swap.
+- Top bevel stripe: liquid 123 vs classic 129 (6px outward,
+  toward the edge).
+- Bottom bevel stripe: pushed outward past the edge (only its
+  blurred tail visible inside the rect; classic centred 593.6).
+- Sign: negative (inward sample at edge) bends features away
+  from centre symmetrically top and bottom. No Y flip anywhere:
+  v_uv and texture V are both up-positive.
+- Captures show clean blurred stripes, no diamond facets, no
+  rainbow fringing. 0 FATAL, clean build.
+
+Note: a synthetic case (floating parent window exactly
+overlapped by its transient child) shows no blur in either mode;
+verified identical on the previous commit (858843a) - pre-existing,
+not from this change, left for a separate investigation.

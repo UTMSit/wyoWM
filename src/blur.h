@@ -13,6 +13,7 @@ typedef struct BlurRect {
 	int h;
 	float strength;
 	int mode; /* 0=classic, 1=liquid (see Config BlurMode) */
+	float corner_radius; /* liquid SDF radius in output px */
 } BlurRect;
 
 typedef struct BlurContext {
@@ -26,6 +27,7 @@ typedef struct BlurContext {
 	GLint liquid_u_rect_px;
 	GLint liquid_u_alpha;
 	GLint liquid_u_rim;
+	GLint liquid_u_radius;
 
 	GLint copy_u_tex;
 	GLint copy_u_uv_rect;

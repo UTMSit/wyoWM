@@ -520,6 +520,7 @@ static int collect_blur_rects(
 				rects[count].h = rh;
 				rects[count].strength = strength;
 				rects[count].mode = resolved_mode == BLUR_MODE_LIQUID ? 1 : 0;
+				rects[count].corner_radius = 0.0f;
 				count++;
 			}
 			continue;
@@ -573,6 +574,11 @@ static int collect_blur_rects(
 			rects[count].h = rh;
 			rects[count].strength = strength;
 			rects[count].mode = resolved_mode == BLUR_MODE_LIQUID ? 1 : 0;
+			rects[count].corner_radius = server->config.corner_radius -
+				(float)server->config.border_width;
+			if (rects[count].corner_radius < 0.0f) {
+				rects[count].corner_radius = 0.0f;
+			}
 			count++;
 		}
 	}
@@ -981,7 +987,8 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 		uint64_t vals[4 + (size_t)num_rects * 5];
 		vals[0] = (uint64_t)(uint32_t)ow;
 		vals[1] = (uint64_t)(uint32_t)oh;
-		vals[2] = (uint64_t)(uint32_t)blur_radius ^ ((uint64_t)(uint32_t)blur_mode_any << 32) ^ ((uint64_t)(uint32_t)bw << 8) ^ (uint64_t)(uint32_t)bh;
+		vals[2] = (uint64_t)(uint32_t)blur_radius ^ ((uint64_t)(uint32_t)blur_mode_any << 32) ^ ((uint64_t)(uint32_t)bw << 8) ^ (uint64_t)(uint32_t)bh ^
+			((uint64_t)(uint32_t)(int)(server->config.corner_radius * 256.0f) << 40);
 		vals[3] = (uint64_t)(uint32_t)num_rects;
 		for (int i = 0; i < num_rects; i++) {
 			uint32_t sbits;
