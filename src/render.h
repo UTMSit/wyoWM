@@ -193,6 +193,9 @@ struct wyo_scene_node {
 
 	bool enabled;
 	int x, y;
+	/* Depth-first scene traversal index, reassigned each blurred
+	 * frame by render_with_blur for stacking comparisons. */
+	int blur_order;
 
 	struct {
 		struct wl_signal destroy;

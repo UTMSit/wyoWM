@@ -6,6 +6,8 @@
 
 #define BLUR_MAX_TAPS 17
 
+struct wyo_scene_node;
+
 typedef struct BlurRect {
 	int x;
 	int y;
@@ -14,6 +16,11 @@ typedef struct BlurRect {
 	float strength;
 	int mode; /* 0=classic, 1=liquid (see Config BlurMode) */
 	float corner_radius; /* liquid SDF radius in output px */
+	/* Scene node whose stacking position this rect belongs to
+	 * (view root tree or buffer node). Used by the post-blur
+	 * ABOVE passes to avoid repainting below-stack content
+	 * over the blur composite. */
+	struct wyo_scene_node *node;
 } BlurRect;
 
 typedef struct BlurContext {

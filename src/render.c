@@ -74,6 +74,14 @@ static bool g_blur_tried = false;
 static struct wyo_scene_rect *g_blur_borders[MAX_BLUR_RECTS * 4];
 static int g_blur_border_count = 0;
 
+/* Post-blur ABOVE pass state (set only around the above-trees loop
+ * in render_with_blur). g_above_seen_blurred tracks whether the
+ * floating-tree traversal has passed a blurred buffer yet, for
+ * border rects which carry no view identity. */
+static BlurRect *g_above_rects;
+static int g_above_num_rects;
+static bool g_above_seen_blurred;
+
 typedef struct GLScope {
 	EGLDisplay old_dpy;
 	EGLContext old_ctx;
@@ -521,6 +529,7 @@ static int collect_blur_rects(
 				rects[count].strength = strength;
 				rects[count].mode = resolved_mode == BLUR_MODE_LIQUID ? 1 : 0;
 				rects[count].corner_radius = 0.0f;
+				rects[count].node = &sb->node;
 				count++;
 			}
 			continue;
@@ -579,6 +588,8 @@ static int collect_blur_rects(
 			if (rects[count].corner_radius < 0.0f) {
 				rects[count].corner_radius = 0.0f;
 			}
+			rects[count].node = (view && view->root_tree)
+				? &view->root_tree->node : &sb->node;
 			count++;
 		}
 	}
@@ -699,6 +710,15 @@ static void render_scene_tree(
 					blur_rect_is_border(rect)) {
 				continue;
 			}
+			/* Floating-tree ABOVE pass: rects of windows stacked
+			 * below the first blurred buffer in this traversal
+			 * were already painted correctly into the backdrop;
+			 * repainting them here would punch sharp content
+			 * through the blur composite. */
+			if (blur_mode == BLUR_MODE_ABOVE_NOBLUR &&
+					!g_above_seen_blurred) {
+				continue;
+			}
 
 			if (rect->width <= 0 || rect->height <= 0) {
 				continue;
@@ -762,6 +782,9 @@ static void render_scene_tree(
 
 		if ((blur_mode == BLUR_MODE_SKIP ||
 		     blur_mode == BLUR_MODE_ABOVE_NOBLUR) && needs_blur) {
+			if (blur_mode == BLUR_MODE_ABOVE_NOBLUR) {
+				g_above_seen_blurred = true;
+			}
 			continue;
 		}
 		if (blur_mode == BLUR_MODE_ONLY && !needs_blur && !is_popup) {
@@ -796,6 +819,33 @@ static void render_scene_tree(
 		}
 		if (dst_w <= 0 || dst_h <= 0) {
 			continue;
+		}
+
+		/* Floating-tree ABOVE pass: a non-blurred buffer stacked
+		 * BELOW a blurred view must not be repainted over the
+		 * blur composite where they overlap (e.g. a floating
+		 * parent under its blurred transient child - its sharp
+		 * contents were already blurred into the composite).
+		 * Buffers above every intersected blurred rect, or not
+		 * intersecting any, are redrawn as before. */
+		if (blur_mode == BLUR_MODE_ABOVE_NOBLUR && g_above_rects) {
+			int bx = offset_x + child->x;
+			int by = offset_y + child->y;
+			bool below_blurred = false;
+			for (int i = 0; i < g_above_num_rects; i++) {
+				const BlurRect *r = &g_above_rects[i];
+				if (!r->node || child->blur_order >= r->node->blur_order) {
+					continue;
+				}
+				if (bx < r->x + r->w && bx + dst_w > r->x &&
+						by < r->y + r->h && by + dst_h > r->y) {
+					below_blurred = true;
+					break;
+				}
+			}
+			if (below_blurred) {
+				continue;
+			}
 		}
 
 		struct wlr_render_texture_options opts = {0};
@@ -946,6 +996,18 @@ static bool render_direct(struct Output *output) {
 	frame_lists_end(output, &owned, &surfaces);
 	wyo_output_state_finish(&state);
 	return ok;
+}
+
+/* Depth-first stacking index for every scene node (render order).
+ * Used only by the post-blur ABOVE passes within one frame. */
+static void assign_blur_order(struct wyo_scene_tree *tree, int *counter) {
+	struct wyo_scene_node *child;
+	wl_list_for_each(child, &tree->children, link) {
+		child->blur_order = (*counter)++;
+		if (child->type == WYO_SCENE_NODE_TREE) {
+			assign_blur_order(wyo_scene_tree_from_node(child), counter);
+		}
+	}
 }
 
 static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rects, int blur_radius) {
@@ -1208,7 +1270,34 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 	 * everything that normally stacks above them: layer surfaces (bar,
 	 * their popups/submenus), fullscreen views and drag icons. Redraw
 	 * those trees last so the final frame keeps the scene's z-order.
+	 *
+	 * The floating-tree pass (BLUR_MODE_ABOVE_NOBLUR) uses stacking
+	 * order: assign depth-first indices, then let render_scene_tree
+	 * skip floating buffers/rects that sit below a blurred rect
+	 * they intersect (they are already correct inside the blur
+	 * composite). Without this, a floating parent below its blurred
+	 * transient child gets repainted sharp over the child's blur.
 	 */
+	{
+		int counter = 0;
+		assign_blur_order(server->scene_tree, &counter);
+		g_above_rects = rects;
+		g_above_num_rects = num_rects;
+		g_above_seen_blurred = false;
+		if (server->floating_tree) {
+			int floating_order = server->floating_tree->node.blur_order;
+			for (int i = 0; i < num_rects; i++) {
+				if (rects[i].node &&
+						rects[i].node->blur_order < floating_order) {
+					/* A blurred view below the floating tree
+					 * (e.g. tiled): floating windows stack
+					 * above it, so their rects redraw. */
+					g_above_seen_blurred = true;
+					break;
+				}
+			}
+		}
+	}
 	struct {
 		struct wyo_scene_tree *tree;
 		int mode;
@@ -1233,6 +1322,9 @@ static bool render_with_blur(struct Output *output, BlurRect *rects, int num_rec
 			output
 		);
 	}
+	g_above_rects = NULL;
+	g_above_num_rects = 0;
+	g_above_seen_blurred = false;
 
 	pixman_region32_t damage;
 	pixman_region32_init_rect(&damage, 0, 0, ow, oh);
