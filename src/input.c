@@ -13717,6 +13717,7 @@ static void ext_primary_wrapper_send(struct wyo_primary_selection_source *source
 	struct ext_primary_wrapper *wrapper =
 		wl_container_of(source, wrapper, base);
 	ext_data_control_source_v1_send_send(wrapper->ext->resource, mime_type, fd);
+	close(fd);
 }
 
 static void ext_primary_wrapper_destroy_impl(struct wyo_primary_selection_source *source) {
@@ -13738,6 +13739,7 @@ static void ext_ctrl_source_send(struct wyo_data_source *source,
 	struct ext_data_control_source *ext_source =
 		wl_container_of(source, ext_source, base);
 	ext_data_control_source_v1_send_send(ext_source->resource, mime_type, fd);
+	close(fd);
 }
 
 static void ext_ctrl_source_destroy_impl(struct wyo_data_source *source) {
@@ -13834,13 +13836,51 @@ static void ext_device_send_selection(
 		struct wlr_ext_data_control_device_v1 *device,
 		struct wyo_data_source *source, bool primary);
 
+/* Make a replaced ext offer inert; never wl_resource_destroy() it.
+ * Destroying the resource frees its object ID server-side while
+ * the client proxy still exists, so libwayland reuses that ID for
+ * the next offer and the client dies with "not a valid new object
+ * id (4278190080), message data_offer(n)". Inert (same pattern as
+ * wl_data_device offers): detach the offer, keep the resource
+ * alive until the client destroys its proxy. */
+static void ext_selection_offer_inert(
+		struct wlr_ext_data_control_device_v1 *device,
+		struct wl_resource *resource) {
+	if (!resource || !device || !device->seat) {
+		return;
+	}
+	/* Never dereference the stored resource: the client may have
+	 * destroyed its offer proxy already (freeing the resource)
+	 * without clearing device->selection_offer_resource. Scan the
+	 * seat's live offers by pointer equality instead; a live offer
+	 * for this resource gets inerted, anything else is already
+	 * inert or gone. */
+	struct wyo_seat *seat = (struct wyo_seat *)device->seat;
+	struct wyo_data_offer *offer;
+	wl_list_for_each(offer, &seat->selection_offers, link) {
+		if (offer->resource == resource) {
+			data_offer_destroy(offer);
+			return;
+		}
+	}
+}
+
+static void ext_primary_offer_inert(
+		struct wlr_ext_data_control_device_v1 *device,
+		struct wl_resource *resource) {
+	if (!resource) {
+		return;
+	}
+	wl_resource_set_user_data(resource, NULL);
+	if (device && device->primary_selection_offer_resource == resource) {
+		device->primary_selection_offer_resource = NULL;
+	}
+}
+
 static void ext_device_send_primary_selection(
 		struct wlr_ext_data_control_device_v1 *device,
 		struct wyo_primary_selection_source *source) {
-	if (device->primary_selection_offer_resource) {
-		wl_resource_destroy(device->primary_selection_offer_resource);
-		device->primary_selection_offer_resource = NULL;
-	}
+	ext_primary_offer_inert(device, device->primary_selection_offer_resource);
 	if (!source) {
 		ext_data_control_device_v1_send_primary_selection(device->resource, NULL);
 		return;
@@ -13873,10 +13913,8 @@ static void ext_device_send_selection(
 			(struct wyo_primary_selection_source *)source);
 		return;
 	}
-	if (device->selection_offer_resource) {
-		wl_resource_destroy(device->selection_offer_resource);
-		device->selection_offer_resource = NULL;
-	}
+	ext_selection_offer_inert(device, device->selection_offer_resource);
+	device->selection_offer_resource = NULL;
 	if (!source) {
 		ext_data_control_device_v1_send_selection(device->resource, NULL);
 		return;
@@ -13935,12 +13973,9 @@ static void ext_device_resource_destroy(struct wl_resource *resource) {
 	wl_list_remove(&device->seat_destroy.link);
 	wl_list_remove(&device->seat_set_selection.link);
 	wl_list_remove(&device->seat_set_primary_selection.link);
-	if (device->selection_offer_resource) {
-		wl_resource_destroy(device->selection_offer_resource);
-	}
-	if (device->primary_selection_offer_resource) {
-		wl_resource_destroy(device->primary_selection_offer_resource);
-	}
+	ext_selection_offer_inert(device, device->selection_offer_resource);
+	device->selection_offer_resource = NULL;
+	ext_primary_offer_inert(device, device->primary_selection_offer_resource);
 	free(device);
 }
 

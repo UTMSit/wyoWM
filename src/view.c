@@ -260,12 +260,11 @@ static void handle_xwayland_request_skip_pager(struct wl_listener *listener, voi
 }
 #endif
 
-static void handle_xwayland_request_demands_attention(struct wl_listener *listener, void *data) {
-    View *view = wl_container_of(listener, view, xwayland.request_demands_attention);
-    (void)data;
+void view_set_demands_attention(View *view, bool want) {
     if (!view || !view->server || view->server->shutting_down) return;
-    if (!view->xwayland.xsurface) return;
-    bool want = view->xwayland.xsurface->demands_attention;
+    /* A focused window is already being looked at: pulsing its own
+     * border red (e.g. terminal bell on Tab completion) only
+     * confuses. */
     if (want && view->server->focused_view == view) {
         want = false;
     }
@@ -278,6 +277,13 @@ static void handle_xwayland_request_demands_attention(struct wl_listener *listen
     } else {
         view_refresh_decorations(view);
     }
+}
+
+static void handle_xwayland_request_demands_attention(struct wl_listener *listener, void *data) {
+    View *view = wl_container_of(listener, view, xwayland.request_demands_attention);
+    (void)data;
+    if (!view || !view->xwayland.xsurface) return;
+    view_set_demands_attention(view, view->xwayland.xsurface->demands_attention);
 }
 
 static void handle_foreign_destroy(struct wl_listener *listener, void *data) {

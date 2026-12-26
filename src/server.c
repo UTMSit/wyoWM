@@ -409,6 +409,12 @@ static void handle_request_set_selection(struct wl_listener *listener, void *dat
     wyo_seat_set_selection(server->seat, event->source, event->serial);
 }
 
+static void handle_request_set_primary_selection(struct wl_listener *listener, void *data) {
+    Server *server = wl_container_of(listener, server, request_set_primary_selection);
+    struct wyo_seat_request_set_primary_selection_event *event = data;
+    wyo_seat_set_primary_selection(server->seat, event->source, event->serial);
+}
+
 static void handle_new_xdg_decoration(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wyo_xdg_toplevel_decoration *decoration = data;
@@ -1169,6 +1175,7 @@ bool server_init(Server *server) {
     wl_list_init(&server->cursor_axis.link);
     wl_list_init(&server->new_xdg_decoration.link);
     wl_list_init(&server->request_set_selection.link);
+    wl_list_init(&server->request_set_primary_selection.link);
     wl_list_init(&server->request_set_cursor.link);
     wl_list_init(&server->request_start_drag.link);
     wl_list_init(&server->start_drag.link);
@@ -1400,6 +1407,9 @@ if (config_default_path(config_path, sizeof(config_path))) {
 
     server->request_set_selection.notify = handle_request_set_selection;
     wl_signal_add(&server->seat->events.request_set_selection, &server->request_set_selection);
+
+    server->request_set_primary_selection.notify = handle_request_set_primary_selection;
+    wl_signal_add(&server->seat->events.request_set_primary_selection, &server->request_set_primary_selection);
 
     input_init(server);
     layer_shell_init(server);
@@ -1719,6 +1729,7 @@ void server_destroy(Server *server) {
     listener_remove(&server->new_output);
     listener_remove(&server->new_toplevel);
     listener_remove(&server->request_set_selection);
+    listener_remove(&server->request_set_primary_selection);
     listener_remove(&server->xdg_activation_request_activate);
     listener_remove(&server->constraint_destroy);
     listener_remove(&server->new_constraint);
@@ -26848,14 +26859,17 @@ static void xdg_bell_handle_ring(struct wl_client *client,
 	};
 	wl_signal_emit_mutable(&bell->events.ring, &event);
 	/* wyoWM has no sound server: visual feedback via the existing
-	 * demands-attention border pulse on the bell's window. */
+	 * demands-attention border pulse on the bell's window. The
+	 * helper ignores bells for the focused window (Tab-completion
+	 * beep in the terminal you are typing in must not paint its
+	 * own border red and leave it stuck there). */
 	if (event.surface && tablet_forward_server) {
 		struct wyo_surface *surface = (struct wyo_surface *)event.surface;
 		View *view;
 		wl_list_for_each(view, &tablet_forward_server->views, link) {
 			if (view->type == VIEW_TYPE_XDG && view->xdg.xdg_surface &&
 					view->xdg.xdg_surface->surface == surface) {
-				view->demands_attention = true;
+				view_set_demands_attention(view, true);
 				break;
 			}
 		}
