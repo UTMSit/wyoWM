@@ -51,15 +51,19 @@ static const char *BLUR_FRAG_SRC =
 	"    gl_FragColor = sum;\n"
 	"}\n";
 
-/* Liquid glass: classic blur plus a subtle refraction in a narrow
- * bevel band at the rect edge (the glass-slab edge of Apple's
- * Liquid Glass). The SDF distance d is <=0 inside, 0 at the border:
- * the bevel weight is clamp(1 + d/bevel, 0, 1), so it is 0 in the
- * flat centre (backdrop perfectly registered to the screen, as in
- * classic blur) and 1 only at the border. Displacement and
- * chromatic offsets are in output PIXELS, converted to each
- * texture's UV space per axis. u_rim gates the effect (0 for
- * classic rects sharing a liquid frame, 1 for liquid rects). */
+/* Liquid glass: classic blur plus refraction/light in a bevel band
+ * at the rect edge (the thick glass-slab edge of Apple's Liquid
+ * Glass). The SDF distance d is <=0 inside, 0 at the border: the
+ * bevel weight is clamp(1 + d/bevel, 0, 1), so it is 0 in the flat
+ * centre (backdrop perfectly registered to the screen, as in
+ * classic blur) and 1 only at the border. Towards the border the
+ * backdrop sample is displaced along the edge normal (features
+ * bend/compress at the edge), channels split slightly, and a
+ * directional rim light/shadow pair sells glass thickness:
+ * bright on the light side (top-left), darker opposite. Offsets
+ * are in output PIXELS, converted to each texture's UV space per
+ * axis. u_rim gates the effect (0 for classic rects sharing a
+ * liquid frame, 1 for liquid rects). */
 static const char *LIQUID_FRAG_SRC =
 	"precision mediump float;\n"
 	"varying mediump vec2 v_uv;\n"
@@ -84,12 +88,16 @@ static const char *LIQUID_FRAG_SRC =
 	"     * 1 at the border (d >= 0). NOTE the sign: 1 + d/bevel.\n"
 	"     * (-d/bevel was the old bug: full effect in the centre,\n"
 	"     * producing diamond facets and counter-moving blur.) */\n"
-	"    mediump float t = clamp(1.0 + d / 16.0, 0.0, 1.0) * u_rim;\n"
+	"    mediump float t = clamp(1.0 + d / 28.0, 0.0, 1.0) * u_rim;\n"
 	"    mediump float wgt = t * t * (3.0 - 2.0 * t);\n"
-	"    /* SDF gradient = outward edge normal. v_uv.y and texture V\n"
-	"     * are both up-positive (GL viewport origin is bottom-left;\n"
-	"     * the caller flips only the base V), so the gradient is\n"
-	"     * already in texture space on both axes: no flip. */\n"
+	"    /* SDF gradient = outward edge normal. v_uv.y is DOWN-\n"
+	"     * positive on screen, and texture V is likewise down-\n"
+	"     * positive on screen (verified with a debug-normal\n"
+	"     * capture: nrm=(0,-1) at the screen top). The caller\n"
+	"     * flips only the base V for registration; gradient and\n"
+	"     * displacement share the same axis, so no flip needed\n"
+	"     * there - but light direction below must use y-down\n"
+	"     * coordinates (screen-top light = -y in shader space). */\n"
 	"    mediump float eps = 1.5;\n"
 	"    mediump float dl = sd_round_box(p - vec2(eps, 0.0), half_size, radius);\n"
 	"    mediump float dr = sd_round_box(p + vec2(eps, 0.0), half_size, radius);\n"
@@ -100,23 +108,26 @@ static const char *LIQUID_FRAG_SRC =
 	"    vec2 px_uv = vec2(u_uv_rect.z / max(u_rect_px.x, 1.0),\n"
 	"                      u_uv_rect.w / max(u_rect_px.y, 1.0));\n"
 	"    /* Refraction: sample displaced along the normal by up to\n"
-	"     * 6px at the border. Negative (inward sample) makes\n"
+	"     * 14px at the border. Negative (inward sample) makes\n"
 	"     * backdrop features appear shifted outward at the edge -\n"
-	"     * the glass bevel. Sign verified in sandbox (see below). */\n"
-	"    mediump float refr_px = -6.0 * wgt;\n"
+	"     * the glass bevel. Sign verified in sandbox. */\n"
+	"    mediump float refr_px = -14.0 * wgt;\n"
 	"    vec2 buv = uv + nrm * refr_px * px_uv;\n"
-	"    /* Chromatic dispersion: ~1px channel split at the border. */\n"
-	"    vec2 doff = nrm * (1.2 * wgt) * px_uv;\n"
+	"    /* Chromatic dispersion: ~2px channel split at the border. */\n"
+	"    vec2 doff = nrm * (2.0 * wgt) * px_uv;\n"
 	"    vec3 blurred = vec3(\n"
 	"        texture2D(u_blur, buv + doff).r,\n"
 	"        texture2D(u_blur, buv).g,\n"
 	"        texture2D(u_blur, buv - doff).b);\n"
 	"    vec3 sharp = texture2D(u_sharp, uv).rgb;\n"
-	"    /* Whisper-quiet bevel light (light from top-left; V is\n"
-	"     * up-positive so the light vector is (-x, +y)). Max +0.05\n"
-	"     * at the border only - no saturation boost, no facets. */\n"
-	"    mediump float ndotl = clamp(dot(nrm, normalize(vec2(-0.55, 0.835))) * 0.5 + 0.5, 0.0, 1.0);\n"
-	"    vec3 col = blurred + vec3(wgt * 0.05 * ndotl);\n"
+	"    /* Rim light/shadow pair (light from screen top-left; in\n"
+	"     * shader space Y is down-positive, so the light vector\n"
+	"     * is (-x, -y)): bright on the light side, darker\n"
+	"     * opposite - glass thickness. */\n"
+	"    mediump vec2 ldir = normalize(vec2(-0.55, -0.835));\n"
+	"    mediump float hi = pow(clamp(dot(nrm, ldir), 0.0, 1.0), 2.0);\n"
+	"    mediump float lo = pow(clamp(dot(nrm, -ldir), 0.0, 1.0), 2.0);\n"
+	"    vec3 col = blurred + vec3(wgt * (0.16 * hi - 0.10 * lo));\n"
 	"    col = mix(sharp, col, u_alpha);\n"
 	"    gl_FragColor = vec4(col, 1.0);\n"
 	"}\n";
