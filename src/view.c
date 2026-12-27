@@ -909,12 +909,10 @@ static void view_update_border(View *view) {
 	for (int c = 0; c < 4; c++) {
 		color[c] = unfocused_color[c] + (focused_color[c] - unfocused_color[c]) * t;
 	}
-	if (view->demands_attention) {
-		float p = t * 0.8f;
-		color[0] = color[0] * (1.0f - p) + 1.0f * p;
-		color[1] *= (1.0f - p);
-		color[2] *= (1.0f - p);
-	}
+	/* Demands-attention has no hardcoded colour: the pulse toggles
+	 * border_blend between the configured unfocused/focused border
+	 * colours (see view_set_demands_attention). Border appearance
+	 * comes from config only. */
 	for (int i = 0; i < 4; i++) {
 		if (view->border[i]) {
 			wyo_scene_rect_set_color(view->border[i], color);

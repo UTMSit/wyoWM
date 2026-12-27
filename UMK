@@ -44,6 +44,7 @@ install:
 	sudo install -Dm755 wyowm-session /usr/bin/wyowm-session
 	sudo install -Dm755 wyowm-session-nested /usr/bin/wyowm-session-nested
 	sudo install -Dm755 wyoconf-reload /usr/bin/wyoconf-reload
+	sudo install -Dm755 wyoconf-reload /usr/local/bin/wyoconf-reload
 	test -d /usr/share/wayland-sessions && sudo install -Dm644 wyowm.desktop /usr/share/wayland-sessions/wyowm.desktop || true
 	test -d /usr/pkg/share/wayland-sessions && sudo install -Dm644 wyowm.desktop /usr/pkg/share/wayland-sessions/wyowm.desktop || true
 	test -d /usr/local/share/wayland-sessions && sudo install -Dm644 wyowm.desktop /usr/local/share/wayland-sessions/wyowm.desktop || true
@@ -54,6 +55,7 @@ uninstall:
 	sudo rm -f /usr/bin/wyowm-session
 	sudo rm -f /usr/bin/wyowm-session-nested
 	sudo rm -f /usr/bin/wyoconf-reload
+	sudo rm -f /usr/local/bin/wyoconf-reload
 	sudo rm -f /usr/share/wayland-sessions/wyowm.desktop
 	sudo rm -f /usr/pkg/share/wayland-sessions/wyowm.desktop
 	sudo rm -f /usr/local/share/wayland-sessions/wyowm.desktop

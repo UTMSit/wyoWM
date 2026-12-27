@@ -1,8 +1,10 @@
 #!/bin/sh
-PID=$(pgrep -x wyowm)
-if [ -z "$PID" ]; then
+PIDS=$(pgrep -x wyowm)
+if [ -z "$PIDS" ]; then
     echo "wyowm is not running"
     exit 1
 fi
-kill -USR1 "$PID"
+for pid in $PIDS; do
+    kill -USR1 "$pid" || exit 1
+done
 echo "Config reloaded"
